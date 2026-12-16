@@ -64,6 +64,12 @@ def test_decompress_stops_at_limit(monkeypatch):
         report_mod.load_json('{"a": NaN}')
     with pytest.raises(report_mod.ReportError, match="bad_json"):
         report_mod.load_json("[" * 100000 + "]" * 100000)
+    # предел задает код, а не стек машины; скобки внутри строк не считаются
+    ok = "[" * report_mod.JSON_MAX_DEPTH + "]" * report_mod.JSON_MAX_DEPTH
+    assert report_mod.load_json(ok) is not None
+    with pytest.raises(report_mod.ReportError, match="bad_json"):
+        report_mod.load_json("[" + ok + "]")
+    assert report_mod.load_json(b'{"a": "' + b"{" * 1000 + b'"}') == {"a": "{" * 1000}
 
 
 def test_cluster_snapshot_gzip_bomb(monkeypatch):

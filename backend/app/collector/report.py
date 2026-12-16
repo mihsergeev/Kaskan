@@ -742,9 +742,35 @@ def decode(raw: bytes | bytearray) -> str:
         raise ReportError("bad_json") from None
 
 
+# Предел вложенности JSON агента: без него границу задает стек интерпретатора (RecursionError на одной
+# машине, успешный разбор 100 000 уровней на другой). Отчеты агента вложены на единицы уровней.
+JSON_MAX_DEPTH = 200
+_JSON_STR = re.compile(r'"(?:[^"\\]|\\.)*"')
+_JSON_BRACKET = re.compile(r"[\[{\]}]")
+
+
+def _json_too_deep(text: str) -> bool:
+    if text.count("[") + text.count("{") <= JSON_MAX_DEPTH:
+        return False
+    depth = 0
+    for m in _JSON_BRACKET.finditer(_JSON_STR.sub("", text)):
+        if m.group() in "[{":
+            depth += 1
+            if depth > JSON_MAX_DEPTH:
+                return True
+        else:
+            depth -= 1
+    return False
+
+
 def load_json(text: str | bytes | bytearray) -> Any:
-    """JSON недоверенного документа: ReportError("bad_json") вместо ValueError, RecursionError и NaN."""
+    """JSON недоверенного документа: ReportError("bad_json") вместо ValueError, RecursionError, NaN и
+    вложенности глубже JSON_MAX_DEPTH."""
     try:
+        if not isinstance(text, str):
+            text = bytes(text).decode("utf-8")
+        if _json_too_deep(text):
+            raise ValueError("json nesting too deep")
         return json.loads(text, parse_constant=_no_constant)
     except (ValueError, RecursionError):
         raise ReportError("bad_json") from None
