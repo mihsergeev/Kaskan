@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kaskan-backend"
-version = "1.0.0"
+version = "1.0.1"
 description = "Kaskan - backend of the self-hosted vulnerability and pentest panel"
 license = "BSD-3-Clause"
 requires-python = ">=3.13"

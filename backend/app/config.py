@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # frontend/package.json и package-lock.json, KASKAN_VERSION в .env.example и в CHANGELOG.md,
 # ops/check-consistency.py сверяет все места в CI. Исправления между выпусками - пересборки
 # той же версии: их отличает номер сборки (/api/health, поле build).
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 class Settings(BaseSettings):

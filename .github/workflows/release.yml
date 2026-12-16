@@ -99,6 +99,8 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_VEX: backend/security/vex/kaskan.openvex.json
+          # accepted findings in the bundled trivy and grype binaries only, each with an expiry date
+          TRIVY_IGNOREFILE: .trivyignore.yaml
         with:
           image-ref: ghcr.io/${{ steps.meta.outputs.owner }}/kaskan-backend:${{ steps.meta.outputs.version }}
           scanners: vuln,secret

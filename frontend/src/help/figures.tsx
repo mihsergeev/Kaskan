@@ -272,7 +272,7 @@ function Connect({ t }: { t: T }) {
       <Txt x={102} y={136} s={9.5} w={600} anchor="middle">{t('Проверенный')}</Txt>
       <Txt x={219} y={136} s={9.5} c="fg-muted" anchor="middle">{t('Быстрый')}</Txt>
       <Box x={42} y={156} w={396} h={52} r={8} c="fg-code" />
-      <Txt x={54} y={176} s={9} mono c="fg-muted">$ sha256sum -c SHA256SUMS</Txt>
+      <Txt x={54} y={176} s={9} mono c="fg-muted">$ sha256sum -c kaskan-install.sh.sha256</Txt>
       <Txt x={54} y={194} s={9} mono>$ sudo sh kaskan-install.sh --token ••••••</Txt>
       <Btn x={360} y={168} w={70} h={22} label={t('Копировать')} />
       <circle cx={52} cy={238} r={8} className="fg-spin" />

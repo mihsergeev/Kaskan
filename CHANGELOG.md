@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-16
+
+### Fixed
+
+- **Verified collector install.** The command checked the whole `SHA256SUMS` of the release, which also lists the Windows installer, so `sha256sum -c` failed on the file that was not downloaded and the install stopped. It now checks only the line of `kaskan-install.sh`.
+
+### Security
+
+- **Base images and bundled tools.** Python 3.14.11 (Debian 13, glibc and OpenSSL fixes) for the backend and the scanner, nginx 1.31.11 on Alpine 3.24 for the web interface, Node.js 26.15.0 for its build and a rebuilt PostgreSQL 19.0 image, all pinned by digest. Fixed `shadow` (`login.defs`, `passwd` 1:4.17.5-0+deb13u1) and BusyBox (1.37.0-r34) packages are installed by exact version until the base images ship them. Trivy 0.77.0 (verified against its signed checksums) replaces 0.76.2 and drops the vulnerable `klauspost/compress`.
+- **Accepted until a fixed release.** The bundled Trivy 0.77.0 and Grype 0.121.3 binaries are still built with `golang.org/x/net` 0.62.0 and an older Go (CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97053), and neither project has released a fix yet. The release scan accepts these findings for these two binaries only, until 2027-01-31 (`.trivyignore.yaml`).
+
 ## [1.0.0] - 2026-12-16
 
 First public release. Earlier versions were internal and were not published.

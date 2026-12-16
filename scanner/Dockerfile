@@ -4,7 +4,7 @@
 # архивов тегов зафиксированы при добавлении версии (testssl.sh своих сумм не публикует).
 # Сканеры сами бывают целью атак на цепочку поставки (Trivy, март 2026),
 # поэтому обновление версии - только вместе с обновлением суммы и ревью.
-ARG PY_BASE=python:3.14.10-slim-trixie@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b
+ARG PY_BASE=python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 # тот же образ Go, что у коллектора (lab.py, .github/workflows/ci.yml)
 ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 ARG NUCLEI_VERSION=3.11.1
@@ -59,9 +59,9 @@ RUN curl -fsSL -o templates.tar.gz \
 # не попадает. Та же версия и те же SHA-256, что в backend/Dockerfile (ops/check-consistency.py).
 FROM tools AS trivy
 ARG TARGETARCH=amd64
-ARG TRIVY_VERSION=0.76.2
-ARG TRIVY_SHA256_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-ARG TRIVY_SHA256_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+ARG TRIVY_SHA256_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
 RUN set -eu; \
     case "$TARGETARCH" in \
       amd64) T=Linux-64bit; TS=$TRIVY_SHA256_AMD64 ;; \
@@ -103,15 +103,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     KASKAN_NUCLEI_TEMPLATES=/opt/nuclei-templates
 # Зависимости testssl.sh: bash, ps, hexdump, dig; ssh - сбор коллектором по
 # SSH. Пакеты Debian подписаны, база закреплена по дайджесту.
-# libzstd1 - точечно, по точной версии из подписанного репозитория (исправление CVE в
-# +deb13u1), без общего upgrade. Убрать ARG и строку пакета, когда базовый образ получит
-# эту версию (или новее).
+# login.defs и passwd (shadow) - точечно, по точной версии из подписанного репозитория
+# (исправление CVE-2026-150246 в 1:4.17.5-0+deb13u1), без общего upgrade. Убрать ARG и строку
+# пакетов, когда базовый образ получит эту версию (или новее).
 # pip рабочему образу не нужен: удаляем его и колесо ensurepip вместе с вендорными
 # setuptools 70.3.0 (pkg_resources), urllib3 и msgpack. Код и зависимости их не импортируют.
-ARG LIBZSTD_VERSION=1.5.7+dfsg-1+deb13u1
+ARG SHADOW_VERSION=1:4.17.5-0+deb13u1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bsdextrautils procps bind9-dnsutils ca-certificates openssh-client \
-      "libzstd1=${LIBZSTD_VERSION}" \
+      "login.defs=${SHADOW_VERSION}" "passwd=${SHADOW_VERSION}" \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall -q -y pip setuptools wheel \
     && rm -rf "$(python -c 'import ensurepip, os; print(os.path.dirname(ensurepip.__file__))')/_bundled"

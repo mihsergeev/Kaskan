@@ -1,0 +1,39 @@
+# Accepted vulnerabilities for the release scan of the backend image (release.yml, TRIVY_IGNOREFILE).
+# Only the bundled trivy and grype binaries, and only until expired_at: after that the release scan fails
+# again and the entry has to be reviewed. Accepted 2026-12-16 for 1.0.1.
+vulnerabilities:
+  - id: CVE-2026-97044
+    paths:
+      - usr/local/bin/trivy
+      - usr/local/bin/grype
+    expired_at: 2027-01-31
+    statement: >-
+      No fixed trivy or grype release yet (both are built with golang.org/x/net 0.62.0 and Go 1.27.3/1.27.4). The backend runs them only on SBOMs that the panel builds and on their own vulnerability databases; remove this entry with the first trivy and grype releases built with x/net >= 0.64.0 and Go >= 1.27.5.
+  - id: CVE-2026-97047
+    paths:
+      - usr/local/bin/trivy
+      - usr/local/bin/grype
+    expired_at: 2027-01-31
+    statement: >-
+      No fixed trivy or grype release yet (both are built with golang.org/x/net 0.62.0 and Go 1.27.3/1.27.4). The backend runs them only on SBOMs that the panel builds and on their own vulnerability databases; remove this entry with the first trivy and grype releases built with x/net >= 0.64.0 and Go >= 1.27.5.
+  - id: CVE-2026-97048
+    paths:
+      - usr/local/bin/trivy
+      - usr/local/bin/grype
+    expired_at: 2027-01-31
+    statement: >-
+      No fixed trivy or grype release yet (both are built with golang.org/x/net 0.62.0 and Go 1.27.3/1.27.4). The backend runs them only on SBOMs that the panel builds and on their own vulnerability databases; remove this entry with the first trivy and grype releases built with x/net >= 0.64.0 and Go >= 1.27.5.
+  - id: CVE-2026-97049
+    paths:
+      - usr/local/bin/trivy
+      - usr/local/bin/grype
+    expired_at: 2027-01-31
+    statement: >-
+      No fixed trivy or grype release yet (both are built with golang.org/x/net 0.62.0 and Go 1.27.3/1.27.4). The backend runs them only on SBOMs that the panel builds and on their own vulnerability databases; remove this entry with the first trivy and grype releases built with x/net >= 0.64.0 and Go >= 1.27.5.
+  - id: CVE-2026-97053
+    paths:
+      - usr/local/bin/trivy
+      - usr/local/bin/grype
+    expired_at: 2027-01-31
+    statement: >-
+      No fixed trivy or grype release yet (both are built with golang.org/x/net 0.62.0 and Go 1.27.3/1.27.4). The backend runs them only on SBOMs that the panel builds and on their own vulnerability databases; remove this entry with the first trivy and grype releases built with x/net >= 0.64.0 and Go >= 1.27.5.

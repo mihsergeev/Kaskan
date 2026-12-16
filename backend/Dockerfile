@@ -1,6 +1,6 @@
 # База пинуется по дайджесту: плавающий тег незаметно переносит сборку на
 # другой образ, и проверенное перестает совпадать с выкаченным.
-ARG PY_BASE=python:3.14.10-slim-trixie@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b
+ARG PY_BASE=python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 
 # --- движки сопоставления: Trivy и Grype по точной версии и SHA-256 ---
 # Суммы взяты из официальных *_checksums.txt релизов; подпись sigstore этих
@@ -9,9 +9,9 @@ ARG PY_BASE=python:3.14.10-slim-trixie@sha256:22eafb370920ad8b429e0aec3fff433e06
 # (GHSA-69fq-xp46-6x23): версия меняется только вместе с суммами и ревью.
 FROM ${PY_BASE} AS tools
 ARG TARGETARCH=amd64
-ARG TRIVY_VERSION=0.76.2
-ARG TRIVY_SHA256_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-ARG TRIVY_SHA256_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+ARG TRIVY_SHA256_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
 ARG GRYPE_VERSION=0.121.3
 ARG GRYPE_SHA256_AMD64=e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85
 ARG GRYPE_SHA256_ARM64=b7815598d48da78bfd16f5b98ef28e1bb09c03d34fc8c3e350f99b6ccb3c7cba
@@ -63,13 +63,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH=/opt/venv/bin:$PATH
 
 WORKDIR /srv
-# libzstd1 - точечно, по точной версии из подписанного репозитория Debian (исправление CVE в
-# +deb13u1), без общего upgrade: SBOM снимается уже с этим пакетом. Убрать ARG и этот
-# apt-get, когда базовый образ получит эту версию (или новее).
+# login.defs и passwd (shadow) - точечно, по точной версии из подписанного репозитория Debian
+# (исправление CVE-2026-150246 в 1:4.17.5-0+deb13u1), без общего upgrade: SBOM снимается уже с
+# этими пакетами. Убрать ARG и пакеты, когда базовый образ получит эту версию (или новее).
 # pip рабочему образу не нужен: удаляем его и колесо ensurepip вместе с вендорными
 # setuptools 70.3.0 (pkg_resources), urllib3 и msgpack. Код и зависимости их не импортируют.
-ARG LIBZSTD_VERSION=1.5.7+dfsg-1+deb13u1
-RUN apt-get update && apt-get install -y --no-install-recommends "libzstd1=${LIBZSTD_VERSION}" \
+ARG SHADOW_VERSION=1:4.17.5-0+deb13u1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      "login.defs=${SHADOW_VERSION}" "passwd=${SHADOW_VERSION}" \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall -q -y pip setuptools wheel \
     && rm -rf "$(python -c 'import ensurepip, os; print(os.path.dirname(ensurepip.__file__))')/_bundled"

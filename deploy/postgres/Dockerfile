@@ -1,17 +1,18 @@
 # PostgreSQL 19 (вышел 19.11.2026). Пиним по дайджесту: плавающий тег молча
 # переносит базу на другую сборку.
-FROM postgres:19.0-alpine3.24@sha256:8b0ff4cdf221f0c53d7fcda681d3b461be725c492cd881c5ec9c0ad25023f188 AS db
-# libxml2 - точечно, по точной версии из подписанного репозитория Alpine (исправление CVE
-# появилось в -r3; -r3 из репозитория уже удален, поэтому -r5), без общего upgrade. Убрать
-# ARG и apk add, когда базовый образ получит эту версию.
+FROM postgres:19.0-alpine3.24@sha256:aa5f1dbf672ed8bedc75f350272ce9614808adb0891aeed17ddcc7178b210cb4 AS db
+# busybox - точечно, по точной версии из подписанного репозитория Alpine (исправление
+# CVE-2026-140044 в 1.37.0-r32; -r32 из репозитория уже удален, поэтому -r34), без общего
+# upgrade. Убрать ARG и apk add, когда базовый образ получит эту версию.
 #
 # Без gosu: официальный entrypoint вызывает его, только когда стартует от root, чтобы
 # выдать каталог данных пользователю postgres и сбросить права. Образ сразу запускается от
 # postgres (uid/gid 70), а gosu (Go 1.24.6 и x/sys 0.1.0 с десятками CVE) удален. Каталог
 # данных на хосте должен принадлежать uid 70: для новой установки его выдает разовый
 # сервис db-init в compose.yml, у существующей базы файлы уже принадлежат postgres.
-ARG LIBXML2_VERSION=2.13.9-r5
-RUN apk add --no-cache "libxml2=${LIBXML2_VERSION}" \
+ARG BUSYBOX_VERSION=1.37.0-r34
+RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
+      "ssl_client=${BUSYBOX_VERSION}" \
     && rm /usr/local/bin/gosu
 
 # --- SBOM для самопроверки панели (backend/app/selfcheck) ---
@@ -20,9 +21,9 @@ RUN apk add --no-cache "libxml2=${LIBXML2_VERSION}" \
 # через pg_read_file: другого канала к контейнеру базы у него нет.
 FROM db AS sbom
 ARG TARGETARCH=amd64
-ARG TRIVY_VERSION=0.76.2
-ARG TRIVY_SHA256_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-ARG TRIVY_SHA256_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+ARG TRIVY_SHA256_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
 WORKDIR /tmp/sbom
 RUN set -eu; \
     case "$TARGETARCH" in \

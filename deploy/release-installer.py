@@ -109,7 +109,7 @@ def main() -> int:
         "",
         "```sh",
         f"curl -fsSL --proto =https -O {base}/{dist.INSTALLER} -O {base}/SHA256SUMS",
-        "sha256sum -c SHA256SUMS",
+        f"grep ' {dist.INSTALLER}$' SHA256SUMS > {dist.INSTALLER}.sha256 && sha256sum -c {dist.INSTALLER}.sha256",
         f"printf '%s\\n' TOKEN | sudo sh {dist.INSTALLER} agent --panel https://PANEL",
         "```",
         "",

@@ -135,7 +135,7 @@ checks the signed manifest and the SHA-256 of the binary before running it.
   ```sh
   curl -fsSL --proto =https -O https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/kaskan-install.sh \
        -O https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/SHA256SUMS
-  sha256sum -c SHA256SUMS
+  grep ' kaskan-install.sh$' SHA256SUMS > kaskan-install.sh.sha256 && sha256sum -c kaskan-install.sh.sha256
   printf '%s\n' TOKEN | sudo sh kaskan-install.sh agent --panel https://PANEL
   ```
 

@@ -1,4 +1,4 @@
-FROM node:26.12.0-alpine3.24@sha256:6f08a523443ddedf52941874c203475b0ad503e859ad70cb26ab8be9a517dbd5 AS build
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS build
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -8,12 +8,15 @@ COPY public ./public
 COPY src ./src
 RUN npm run lint && npm run check-i18n && npm test && npm run build
 
-FROM nginx:1.31.10-alpine3.24@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS web
-# zlib - точечно, по точной версии из подписанного репозитория Alpine (исправление CVE в
-# 1.4-r0), без общего upgrade: SBOM ниже снимается уже с ним. Убрать ARG и apk add, когда
-# базовый образ nginx получит эту версию (или новее).
+FROM nginx:1.31.11-alpine3.24@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS web
+# zlib и busybox - точечно, по точной версии из подписанного репозитория Alpine (исправления
+# CVE в zlib 1.4-r0 и в busybox 1.37.0-r32, CVE-2026-140044; -r32 из репозитория уже удален,
+# поэтому -r34), без общего upgrade: SBOM ниже снимается уже с ними. Убрать ARG и пакет из
+# apk add, когда базовый образ nginx получит эту версию (или новее).
 ARG ZLIB_VERSION=1.4-r0
-RUN apk add --no-cache "zlib=${ZLIB_VERSION}"
+ARG BUSYBOX_VERSION=1.37.0-r34
+RUN apk add --no-cache "zlib=${ZLIB_VERSION}" "busybox=${BUSYBOX_VERSION}" \
+      "busybox-binsh=${BUSYBOX_VERSION}" "ssl_client=${BUSYBOX_VERSION}"
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY security-headers.conf gzip.conf /etc/nginx/
 # адрес бэкенда, токен своего прокси и закрытие порта SBOM от сети caddy (nginx.conf, include из /tmp)
@@ -27,9 +30,9 @@ COPY --from=build /build/dist /usr/share/nginx/html
 # npm-зависимости интерфейса из package-lock.json (без devDependencies: в сборку они не входят).
 FROM web AS sbom
 ARG TARGETARCH=amd64
-ARG TRIVY_VERSION=0.76.2
-ARG TRIVY_SHA256_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-ARG TRIVY_SHA256_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+ARG TRIVY_SHA256_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
 WORKDIR /tmp/sbom
 RUN set -eu; \
     case "$TARGETARCH" in \

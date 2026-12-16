@@ -241,7 +241,10 @@ def verified_install_command(panel_url: str, mode: str, token: str, release_dir:
     base = panel_url.rstrip("/")
     run = "sh" if mode == "once" else "sudo sh"
     get = (f"curl -fsSL --proto =https -O {release_dir}/kaskan-install.sh -O {release_dir}/SHA256SUMS"
-           " && sha256sum -c SHA256SUMS")
+           # в SHA256SUMS есть и установщик для Windows: проверяем только свою строку (sha256sum -c всего
+           # списка падает на нескачанном файле, а --ignore-missing нет в busybox); нет строки - grep остановит
+           " && grep ' kaskan-install.sh$' SHA256SUMS > kaskan-install.sh.sha256"
+           " && sha256sum -c kaskan-install.sh.sha256")
     return (f'd=$(mktemp -d) && (cd "$d" && {get} && printf \'%s\\n\' {token} | {run} kaskan-install.sh {mode} '
             f'--panel {base}); rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
 

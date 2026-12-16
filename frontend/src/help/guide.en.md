@@ -169,7 +169,7 @@ The connect dialog offers two install methods. The verified one does not trust t
 
 #### What the verified installer does
 
-- Checks the sum with `sha256sum -c SHA256SUMS` and only then runs.
+- Checks the installer's line of `SHA256SUMS` with `sha256sum -c` and only then runs.
 - The build signing keys are built into it. From the panel it takes only the address, the token and the signed builds.
 - It does not accept a key offered by the panel: a compromised panel cannot run its own code on the server.
 - It does not install a build older than the installed one. A rollback needs the `--allow-downgrade` flag.

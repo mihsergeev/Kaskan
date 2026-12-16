@@ -120,7 +120,9 @@ def test_verified_command_takes_installer_from_release(mode):
     # установщик и суммы - только из релиза, ничего с панели
     assert f"{RELEASE_DIR}/kaskan-install.sh" in curl and f"{RELEASE_DIR}/SHA256SUMS" in curl
     assert not any(PANEL in w for w in curl) and "=https" in curl
-    assert ["sha256sum", "-c", "SHA256SUMS"] in commands
+    # только строка установщика: SHA256SUMS релиза перечисляет и kaskan-install.ps1, которого здесь нет
+    assert ["grep", " kaskan-install.sh$", "SHA256SUMS", ">", "kaskan-install.sh.sha256"] in commands, commands
+    assert ["sha256sum", "-c", "kaskan-install.sh.sha256"] in commands
     names = [c[0] for c in commands]
     assert names[names.index("printf") + 1] == ("sh" if mode == "once" else "sudo")
     assert command.endswith('; rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
@@ -256,7 +258,9 @@ def test_verified_command_end_to_end(tmp_path):
     env, log = _sandbox(tmp_path)
     rel = _installer(tmp_path, [_pub(release)]).parent
     data = (rel / dist.INSTALLER).read_bytes()
-    (rel / "SHA256SUMS").write_text(f"{hashlib.sha256(data).hexdigest()}  {dist.INSTALLER}\n")
+    # как в настоящем релизе: в SHA256SUMS есть и установщик для Windows, которого команда не скачивает
+    (rel / "SHA256SUMS").write_text(f"{hashlib.sha256(data).hexdigest()}  {dist.INSTALLER}\n"
+                                    f"{'0' * 64}  kaskan-install.ps1\n")
     command = service.verified_install_command(PANEL, "once", TOKEN, RELEASE_DIR)
     extra = {"RELEASE_SRC": str(rel), "DIST_SRC": str(make_dist(tmp_path / "good", release))}
     code, out = _run(env, command, extra=extra)
