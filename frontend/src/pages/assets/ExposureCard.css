@@ -1,0 +1,316 @@
+/* что видно из интернета: фильтр, таблица портов и панель выбранного порта.
+   Раскладка зависит от ширины самой карточки (container query), а не экрана:
+   узкая - список строк и панель под ним, средняя - таблица и панель под ней,
+   широкая - таблица слева, панель справа. */
+.exposure-card { container: exposure / inline-size; }
+
+.exp-head { align-items: flex-start; }
+.exp-head-text { display: grid; gap: 0.2rem; min-width: 0; }
+
+.exp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- фильтр-капсулы ---------- */
+.exp-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: -0.15rem 0 0.75rem;
+}
+.exp-pills { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+button.exp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 500;
+}
+button.exp-pill:hover { filter: none; border-color: var(--border-strong); }
+button.exp-pill-on, button.exp-pill-on:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-theme='light'] button.exp-pill-on { color: var(--accent); }
+.exp-pill-n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.exp-pill-on .exp-pill-n { color: inherit; }
+.exp-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.exp-note {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-inset);
+  color: var(--text-soft);
+  font-size: 0.88rem;
+}
+
+/* итог последнего скана портов: сколько проверено, открыто и что опознано */
+.exp-scanline {
+  margin: -0.25rem 0 0.75rem;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- таблица и панель ---------- */
+.exp-body { display: grid; gap: 1rem; align-items: start; min-width: 0; }
+.exp-table-wrap {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.exp-empty { margin: 0; padding: 1rem; }
+.exp-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.9rem; }
+.exp-table th {
+  padding: 0.55rem 0.5rem;
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.exp-table td {
+  height: 3.1rem;
+  padding: 0.3rem 0.5rem;
+  border-top: 1px solid var(--border);
+  vertical-align: middle;
+}
+.exp-table th:first-child, .exp-table td:first-child { padding-left: 0.85rem; }
+.exp-table th:last-child, .exp-table td:last-child { padding-right: 0.85rem; }
+.exp-tr { cursor: pointer; }
+.exp-tr:hover td { background: var(--hover); }
+.exp-tr-danger td { background: color-mix(in srgb, var(--sev-critical) 6%, transparent); }
+.exp-tr-danger:hover td { background: color-mix(in srgb, var(--sev-critical) 10%, transparent); }
+.exp-tr-on td, .exp-tr-on:hover td { background: var(--accent-soft); }
+.exp-tr-on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+
+.exp-c-dot { width: 2.1rem; }
+.exp-c-port { width: 5.6rem; }
+.exp-c-svc { width: auto; }
+.exp-c-src { width: 34%; color: var(--text-muted); }
+.exp-c-out { width: 7.6rem; }
+.exp-c-verdict { width: 8.4rem; }
+.exp-c-svc, .exp-c-src { min-width: 0; }
+.exp-c-svc { line-height: 1.25; }
+.exp-c-svc > b, .exp-c-svc > .exp-kind { display: block; }
+.exp-ellipsis { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-kind { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+button.exp-pick {
+  padding: 0.1rem 0.15rem;
+  margin-left: -0.15rem;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+button.exp-pick:hover { filter: none; }
+button.exp-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.exp-proto {
+  margin-left: 0.25rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.exp-out-open { color: var(--text); }
+.exp-out-closed { color: var(--ok); }
+.exp-out-none { color: var(--text-muted); }
+.exp-out-limited { color: var(--text-soft); }
+/* результат скана мелко под итогом фаервола */
+.exp-scan {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.exp-verdict {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  padding: 0.12rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+
+/* ---------- панель выбранного порта ---------- */
+.exp-detail {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-inset);
+  scroll-margin-top: 1rem;
+}
+.exp-detail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.8rem;
+  row-gap: 0.15rem;
+  align-items: center;
+  min-width: 0;
+}
+.exp-detail-head .icon-chip { grid-row: span 2; }
+.exp-detail-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.6rem; min-width: 0; }
+.exp-detail-port { font-size: 1.55rem; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.exp-detail-name b { font-size: 1.05rem; min-width: 0; }
+.exp-detail-name .exp-verdict { margin-left: auto; align-self: center; }
+.exp-detail-meta { min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+
+.exp-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+}
+.exp-tiles > div { min-width: 0; padding: 0.5rem 0.65rem; border-radius: 8px; background: var(--bg-card); }
+.exp-tiles dt { color: var(--text-muted); font-size: 0.75rem; }
+.exp-tiles dd { margin: 0.1rem 0 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+
+.exp-why { margin: 0; color: var(--text-soft); line-height: 1.5; }
+.exp-fw-notes { display: grid; gap: 0.4rem; min-width: 0; }
+.exp-fw-notes .exp-why { font-size: 0.88rem; overflow-wrap: anywhere; }
+.exp-probes { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.15rem; overflow-wrap: anywhere; }
+.exp-allow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.45rem 0;
+  padding: 0;
+  list-style: none;
+}
+.exp-allow li {
+  padding: 0.1rem 0.5rem;
+  border-radius: 6px;
+  background: var(--bg-card);
+  overflow-wrap: anywhere;
+}
+.exp-close > .muted.small { margin: 0; }
+.exp-close h5 {
+  margin: 0 0 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.exp-help { display: grid; gap: 0.45rem; font-size: 0.88rem; min-width: 0; }
+.exp-help p { margin: 0; overflow-wrap: anywhere; }
+.exp-help .copy-box { min-width: 0; }
+.exp-help .copy-box code.copy-pre {
+  padding: 0.45rem 0.6rem;
+  border-radius: 6px;
+  background: var(--bg-card);
+  font: 0.8rem/1.5 var(--font-mono);
+}
+.exp-detail-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.exp-detail .form-error { margin: 0; }
+
+/* средняя ширина карточки: колонки уже, чтобы осталось место названию службы */
+@container exposure (max-width: 46rem) {
+  .exp-c-dot { width: 1.8rem; }
+  .exp-c-port { width: 4.9rem; }
+  .exp-c-src { width: 22%; }
+  .exp-c-out { width: 6.2rem; }
+  .exp-c-verdict { width: 7.2rem; }
+}
+
+/* широкая карточка: таблица слева (~58%), панель справа и не уезжает при прокрутке */
+@container exposure (min-width: 52rem) {
+  .exp-body { grid-template-columns: minmax(0, 58fr) minmax(0, 42fr); }
+  .exp-detail { position: sticky; top: 1rem; }
+}
+/* в раскладке с панелью колонку образа видно, только когда хватает места: образ есть в панели */
+@container exposure (min-width: 52rem) and (max-width: 70rem) {
+  .exp-c-src { display: none; }
+  .exp-c-out { width: 6.6rem; }
+  .exp-c-verdict { width: 7.4rem; }
+}
+
+/* узкая карточка (телефон): список строк без прокрутки вбок -
+   в первой строке точка, порт и оценка, во второй служба и ее тип */
+@container exposure (max-width: 34rem) {
+  .exp-table, .exp-table tbody { display: block; }
+  .exp-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .exp-table .exp-tr {
+    display: grid;
+    grid-template-columns: 0.6rem minmax(0, 1fr) auto;
+    grid-template-areas: 'dot port verdict' '. svc svc';
+    column-gap: 0.6rem;
+    row-gap: 0.1rem;
+    align-items: center;
+    padding: 0.5rem 0.7rem;
+    border-top: 1px solid var(--border);
+  }
+  .exp-table .exp-tr:first-child { border-top: 0; }
+  .exp-table .exp-tr td, .exp-table .exp-tr:hover td {
+    display: block;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .exp-table .exp-tr .exp-c-src, .exp-table .exp-tr .exp-c-out { display: none; }
+  .exp-table .exp-tr .exp-c-dot { grid-area: dot; display: flex; }
+  .exp-table .exp-c-port { grid-area: port; }
+  .exp-table .exp-c-verdict { grid-area: verdict; }
+  .exp-table .exp-tr .exp-c-svc { grid-area: svc; display: flex; align-items: baseline; gap: 0.45rem; min-width: 0; }
+  .exp-c-svc > b { flex: 0 1 auto; min-width: 0; }
+  .exp-c-svc > .exp-kind { flex: 0 1 auto; min-width: 0; }
+  .exp-tr:hover { background: var(--hover); }
+  .exp-tr-danger { background: color-mix(in srgb, var(--sev-critical) 6%, transparent); }
+  .exp-tr-on, .exp-tr-on:hover { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  button.exp-pill { padding: 0.2rem 0.6rem; font-size: 0.82rem; }
+  .exp-pills { gap: 0.3rem; }
+  .exp-detail { padding: 0.85rem 0.8rem; }
+  .exp-detail-head .icon-chip { grid-row: auto; }
+  .exp-detail-meta { grid-column: 1 / -1; }
+  .exp-tiles { grid-template-columns: minmax(0, 1fr); }
+  .exp-tiles > div { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
+  .exp-tiles dd { margin: 0; text-align: right; }
+}
+
+@media print {
+  .exp-pills, .exp-detail-actions, .exp-head button { display: none; }
+  .exp-detail { position: static; }
+}

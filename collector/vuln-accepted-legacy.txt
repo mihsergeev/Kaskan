@@ -1,0 +1,49 @@
+GO-2024-2598 crypto/x509: Verify panics on a certificate with an unknown public key algorithm. Only the panel's certificate chain is verified; the worst case is a failed poll cycle (the service restarts), not code execution.
+GO-2024-2599 net/textproto: memory exhaustion in multipart form parsing. The agent never parses multipart forms.
+GO-2024-2600 net/http: sensitive headers forwarded on redirect. The agent follows no redirects (CheckRedirect returns ErrUseLastResponse).
+GO-2024-2687 net/http: HTTP/2 CONTINUATION flood. HTTP/2 is off in the legacy build (empty TLSNextProto, ForceAttemptHTTP2 false).
+GO-2024-2887 net/netip: Is methods on IPv4-mapped IPv6 addresses. Used only to describe local listeners in the report, not for access decisions.
+GO-2024-2963 net/http: 100-continue handling. The agent sends no Expect: 100-continue and runs no HTTP server.
+GO-2025-3373 crypto/x509: IPv6 zone IDs bypass URI name constraints. The agent connects to a panel host name, not to URIs with zone IDs; the panel certificate must still chain to a trusted root.
+GO-2025-3420 net/http: sensitive headers sent after a cross-domain redirect. No redirects are followed.
+GO-2025-3503 net/http: proxy bypass with IPv6 zone IDs in NO_PROXY. The proxy comes from the administrator's environment; the panel URL is set by the administrator.
+GO-2025-3563 net/http/internal: request smuggling via invalid chunked data. That is a server-side issue; the agent runs no HTTP server and talks to one panel over TLS.
+GO-2025-3750 syscall: O_CREATE|O_EXCL handled differently on Windows. The agent's state and lock files live in a directory only SYSTEM, Administrators and the service account can write.
+GO-2025-3751 net/http: sensitive headers not cleared on cross-origin redirect. No redirects are followed.
+GO-2025-4007 crypto/x509: quadratic name constraint checks. Reachable only from the panel's certificate chain: CPU use in one poll, no code execution.
+GO-2025-4008 crypto/tls: ALPN error contains attacker-controlled text. The error text goes only to the local log.
+GO-2025-4009 encoding/pem: quadratic parsing of invalid input. PEM is read only from the administrator's CA file in the agent config.
+GO-2025-4010 net/url: bracketed IPv6 host validation. URLs come from the agent config written by the installer, not from the network.
+GO-2025-4011 encoding/asn1: memory exhaustion on a DER payload. Reachable only from the panel's certificate chain; bounded by the TLS record size.
+GO-2025-4012 net/http: no limit on parsed cookies. The agent sets and reads no cookies.
+GO-2025-4013 crypto/x509: panic on DSA public keys. Only the panel's chain is verified; the worst case is a failed poll cycle.
+GO-2025-4155 crypto/x509: resource use when printing a host name error. Only for the panel's own certificate.
+GO-2025-4175 crypto/x509: excluded DNS name constraints applied wrongly. The panel certificate must still chain to a trusted root; constrained private CAs are not used by the panel installers.
+GO-2026-4337 crypto/tls: unexpected session resumption. The legacy client has no session cache and uses TLS 1.2 only.
+GO-2026-4340 crypto/tls: handshake messages at the wrong encryption level. TLS 1.3 only; the legacy client is limited to TLS 1.2.
+GO-2026-4601 net/url: IPv6 host literal parsing. URLs come from the agent config.
+GO-2026-4870 crypto/tls: unauthenticated TLS 1.3 KeyUpdate. TLS 1.3 is off in the legacy client.
+GO-2026-4918 net/http: HTTP/2 transport loop on bad SETTINGS_MAX_FRAME_SIZE. HTTP/2 is off in the legacy build.
+GO-2026-4946 crypto/x509: inefficient policy validation. Only the panel's chain; CPU use in one poll.
+GO-2026-4947 crypto/x509: unexpected work during chain building. Only the panel's chain; CPU use in one poll.
+GO-2026-4971 net: panic in Dial and LookupPort on a NUL byte on Windows. Host and port come from the agent config written by the installer.
+GO-2026-5026 net/http: ASCII-only Punycode labels not rejected. The panel host name comes from the agent config.
+GO-2026-5037 crypto/x509: inefficient candidate host name parsing. Only for the panel's own certificate.
+GO-2026-5039 net/textproto: unescaped input in errors. The error text goes to the local log only.
+GO-2026-5856 crypto/tls: Encrypted Client Hello privacy leak. The agent does not use ECH (and the legacy client is TLS 1.2 only).
+GO-2026-5972 encoding/asn1: no recursion depth limit. Reachable only from the panel's certificate chain; bounded by the TLS record size.
+GO-2026-6090 crypto/tls: no limit on post-handshake messages. Post-handshake messages are TLS 1.3; the legacy client is TLS 1.2 only.
+GO-2026-6218 net/url: quadratic resolvePath. The agent resolves no relative URLs from the network.
+GO-2026-6603 net/http: HTTP/2 server memory exhaustion via trailers. The agent runs no HTTP server and HTTP/2 is off.
+GO-2026-6605 net/http: HTTP/1 client desync after a rejected CONNECT. Only through an administrator-configured proxy; the TLS session to the panel is still verified.
+GO-2026-6607 crypto/tls: malformed ECH outer extension references. ECH is not used.
+GO-2026-6608 net/textproto: memory limit bypass in MIME header parsing. Response headers come only from the panel over verified TLS; response bodies are read with a size limit.
+GO-2026-6610 net/http: HTTP/2 transport accepts malformed framing headers. HTTP/2 is off in the legacy build.
+GO-2026-6611 net/http: CPU use from repeated HTTP/2 window changes. HTTP/2 is off in the legacy build.
+GO-2026-6612 net/http: double flow control refund on HTTP/2 server streams. No HTTP server, HTTP/2 is off.
+GO-2026-6613 net/http: HTTP/1 server desync after a 2xx CONNECT response. Server-side; the agent runs no HTTP server.
+GO-2026-6617 net/http: HTTP/2 server crash from an HPACK encoder race. No HTTP server, HTTP/2 is off.
+GO-2026-6809 crypto/x509: distrust of compromised intermediate certificates. The legacy build verifies against the Windows root store, which Windows Update keeps current; the panel certificate is still checked against the panel host name.
+GO-2026-6859 net/http: HTTP/1 server crash from a MaxBytesReader header race. Server-side; the agent runs no HTTP server.
+GO-2026-7049 net/http: HTTPS proxy HTTP/2 connection pooled under the target authority. HTTP/2 is off in the legacy build.
+GO-2026-7051 net/http: CPU use in IDNA processing. The panel host name comes from the agent config.

@@ -1,0 +1,11 @@
+# Kaskan collector signing keys: the trust anchor of the release installer.
+#
+# One ed25519 public key per line, the raw 32 bytes in base64 (the same form as
+# KASKAN_COLLECTOR_PUBKEY). deploy/release-installer.py builds kaskan-install.sh
+# for GitHub Releases with exactly these keys, and that installer accepts no key
+# from the panel. Their fingerprints are listed in SECURITY.md.
+#
+# Rotation: add the new key here and release, sign builds with the new key, and
+# remove the old key only after no supported panel serves builds signed with it.
+# The private keys never leave the owner's offline storage.
+KTggin/SaB0vo8xAjn67TNPZWQ42Ov+KBFJC11OmWd8=

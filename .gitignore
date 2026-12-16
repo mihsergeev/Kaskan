@@ -1,0 +1,37 @@
+# --- секреты и данные ---
+# Шаблон без слеша совпадает с именем файла целиком: «.env» не закрывает
+# «prod.env», поэтому перечисляем явно.
+.env
+*.env
+!.env.example
+data/
+backups/
+secret/
+*.sealed
+*.key
+*.pem
+# открытые корни Mozilla для legacy-сборки агента (collector/legacy_roots_test.go)
+!collector/legacy_roots.pem
+*.p12
+*.kdbx
+*.tar.gz
+*.dump
+*.sql
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# --- node ---
+node_modules/
+dist/
+*.tsbuildinfo
+# флаги копирует из flag-icons scripts/copy-flags.mjs перед сборкой
+frontend/public/flags/
+
+# --- прочее ---
+.DS_Store
+*.log

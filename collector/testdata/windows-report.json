@@ -1,0 +1,1063 @@
+{
+ "schema": 1,
+ "agent": {
+  "version": "0.11.0",
+  "mode": "file",
+  "euid": -1
+ },
+ "collected_at": "2026-12-11T18:45:19.7835235Z",
+ "duration_ms": 72,
+ "host": {
+  "hostname": "WIN-EXAMPLE01",
+  "machine_id": "00000000-0000-4000-8000-000000000001",
+  "os": {
+   "id": "windows",
+   "id_like": "",
+   "version_id": "10.0.26100",
+   "version_codename": "24H2",
+   "name": "Windows",
+   "pretty_name": "Windows 11 IoT Enterprise LTSC 2024"
+  },
+  "kernel": {
+   "release": "10.0.26100.9974",
+   "version": "26100.1.amd64fre.ge_release.240331-1435",
+   "installed": [],
+   "livepatch": false
+  },
+  "arch": "amd64",
+  "uptime_s": 173554,
+  "virtualization": "hyper-v",
+  "cpu": {
+   "model": "AMD Ryzen 9 7900X3D 12-Core Processor",
+   "cores": 12,
+   "microcode": ""
+  },
+  "cpu_vulnerabilities": {},
+  "reboot_required": true,
+  "reboot_packages": [],
+  "apparmor": "",
+  "selinux": "",
+  "sysctl": {},
+  "mounts": [],
+  "memory_total_mb": 21998,
+  "timezone": "UTC",
+  "auto_updates": "windows-update",
+  "package_managers": []
+ },
+ "packages": [
+  {
+   "name": "7-Zip 26.02 (x64 edition)",
+   "version": "26.02.00.0",
+   "arch": "x64",
+   "type": "windows-program",
+   "source": "Igor Pavlov"
+  },
+  {
+   "name": "Docker Desktop",
+   "version": "4.75.0",
+   "arch": "x64",
+   "type": "windows-program",
+   "source": "Docker Inc."
+  },
+  {
+   "name": "Git",
+   "version": "2.47.1.2",
+   "arch": "x64",
+   "type": "windows-program",
+   "source": "The Git Development Community"
+  },
+  {
+   "name": "GitHub CLI",
+   "version": "2.96.0",
+   "arch": "x64",
+   "type": "windows-program",
+   "source": "GitHub, Inc."
+  },
+  {
+   "name": "Google Chrome",
+   "version": "158.0.8127.109",
+   "arch": "x86",
+   "type": "windows-program",
+   "source": "Google LLC"
+  },
+  {
+   "name": "Microsoft .NET SDK 10.0.401 (x64)",
+   "version": "10.4.126.42413",
+   "arch": "x86",
+   "type": "windows-program",
+   "source": "Microsoft Corporation"
+  },
+  {
+   "name": "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.42.34433",
+   "version": "14.42.34433.0",
+   "arch": "x86",
+   "type": "windows-program",
+   "source": "Microsoft Corporation"
+  },
+  {
+   "name": "Microsoft Windows Application Compatibility Fix Database",
+   "version": "",
+   "arch": "x64",
+   "type": "windows-program"
+  },
+  {
+   "name": "Node.js",
+   "version": "24.15.0",
+   "arch": "x64",
+   "type": "windows-program",
+   "source": "Node.js Foundation"
+  },
+  {
+   "name": "OpenVPN 2.7.4-I001 amd64",
+   "version": "2.7.401",
+   "arch": "x64",
+   "type": "windows-program",
+   "source": "OpenVPN, Inc."
+  },
+  {
+   "name": "Python Launcher",
+   "version": "3.12.10150.0",
+   "arch": "x86",
+   "type": "windows-program",
+   "source": "Python Software Foundation"
+  },
+  {
+   "name": "WinSCP 6.5.6",
+   "version": "6.5.6",
+   "arch": "x86",
+   "type": "windows-program",
+   "source": "Martin Prikryl"
+  },
+  {
+   "name": "Среда выполнения Microsoft Edge WebView2 Runtime",
+   "version": "158.0.4370.61",
+   "arch": "x86",
+   "type": "windows-program",
+   "source": "Корпорация Майкрософт"
+  }
+ ],
+ "listening": [
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 135,
+   "pid": 1728,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "192.0.2.10",
+   "port": 139,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp",
+   "address": "192.0.2.12",
+   "port": 139,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp",
+   "address": "192.0.2.1",
+   "port": 139,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp",
+   "address": "192.0.2.178",
+   "port": 139,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 445,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 2179,
+   "pid": 2064,
+   "process": "vmms.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 3389,
+   "pid": 5668,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 5040,
+   "pid": 11124,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 5357,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 7680,
+   "pid": 4236,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 49664,
+   "pid": 1436,
+   "process": "lsass.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 49665,
+   "pid": 1260,
+   "process": "wininit.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 49666,
+   "pid": 2076,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 49667,
+   "pid": 4120,
+   "process": "spoolsv.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 49668,
+   "pid": 3340,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 49683,
+   "pid": 7960,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp",
+   "address": "0.0.0.0",
+   "port": 49686,
+   "pid": 1408,
+   "process": "services.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 135,
+   "pid": 1728,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 445,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 2179,
+   "pid": 2064,
+   "process": "vmms.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 3389,
+   "pid": 5668,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 5357,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 7680,
+   "pid": 4236,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 49664,
+   "pid": 1436,
+   "process": "lsass.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 49665,
+   "pid": 1260,
+   "process": "wininit.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 49666,
+   "pid": 2076,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 49667,
+   "pid": 4120,
+   "process": "spoolsv.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 49668,
+   "pid": 3340,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 49683,
+   "pid": 7960,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "tcp6",
+   "address": "::",
+   "port": 49686,
+   "pid": 1408,
+   "process": "services.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 53,
+   "pid": 4684,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.1",
+   "port": 67,
+   "pid": 4684,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.1",
+   "port": 68,
+   "pid": 4684,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.10",
+   "port": 137,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.12",
+   "port": 137,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.1",
+   "port": 137,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.178",
+   "port": 137,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.10",
+   "port": 138,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.12",
+   "port": 138,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.1",
+   "port": 138,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.178",
+   "port": 138,
+   "pid": 4,
+   "process": "System"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 500,
+   "pid": 4656,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.10",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.12",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "127.0.0.1",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.1",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.178",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 3389,
+   "pid": 5668,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 3702,
+   "pid": 3784,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 4500,
+   "pid": 4656,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 5050,
+   "pid": 11124,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 5355,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 49553,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "127.0.0.1",
+   "port": 53323,
+   "pid": 4228,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 53324,
+   "pid": 3784,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 54415,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 55113,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 55891,
+   "pid": 4684,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 55892,
+   "pid": 4684,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 58080,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.12",
+   "port": 61482,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.10",
+   "port": 61483,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.178",
+   "port": 61484,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "127.0.0.1",
+   "port": 61485,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "192.0.2.1",
+   "port": 61486,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 63205,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 63791,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp",
+   "address": "0.0.0.0",
+   "port": 64031,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 500,
+   "pid": 4656,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::1",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::1",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::2",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::3",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::4",
+   "port": 1900,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 3389,
+   "pid": 5668,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 3702,
+   "pid": 3784,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 4500,
+   "pid": 4656,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 5355,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 49553,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 53325,
+   "pid": 3784,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 54415,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 55113,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 55893,
+   "pid": 4684,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 58080,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::3",
+   "port": 61477,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::4",
+   "port": 61478,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::1",
+   "port": 61479,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::1",
+   "port": 61480,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "fe80::2",
+   "port": 61481,
+   "pid": 6840,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 63205,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 63791,
+   "pid": 3012,
+   "process": "svchost.exe"
+  },
+  {
+   "proto": "udp6",
+   "address": "::",
+   "port": 64031,
+   "pid": 3012,
+   "process": "svchost.exe"
+  }
+ ],
+ "services": [
+  "AppXSvc",
+  "Appinfo",
+  "AudioEndpointBuilder",
+  "Audiosrv",
+  "BDESVC",
+  "BFE",
+  "BrokerInfrastructure",
+  "CDPSvc",
+  "CDPUserSvc_1a2b3",
+  "CertPropSvc",
+  "CoreMessagingRegistrar",
+  "CryptSvc",
+  "DPS",
+  "DcomLaunch",
+  "DeviceAssociationService",
+  "Dhcp",
+  "DiagTrack",
+  "DispBrokerDesktopSvc",
+  "DisplayEnhancementService",
+  "Dnscache",
+  "DoSvc",
+  "DsSvc",
+  "DusmSvc",
+  "EventLog",
+  "EventSystem",
+  "FDResPub",
+  "FontCache",
+  "HvHost",
+  "IKEEXT",
+  "InstallService",
+  "InventorySvc",
+  "KeyIso",
+  "LSM",
+  "LanmanServer",
+  "LanmanWorkstation",
+  "LicenseManager",
+  "MDCoreSvc",
+  "NcbService",
+  "NcdAutoSetup",
+  "NetSetupSvc",
+  "PcaSvc",
+  "PlugPlay",
+  "PolicyAgent",
+  "Power",
+  "ProfSvc",
+  "RmSvc",
+  "RpcEptMapper",
+  "RpcSs",
+  "SENS",
+  "SSDPSRV",
+  "SamSs",
+  "ScDeviceEnum",
+  "Schedule",
+  "SecurityHealthService",
+  "SessionEnv",
+  "SharedAccess",
+  "ShellHWDetection",
+  "Spooler",
+  "StateRepository",
+  "StorSvc",
+  "SysMain",
+  "SystemEventsBroker",
+  "TermService",
+  "TextInputManagementService",
+  "Themes",
+  "TimeBrokerSvc",
+  "TokenBroker",
+  "TrkWks",
+  "UdkUserSvc_1a2b3",
+  "UmRdpService",
+  "UserManager",
+  "UsoSvc",
+  "VSS",
+  "VaultSvc",
+  "WSLService",
+  "WSearch",
+  "Wcmsvc",
+  "WdNisSvc",
+  "WdiSystemHost",
+  "WinDefend",
+  "WinHttpAutoProxySvc",
+  "Winmgmt",
+  "WpnService",
+  "WpnUserService_1a2b3",
+  "camsvc",
+  "cbdhsvc_1a2b3",
+  "hns",
+  "iphlpsvc",
+  "lfsvc",
+  "lmhosts",
+  "mpssvc",
+  "netprofm",
+  "nsi",
+  "seclogon",
+  "swprv",
+  "vmcompute",
+  "vmicheartbeat",
+  "vmickvpexchange",
+  "vmicrdv",
+  "vmicshutdown",
+  "vmictimesync",
+  "vmicvss",
+  "vmms",
+  "wcncsvc",
+  "webthreatdefsvc",
+  "webthreatdefusersvc_1a2b3",
+  "whesvc",
+  "wscsvc",
+  "wuauserv"
+ ],
+ "ssh": {
+  "present": false,
+  "version": "",
+  "config": {}
+ },
+ "users": {
+  "accounts": [
+   {
+    "name": "DefaultAccount",
+    "uid": 0,
+    "shell": "",
+    "login": false,
+    "password": "unknown"
+   },
+   {
+    "name": "ops",
+    "uid": 0,
+    "shell": "",
+    "login": true,
+    "password": "unknown"
+   },
+   {
+    "name": "operator",
+    "uid": 0,
+    "shell": "",
+    "login": true,
+    "password": "unknown"
+   },
+   {
+    "name": "WDAGUtilityAccount",
+    "uid": 0,
+    "shell": "",
+    "login": false,
+    "password": "unknown"
+   },
+   {
+    "name": "Администратор",
+    "uid": 0,
+    "shell": "",
+    "login": false,
+    "password": "unknown"
+   },
+   {
+    "name": "Гость",
+    "uid": 0,
+    "shell": "",
+    "login": false,
+    "password": "unknown"
+   }
+  ],
+  "uid0": [
+   "Администратор",
+   "operator",
+   "ops",
+   "EXAMPLE\\Domain Admins"
+  ],
+  "empty_password": [],
+  "sudo_nopasswd": [],
+  "privileged_groups": {
+   "Administrators": [
+    "Администратор",
+    "operator",
+    "ops",
+    "EXAMPLE\\Domain Admins"
+   ]
+  },
+  "authorized_keys": []
+ },
+ "firewall": {
+  "active": true,
+  "backend": "windows-firewall",
+  "input_policy": "drop",
+  "rules": 219,
+  "ufw": "",
+  "firewalld": "",
+  "ports": null
+ },
+ "docker": {
+  "present": false,
+  "version": "",
+  "containers": [],
+  "images": []
+ },
+ "hardening": {},
+ "windows": {
+  "edition_id": "IoTEnterpriseS",
+  "product_name_raw": "Windows 10 IoT Enterprise LTSC 2024",
+  "installation_type": "Client",
+  "display_version": "24H2",
+  "build": 26100,
+  "ubr": 9974,
+  "hotfixes": [
+   {
+    "id": "KB5132061",
+    "installed_on": "2026-11-16"
+   },
+   {
+    "id": "KB5127690",
+    "installed_on": "2026-10-15"
+   },
+   {
+    "id": "KB5127648",
+    "installed_on": "2026-10-15"
+   },
+   {
+    "id": "KB5121003",
+    "installed_on": "2026-08-21"
+   },
+   {
+    "id": "KB5101650",
+    "installed_on": "2026-07-15"
+   },
+   {
+    "id": "KB5066835",
+    "installed_on": "2025-10-16"
+   },
+   {
+    "id": "KB5063878",
+    "installed_on": "2025-08-20"
+   },
+   {
+    "id": "KB5050575",
+    "installed_on": "2025-02-03"
+   },
+   {
+    "id": "KB5048779",
+    "installed_on": "2025-02-03"
+   },
+   {
+    "id": "KB5043080",
+    "installed_on": "2024-09-06"
+   }
+  ],
+  "last_update_at": "2026-11-16T19:40:59Z",
+  "features": [],
+  "security": {
+   "auto_update": "true",
+   "credential_guard": "unknown",
+   "defender_realtime": "true",
+   "defender_signature_age_days": "0",
+   "firewall_domain": "true",
+   "firewall_private": "true",
+   "firewall_public": "true",
+   "llmnr_disabled": "false",
+   "lsa_ppl": "true",
+   "rdp_enabled": "true",
+   "rdp_nla": "true",
+   "reboot_pending": "true",
+   "smb1_enabled": "false",
+   "tls10_server": "unknown",
+   "tls11_server": "unknown",
+   "uac_enabled": "true",
+   "winrm_listener": "false"
+  }
+ },
+ "errors": [
+  "privileges: running as WIN-EXAMPLE01\\operator without administrator rights: owners of other services' processes are not collected",
+  "docker: containers on Windows are not collected yet",
+  "sbom: not collected on Windows yet: installed programs are in packages"
+ ]
+}

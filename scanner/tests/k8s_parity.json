@@ -1,0 +1,1234 @@
+{
+ "comment": "Shared by collector/cluster_test.go, scanner/tests/test_k8s.py and backend/tests: raw Kubernetes API answers and the snapshot the scanner makes of them. The cluster helper must produce the same snapshot. Regenerate the expected part with the scanner, never by hand.",
+ "version": {
+  "major": "1",
+  "minor": "36",
+  "gitVersion": "v1.36.6+k3s1",
+  "gitCommit": "abc",
+  "platform": "linux/amd64",
+  "goVersion": "go1.25"
+ },
+ "forbidden": [
+  "role_bindings"
+ ],
+ "pages": {
+  "nodes": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "name": "node-1",
+       "labels": {
+        "node-role.kubernetes.io/master": "true",
+        "node-role.kubernetes.io/control-plane": "true",
+        "kubernetes.io/hostname": "node-1"
+       }
+      },
+      "status": {
+       "nodeInfo": {
+        "kubeletVersion": "v1.36.6+k3s1",
+        "osImage": "Ubuntu 26.04 LTS",
+        "kernelVersion": "6.17.0-5-generic",
+        "containerRuntimeVersion": "containerd://2.1.4",
+        "machineID": "must-not-leak-machine"
+       },
+       "addresses": [
+        {
+         "type": "InternalIP",
+         "address": "192.0.2.11"
+        }
+       ]
+      }
+     },
+     {
+      "metadata": {
+       "name": "node-2"
+      },
+      "status": {}
+     }
+    ]
+   }
+  ],
+  "namespaces": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "name": "default",
+       "uid": "11111111-1111-4111-8111-111111111111"
+      }
+     },
+     {
+      "metadata": {
+       "name": "kube-system",
+       "uid": "22222222-2222-4222-8222-222222222222"
+      }
+     },
+     {
+      "metadata": {
+       "name": "apps",
+       "labels": {
+        "pod-security.kubernetes.io/enforce": "restricted",
+        "pod-security.kubernetes.io/warn": "baseline",
+        "pod-security.kubernetes.io/audit": "privileged\nx",
+        "pod-security.kubernetes.io/enforce-version": "latest",
+        "team": "secret-team-name"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "pods": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1",
+     "continue": "p1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "namespace": "default",
+       "name": "debug",
+       "uid": "00000000-0000-4000-8000-000000000001",
+       "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"secret\":\"must-not-leak-annot\"}"
+       },
+       "managedFields": [
+        {
+         "manager": "kubectl",
+         "fieldsV1": {
+          "f:spec": {}
+         }
+        }
+       ],
+       "ownerReferences": [
+        {
+         "kind": "ReplicaSet",
+         "name": "debug-7d9f",
+         "uid": "u"
+        },
+        {
+         "kind": "Other",
+         "name": "x"
+        }
+       ]
+      },
+      "spec": {
+       "serviceAccountName": "default",
+       "nodeName": "node-1",
+       "hostPID": true,
+       "hostNetwork": true,
+       "securityContext": {
+        "runAsNonRoot": false,
+        "seccompProfile": {
+         "type": "RuntimeDefault"
+        }
+       },
+       "automountServiceAccountToken": false,
+       "initContainers": [
+        {
+         "name": "init",
+         "image": "busybox:1.37",
+         "securityContext": {
+          "runAsUser": 0,
+          "seccompProfile": {}
+         },
+         "volumeMounts": [
+          {
+           "name": "logs",
+           "mountPath": "/l",
+           "readOnly": true
+          }
+         ]
+        }
+       ],
+       "containers": [
+        {
+         "name": "app",
+         "image": "busybox",
+         "env": [
+          {
+           "name": "DB_PASSWORD",
+           "value": "must-not-leak-1"
+          },
+          {
+           "name": "STRIPE_API_KEY",
+           "value": "must-not-leak-2"
+          },
+          {
+           "name": "DATABASE_URL",
+           "value": "postgres://app:must-not-leak-3@db.example.invalid/app"
+          },
+          {
+           "name": "JWT_SECRET",
+           "valueFrom": {
+            "secretKeyRef": {
+             "name": "jwt",
+             "key": "secret"
+            }
+           }
+          },
+          {
+           "name": "POSTGRES_PASSWORD_FILE",
+           "value": "/run/secrets/db"
+          },
+          {
+           "name": "AWS_ACCESS_KEY_ID",
+           "value": "AKIAEXAMPLE"
+          },
+          {
+           "name": "PUBLIC_KEY",
+           "value": "ssh-ed25519 AAAA"
+          },
+          {
+           "name": "AUTH_TOKEN",
+           "value": "$(OTHER_VAR)"
+          },
+          {
+           "name": "DISABLE_PASSWORD",
+           "value": "true"
+          },
+          {
+           "name": "SPACED_TOKEN",
+           "value": "\u2003 TRUE \u2003"
+          },
+          {
+           "name": "PWD",
+           "value": "/app"
+          },
+          {
+           "name": "OLDPWD",
+           "value": "/"
+          },
+          {
+           "name": "LOG_LEVEL",
+           "value": "debug"
+          },
+          {
+           "name": "redis_pass",
+           "value": "must-not-leak-4"
+          },
+          {
+           "name": "Api_Key",
+           "value": "must-not-leak-5"
+          },
+          {
+           "name": "SENTRY_DSN",
+           "value": "https://key:must-not-leak-6@sentry.example.invalid/1"
+          },
+          {
+           "name": "EMPTY_SECRET",
+           "value": ""
+          },
+          {
+           "name": "NUM_TOKEN",
+           "value": 12345
+          },
+          {
+           "name": 7,
+           "value": "must-not-leak-7"
+          },
+          {
+           "name": "TOKEN\u0007BELL",
+           "value": "must-not-leak-8"
+          },
+          {
+           "value": "must-not-leak-9"
+          },
+          "not-an-object"
+         ],
+         "securityContext": {
+          "privileged": true,
+          "capabilities": {
+           "add": [
+            "CAP_SYS_ADMIN",
+            "net_raw",
+            "cap_chown"
+           ]
+          },
+          "runAsUser": 1000,
+          "runAsNonRoot": true,
+          "allowPrivilegeEscalation": true,
+          "readOnlyRootFilesystem": true,
+          "seccompProfile": {
+           "type": "Unconfined"
+          }
+         },
+         "resources": {
+          "limits": {
+           "memory": "256Mi",
+           "cpu": "1",
+           "ephemeral-storage": "1Gi"
+          },
+          "requests": {
+           "cpu": "100m"
+          }
+         },
+         "volumeMounts": [
+          {
+           "name": "etc",
+           "mountPath": "/host/etc"
+          },
+          {
+           "name": "logs",
+           "mountPath": "/l",
+           "readOnly": true
+          }
+         ]
+        },
+        {
+         "name": "sidecar",
+         "image": "registry.example.invalid/lib/proxy@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+         "securityContext": {
+          "runAsUser": 1000.0,
+          "allowPrivilegeEscalation": false
+         },
+         "volumeMounts": [
+          {
+           "name": "etc",
+           "mountPath": "/e",
+           "readOnly": true
+          }
+         ],
+         "env": [
+          {
+           "name": "PROXY_PASSWORD",
+           "value": "must-not-leak-10"
+          }
+         ]
+        }
+       ],
+       "volumes": [
+        {
+         "name": "etc",
+         "hostPath": {
+          "path": "/etc",
+          "type": "Directory"
+         }
+        },
+        {
+         "name": "logs",
+         "hostPath": {
+          "path": "/var/log"
+         }
+        },
+        {
+         "name": "unmounted",
+         "hostPath": {
+          "path": "/var/run/docker.sock"
+         }
+        },
+        {
+         "name": "tmp",
+         "emptyDir": {}
+        },
+        {
+         "name": "cfg",
+         "configMap": {
+          "name": "app-config"
+         }
+        }
+       ]
+      },
+      "status": {
+       "phase": "Running",
+       "podIP": "192.0.2.50"
+      }
+     },
+     {
+      "metadata": {
+       "namespace": "kube-system",
+       "name": "coredns-1",
+       "uid": "00000000-0000-4000-8000-000000000001",
+       "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"secret\":\"must-not-leak-annot\"}"
+       },
+       "managedFields": [
+        {
+         "manager": "kubectl",
+         "fieldsV1": {
+          "f:spec": {}
+         }
+        }
+       ],
+       "ownerReferences": []
+      },
+      "spec": {
+       "serviceAccountName": "coredns",
+       "nodeName": "node-1",
+       "containers": [
+        {
+         "name": "coredns",
+         "image": "rancher/mirrored-coredns-coredns:1.12.0",
+         "securityContext": {
+          "capabilities": {
+           "add": [
+            "NET_BIND_SERVICE"
+           ],
+           "drop": [
+            "ALL"
+           ]
+          },
+          "readOnlyRootFilesystem": true,
+          "allowPrivilegeEscalation": false
+         }
+        }
+       ]
+      },
+      "status": {
+       "phase": "Running",
+       "podIP": "192.0.2.50"
+      }
+     }
+    ]
+   },
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "namespace": "  spaced\u00a0ns\u3000 ",
+       "name": "ctl\u0000name\nwith\r\u007fcontrols\u0085end xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+       "uid": "00000000-0000-4000-8000-000000000001",
+       "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"secret\":\"must-not-leak-annot\"}"
+       },
+       "managedFields": [
+        {
+         "manager": "kubectl",
+         "fieldsV1": {
+          "f:spec": {}
+         }
+        }
+       ]
+      },
+      "spec": {
+       "nodeName": "node-2\t",
+       "containers": [
+        {
+         "name": "\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f",
+         "image": "app:latest",
+         "env": [
+          {
+           "name": "TOKEN",
+           "value": "x"
+          }
+         ]
+        }
+       ]
+      },
+      "status": {
+       "phase": "Pending",
+       "podIP": "192.0.2.50"
+      }
+     },
+     {
+      "metadata": {
+       "namespace": "apps",
+       "name": "web",
+       "uid": "00000000-0000-4000-8000-000000000001",
+       "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"secret\":\"must-not-leak-annot\"}"
+       },
+       "managedFields": [
+        {
+         "manager": "kubectl",
+         "fieldsV1": {
+          "f:spec": {}
+         }
+        }
+       ],
+       "ownerReferences": [
+        {
+         "kind": "StatefulSet",
+         "name": "web"
+        }
+       ]
+      },
+      "spec": {
+       "automountServiceAccountToken": true,
+       "securityContext": {
+        "seccompProfile": {
+         "type": "RuntimeDefault"
+        },
+        "runAsNonRoot": "yes"
+       },
+       "containers": [
+        {
+         "name": "web",
+         "image": "web:1",
+         "securityContext": {
+          "runAsUser": "1000"
+         }
+        }
+       ]
+      },
+      "status": {
+       "phase": "Running",
+       "podIP": "192.0.2.50"
+      }
+     },
+     {
+      "metadata": {
+       "namespace": "apps",
+       "name": "bare",
+       "uid": "00000000-0000-4000-8000-000000000001",
+       "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"secret\":\"must-not-leak-annot\"}"
+       },
+       "managedFields": [
+        {
+         "manager": "kubectl",
+         "fieldsV1": {
+          "f:spec": {}
+         }
+        }
+       ]
+      },
+      "spec": {},
+      "status": {
+       "phase": "Running",
+       "podIP": "192.0.2.50"
+      }
+     }
+    ]
+   }
+  ],
+  "network_policies": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "namespace": "apps",
+       "name": "default-deny"
+      },
+      "spec": {
+       "podSelector": {}
+      }
+     }
+    ]
+   }
+  ],
+  "cluster_role_bindings": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "name": "ci-deployer-admin"
+      },
+      "roleRef": {
+       "apiGroup": "rbac.authorization.k8s.io",
+       "kind": "ClusterRole",
+       "name": "cluster-admin"
+      },
+      "subjects": [
+       {
+        "kind": "ServiceAccount",
+        "name": "ci-deployer",
+        "namespace": "default"
+       },
+       {
+        "kind": "Group",
+        "name": "system:masters"
+       }
+      ]
+     },
+     {
+      "metadata": {
+       "name": "anon-view"
+      },
+      "roleRef": {
+       "kind": "ClusterRole",
+       "name": "view"
+      },
+      "subjects": [
+       {
+        "kind": "User",
+        "name": "system:anonymous"
+       }
+      ]
+     },
+     {
+      "metadata": {
+       "name": "no-subjects"
+      },
+      "roleRef": {
+       "kind": "ClusterRole",
+       "name": "edit"
+      },
+      "subjects": null
+     }
+    ]
+   }
+  ],
+  "role_bindings": [],
+  "cluster_roles": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1",
+     "continue": "p1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "name": "cluster-admin"
+      },
+      "rules": [
+       {
+        "verbs": [
+         "*"
+        ],
+        "resources": [
+         "*"
+        ],
+        "apiGroups": [
+         "*"
+        ]
+       },
+       {
+        "verbs": [
+         "*"
+        ],
+        "nonResourceURLs": [
+         "*"
+        ]
+       }
+      ]
+     },
+     {
+      "metadata": {
+       "name": "wild"
+      },
+      "rules": [
+       {
+        "verbs": [
+         "*"
+        ],
+        "resources": [
+         "*"
+        ],
+        "apiGroups": [
+         ""
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "name": "empty"
+      }
+     }
+    ]
+   }
+  ],
+  "service_accounts": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "namespace": "default",
+       "name": "default"
+      }
+     },
+     {
+      "metadata": {
+       "namespace": "default",
+       "name": "ci-deployer"
+      },
+      "automountServiceAccountToken": false,
+      "secrets": [
+       {
+        "name": "must-not-leak-sa-secret"
+       }
+      ]
+     },
+     {
+      "metadata": {
+       "namespace": "apps",
+       "name": "web"
+      },
+      "automountServiceAccountToken": true
+     }
+    ]
+   }
+  ],
+  "ingresses": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "namespace": "shop-prod",
+       "name": "web",
+       "annotations": {
+        "note": "must-not-leak-ingress"
+       }
+      },
+      "spec": {
+       "ingressClassName": "traefik",
+       "rules": [
+        {
+         "host": "Shop.Example.Invalid",
+         "http": {
+          "paths": [
+           {
+            "path": "/must-not-leak-path"
+           }
+          ]
+         }
+        },
+        {
+         "host": "shop.example.invalid"
+        },
+        {
+         "http": {}
+        },
+        {
+         "host": null
+        }
+       ],
+       "tls": [
+        {
+         "hosts": [
+          "shop.example.invalid",
+          "www.shop.example.invalid"
+         ],
+         "secretName": "must-not-leak-tls"
+        },
+        {
+         "secretName": "x"
+        }
+       ]
+      }
+     },
+     {
+      "metadata": {
+       "namespace": "apps",
+       "name": "no-host"
+      },
+      "spec": {
+       "defaultBackend": {
+        "service": {
+         "name": "s"
+        }
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "http_routes": [
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1",
+     "continue": "p1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "namespace": "shop-prod",
+       "name": "admin"
+      },
+      "spec": {
+       "parentRefs": [
+        {
+         "name": "eg",
+         "namespace": "envoy-gateway-system"
+        }
+       ],
+       "hostnames": [
+        "admin.shop.example.invalid",
+        "link.shop.example.invalid"
+       ],
+       "rules": [
+        {
+         "backendRefs": [
+          {
+           "name": "must-not-leak-backend",
+           "port": 80
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "kind": "List",
+    "apiVersion": "v1",
+    "metadata": {
+     "resourceVersion": "1"
+    },
+    "items": [
+     {
+      "metadata": {
+       "namespace": "shop-rehearsal",
+       "name": "partners"
+      },
+      "spec": {
+       "hostnames": [
+        "partners.sp-rehearsal.test",
+        "*.wild.example.invalid",
+        "  ctl\u0007name\n",
+        "partners.sp-rehearsal.test",
+        "",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+       ]
+      }
+     },
+     {
+      "metadata": {
+       "namespace": "apps",
+       "name": "any-host"
+      },
+      "spec": {}
+     }
+    ]
+   }
+  ]
+ },
+ "expected": {
+  "version": {
+   "git_version": "v1.36.6+k3s1",
+   "platform": "linux/amd64"
+  },
+  "errors": [
+   "role_bindings: forbidden"
+  ],
+  "nodes": [
+   {
+    "name": "node-1",
+    "kubelet_version": "v1.36.6+k3s1",
+    "os_image": "Ubuntu 26.04 LTS",
+    "kernel": "6.17.0-5-generic",
+    "runtime": "containerd://2.1.4",
+    "roles": [
+     "control-plane",
+     "master"
+    ]
+   },
+   {
+    "name": "node-2",
+    "kubelet_version": "",
+    "os_image": "",
+    "kernel": "",
+    "runtime": "",
+    "roles": []
+   }
+  ],
+  "namespaces": [
+   {
+    "name": "default",
+    "psa": {}
+   },
+   {
+    "name": "kube-system",
+    "psa": {}
+   },
+   {
+    "name": "apps",
+    "psa": {
+     "enforce": "restricted",
+     "warn": "baseline",
+     "audit": "privileged x"
+    }
+   }
+  ],
+  "pods": [
+   {
+    "namespace": "default",
+    "name": "debug",
+    "owner": "ReplicaSet/debug-7d9f",
+    "service_account": "default",
+    "node": "node-1",
+    "phase": "Running",
+    "host_network": true,
+    "host_pid": true,
+    "host_ipc": false,
+    "run_as_non_root": false,
+    "automount_token": false,
+    "containers": [
+     {
+      "name": "init",
+      "image": "busybox:1.37",
+      "privileged": false,
+      "caps_add": [],
+      "run_as_user": 0,
+      "run_as_non_root": null,
+      "allow_privilege_escalation": null,
+      "read_only_root": false,
+      "limits": [],
+      "seccomp": "RuntimeDefault",
+      "secret_env": []
+     },
+     {
+      "name": "app",
+      "image": "busybox",
+      "privileged": true,
+      "caps_add": [
+       "SYS_ADMIN",
+       "NET_RAW",
+       "CHOWN"
+      ],
+      "run_as_user": 1000,
+      "run_as_non_root": true,
+      "allow_privilege_escalation": true,
+      "read_only_root": true,
+      "limits": [
+       "cpu",
+       "memory"
+      ],
+      "seccomp": "Unconfined",
+      "secret_env": [
+       "Api_Key",
+       "DATABASE_URL",
+       "DB_PASSWORD",
+       "SENTRY_DSN",
+       "STRIPE_API_KEY",
+       "TOKENBELL",
+       "redis_pass"
+      ]
+     },
+     {
+      "name": "sidecar",
+      "image": "registry.example.invalid/lib/proxy@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "privileged": false,
+      "caps_add": [],
+      "run_as_user": null,
+      "run_as_non_root": null,
+      "allow_privilege_escalation": false,
+      "read_only_root": false,
+      "limits": [],
+      "seccomp": "RuntimeDefault",
+      "secret_env": [
+       "PROXY_PASSWORD"
+      ]
+     }
+    ],
+    "volumes": [
+     {
+      "name": "etc",
+      "host_path": "/etc",
+      "read_only": false
+     },
+     {
+      "name": "logs",
+      "host_path": "/var/log",
+      "read_only": true
+     },
+     {
+      "name": "unmounted",
+      "host_path": "/var/run/docker.sock",
+      "read_only": false
+     }
+    ]
+   },
+   {
+    "namespace": "kube-system",
+    "name": "coredns-1",
+    "owner": "",
+    "service_account": "coredns",
+    "node": "node-1",
+    "phase": "Running",
+    "host_network": false,
+    "host_pid": false,
+    "host_ipc": false,
+    "run_as_non_root": null,
+    "automount_token": null,
+    "containers": [
+     {
+      "name": "coredns",
+      "image": "rancher/mirrored-coredns-coredns:1.12.0",
+      "privileged": false,
+      "caps_add": [
+       "NET_BIND_SERVICE"
+      ],
+      "run_as_user": null,
+      "run_as_non_root": null,
+      "allow_privilege_escalation": false,
+      "read_only_root": true,
+      "limits": [],
+      "seccomp": "",
+      "secret_env": []
+     }
+    ],
+    "volumes": []
+   },
+   {
+    "namespace": "spaced\u00a0ns",
+    "name": "ctlname withcontrolsend xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "owner": "",
+    "service_account": "",
+    "node": "node-2",
+    "phase": "Pending",
+    "host_network": false,
+    "host_pid": false,
+    "host_ipc": false,
+    "run_as_non_root": null,
+    "automount_token": null,
+    "containers": [
+     {
+      "name": "\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f",
+      "image": "app:latest",
+      "privileged": false,
+      "caps_add": [],
+      "run_as_user": null,
+      "run_as_non_root": null,
+      "allow_privilege_escalation": null,
+      "read_only_root": false,
+      "limits": [],
+      "seccomp": "",
+      "secret_env": [
+       "TOKEN"
+      ]
+     }
+    ],
+    "volumes": []
+   },
+   {
+    "namespace": "apps",
+    "name": "web",
+    "owner": "StatefulSet/web",
+    "service_account": "",
+    "node": "",
+    "phase": "Running",
+    "host_network": false,
+    "host_pid": false,
+    "host_ipc": false,
+    "run_as_non_root": null,
+    "automount_token": true,
+    "containers": [
+     {
+      "name": "web",
+      "image": "web:1",
+      "privileged": false,
+      "caps_add": [],
+      "run_as_user": null,
+      "run_as_non_root": null,
+      "allow_privilege_escalation": null,
+      "read_only_root": false,
+      "limits": [],
+      "seccomp": "RuntimeDefault",
+      "secret_env": []
+     }
+    ],
+    "volumes": []
+   },
+   {
+    "namespace": "apps",
+    "name": "bare",
+    "owner": "",
+    "service_account": "",
+    "node": "",
+    "phase": "Running",
+    "host_network": false,
+    "host_pid": false,
+    "host_ipc": false,
+    "run_as_non_root": null,
+    "automount_token": null,
+    "containers": [],
+    "volumes": []
+   }
+  ],
+  "network_policies": [
+   {
+    "namespace": "apps",
+    "name": "default-deny"
+   }
+  ],
+  "cluster_role_bindings": [
+   {
+    "namespace": "",
+    "name": "ci-deployer-admin",
+    "role": "cluster-admin",
+    "role_kind": "ClusterRole",
+    "subjects": [
+     {
+      "kind": "ServiceAccount",
+      "name": "ci-deployer",
+      "namespace": "default"
+     },
+     {
+      "kind": "Group",
+      "name": "system:masters",
+      "namespace": ""
+     }
+    ]
+   },
+   {
+    "namespace": "",
+    "name": "anon-view",
+    "role": "view",
+    "role_kind": "ClusterRole",
+    "subjects": [
+     {
+      "kind": "User",
+      "name": "system:anonymous",
+      "namespace": ""
+     }
+    ]
+   },
+   {
+    "namespace": "",
+    "name": "no-subjects",
+    "role": "edit",
+    "role_kind": "ClusterRole",
+    "subjects": []
+   }
+  ],
+  "role_bindings": [],
+  "cluster_roles": [
+   {
+    "name": "cluster-admin",
+    "rules": [
+     {
+      "verbs": [
+       "*"
+      ],
+      "resources": [
+       "*"
+      ],
+      "api_groups": [
+       "*"
+      ]
+     },
+     {
+      "verbs": [
+       "*"
+      ],
+      "resources": [],
+      "api_groups": []
+     }
+    ]
+   },
+   {
+    "name": "wild",
+    "rules": [
+     {
+      "verbs": [
+       "*"
+      ],
+      "resources": [
+       "*"
+      ],
+      "api_groups": [
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "name": "empty",
+    "rules": []
+   }
+  ],
+  "service_accounts": [
+   {
+    "namespace": "default",
+    "name": "default",
+    "automount": true
+   },
+   {
+    "namespace": "default",
+    "name": "ci-deployer",
+    "automount": false
+   },
+   {
+    "namespace": "apps",
+    "name": "web",
+    "automount": true
+   }
+  ],
+  "ingresses": [
+   {
+    "namespace": "shop-prod",
+    "name": "web",
+    "hosts": [
+     "Shop.Example.Invalid",
+     "shop.example.invalid",
+     "www.shop.example.invalid"
+    ]
+   },
+   {
+    "namespace": "apps",
+    "name": "no-host",
+    "hosts": []
+   }
+  ],
+  "http_routes": [
+   {
+    "namespace": "shop-prod",
+    "name": "admin",
+    "hosts": [
+     "admin.shop.example.invalid",
+     "link.shop.example.invalid"
+    ]
+   },
+   {
+    "namespace": "shop-rehearsal",
+    "name": "partners",
+    "hosts": [
+     "*.wild.example.invalid",
+     "ctlname",
+     "partners.sp-rehearsal.test",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ]
+   },
+   {
+    "namespace": "apps",
+    "name": "any-host",
+    "hosts": []
+   }
+  ]
+ }
+}

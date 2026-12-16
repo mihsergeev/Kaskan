@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "agent": {"version": "0.9.0", "mode": "agent", "euid": 0},
+  "collected_at": "2026-12-01T10:00:00+00:00",
+  "duration_ms": 2100,
+  "host": {
+    "hostname": "win-srv-1.example.invalid",
+    "machine_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    "os": {
+      "id": "windows",
+      "name": "Windows Server 2022 Standard",
+      "pretty_name": "Microsoft Windows Server 2022 Standard",
+      "version_id": "10.0.20348",
+      "version_codename": "21H2"
+    },
+    "kernel": {"release": "10.0.20348.4405"},
+    "arch": "amd64",
+    "reboot_required": false
+  },
+  "packages": [
+    {"name": "Google Chrome", "version": "120.0.6099.110", "type": "windows-program", "source": "Google LLC"},
+    {"name": "7-Zip 23.01 (x64)", "version": "23.01", "type": "windows-program", "source": "Igor Pavlov"},
+    {"name": "Notepad++ (64-bit x64)", "version": "8.5.8", "type": "windows-program", "source": "Notepad++ Team"},
+    {"name": "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33130", "version": "14.38.33130.0",
+     "type": "windows-program", "source": "Microsoft Corporation"},
+    {"name": "Contoso Line-of-Business Agent", "version": "4.2", "type": "windows-program",
+     "source": "Contoso Ltd."}
+  ],
+  "listening": [
+    {"proto": "tcp", "address": "0.0.0.0", "port": 3389, "pid": 1200, "process": "svchost.exe"},
+    {"proto": "tcp", "address": "0.0.0.0", "port": 5985, "pid": 4, "process": "System"},
+    {"proto": "tcp", "address": "127.0.0.1", "port": 1433, "pid": 2300, "process": "sqlservr.exe"}
+  ],
+  "services": ["TermService", "WinRM", "W32Time"],
+  "ssh": {"present": false},
+  "users": {
+    "accounts": [
+      {"name": "Administrator", "uid": 500, "login": true, "password": "set"},
+      {"name": "ops-admin", "uid": 1001, "login": true, "password": "set"},
+      {"name": "Guest", "uid": 501, "login": false, "password": "empty"}
+    ],
+    "uid0": ["Administrator", "ops-admin"]
+  },
+  "firewall": {"active": false},
+  "docker": {"present": false},
+  "errors": [],
+  "windows": {
+    "edition_id": "ServerStandard",
+    "installation_type": "Server",
+    "display_version": "21H2",
+    "build": 20348,
+    "ubr": 4405,
+    "hotfixes": [
+      {"id": "KB5125000", "installed_on": "2026-10-15"},
+      {"id": "kb5012170", "installed_on": "2026-03-10"},
+      {"id": "KB5125000", "installed_on": "2026-10-15"},
+      {"id": "not-a-kb", "installed_on": "2026-10-15"}
+    ],
+    "last_update_at": "2026-10-15T03:00:00Z",
+    "features": ["Web-Server", "RSAT-AD-Tools"],
+    "security": {
+      "smb1_enabled": "true",
+      "rdp_enabled": "true",
+      "rdp_nla": "false",
+      "defender_realtime": "true",
+      "defender_signature_age_days": "3",
+      "firewall_domain": "true",
+      "firewall_private": "true",
+      "firewall_public": "false",
+      "tls10_server": "maybe",
+      "tls11_server": "false",
+      "llmnr_disabled": "unknown",
+      "winrm_listener": "true",
+      "uac_enabled": "true",
+      "lsa_ppl": "false",
+      "credential_guard": "false",
+      "auto_update": "true",
+      "secret_extra_key": "true"
+    }
+  }
+}

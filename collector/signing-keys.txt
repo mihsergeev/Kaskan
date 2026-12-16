@@ -1,0 +1,12 @@
+# Kaskan collector signing keys built into kaskan-agent (go:embed).
+#
+# The same keys as backend/app/collector/signing-keys.txt (one ed25519 public
+# key per line, the raw 32 bytes in base64). The agent accepts a self-update
+# only when the manifest is signed by one of these keys; a key sent by the panel
+# is never used. ops/check-consistency.py fails when the two files differ, and
+# deploy/sign-collector.py refuses to sign then.
+#
+# Rotation: add the new key to both files and release, sign builds with the new
+# key, and remove the old key only after every agent runs a build that has the
+# new key built in.
+KTggin/SaB0vo8xAjn67TNPZWQ42Ov+KBFJC11OmWd8=

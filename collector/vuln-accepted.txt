@@ -1,0 +1,1 @@
+GO-2026-6905 github.com/blakesmith/ar (via syft): panic on a malformed ar member in Reader.Read, no upstream fix. Only the deb archive cataloger (.deb files on disk) uses it, and that cataloger is not in the "installed" selection the collector runs. Syft also recovers panics per cataloging task, so the worst case is a missing SBOM, not a crash. Re-check on every Syft update.

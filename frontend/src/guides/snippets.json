@@ -1,0 +1,2066 @@
+{
+ "weblib.update": {
+  "snippets": [
+   {
+    "label": "npm / yarn",
+    "code": "# in the project that builds the site (package.json)\nnpm install jquery@<fixed version>\n# yarn add jquery@<fixed version>\nnpm ls jquery   # no older copy left in the dependency tree\nnpm run build"
+   },
+   {
+    "label": "CDN",
+    "code": "<!-- page template: change the version in the address -->\n<script src=\"https://cdn.example.invalid/npm/jquery@<fixed version>/dist/jquery.min.js\"></script>"
+   },
+   {
+    "label": "WordPress",
+    "code": "# the library comes with the core, a plugin or a theme\nwp core update && wp plugin update --all && wp theme update --all"
+   }
+  ],
+  "verify": "curl -sk {url} | grep -io '<script[^>]*src=[^>]*>'"
+ },
+ "tech.update": {
+  "snippets": [
+   {
+    "label": "WordPress",
+    "code": "# WP-CLI, from the site directory; make a backup first\nwp plugin update <plugin>\nwp core update && wp core update-db\nwp plugin list --update=available   # what else is outdated"
+   },
+   {
+    "label": "curl",
+    "code": "# upgrade from the vendor package or release, then check what the site reports\ncurl -skI {url} | grep -i -E 'server|x-powered-by|x-generator'"
+   }
+  ],
+  "verify": "curl -sk {url}/wp-content/plugins/<plugin>/readme.txt | grep -i 'stable tag'"
+ },
+ "http.hsts_missing": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# in the server block that listens on 443\nadd_header Strict-Transport-Security \"max-age=31536000\" always;"
+   },
+   {
+    "label": "Apache",
+    "code": "# in <VirtualHost *:443>, needs mod_headers (a2enmod headers)\nHeader always set Strict-Transport-Security \"max-age=31536000\""
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config of the site -->\n<system.webServer>\n  <httpProtocol>\n    <customHeaders>\n      <add name=\"Strict-Transport-Security\" value=\"max-age=31536000\" />\n    </customHeaders>\n  </httpProtocol>\n</system.webServer>"
+   },
+   {
+    "label": "Caddy",
+    "code": "# Caddyfile\n{host} {\n  header Strict-Transport-Security \"max-age=31536000\"\n}"
+   }
+  ],
+  "verify": "curl -skI {url} | grep -i strict-transport-security"
+ },
+ "http.clickjacking": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "add_header Content-Security-Policy \"frame-ancestors 'self'\" always;\nadd_header X-Frame-Options \"SAMEORIGIN\" always;"
+   },
+   {
+    "label": "Apache",
+    "code": "Header always set Content-Security-Policy \"frame-ancestors 'self'\"\nHeader always set X-Frame-Options \"SAMEORIGIN\""
+   },
+   {
+    "label": "IIS",
+    "code": "<system.webServer>\n  <httpProtocol>\n    <customHeaders>\n      <add name=\"X-Frame-Options\" value=\"SAMEORIGIN\" />\n      <add name=\"Content-Security-Policy\" value=\"frame-ancestors 'self'\" />\n    </customHeaders>\n  </httpProtocol>\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -skI {url} | grep -iE 'x-frame-options|content-security-policy'"
+ },
+ "http.version_disclosure": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# block http\nserver_tokens off;"
+   },
+   {
+    "label": "Apache",
+    "code": "ServerTokens Prod\nServerSignature Off"
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config, IIS 10 -->\n<system.webServer>\n  <security>\n    <requestFiltering removeServerHeader=\"true\" />\n  </security>\n  <httpProtocol>\n    <customHeaders>\n      <remove name=\"X-Powered-By\" />\n    </customHeaders>\n  </httpProtocol>\n</system.webServer>"
+   },
+   {
+    "label": "HTTP.sys",
+    "code": "# \"Microsoft-HTTPAPI/2.0\" is sent by HTTP.sys itself (no IIS site matched the request).\n# PowerShell as Administrator:\nNew-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\HTTP\\Parameters' -Name DisableServerHeader -Value 2 -PropertyType DWord -Force\n# Reboot Windows (or restart the HTTP service) to apply"
+   },
+   {
+    "label": "PHP",
+    "code": "; php.ini\nexpose_php = Off"
+   }
+  ],
+  "verify": "curl -skI {url} | grep -iE '^(server|x-powered-by|x-aspnet-version):'"
+ },
+ "http.dir_listing": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# remove autoindex or set it off in every location\nautoindex off;"
+   },
+   {
+    "label": "Apache",
+    "code": "<Directory /var/www/>\n  Options -Indexes\n</Directory>"
+   },
+   {
+    "label": "IIS",
+    "code": "<system.webServer>\n  <directoryBrowse enabled=\"false\" />\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -sk {url}/ | grep -iE 'Index of|Directory listing'"
+ },
+ "http.no_https_redirect": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "server {\n  listen 80;\n  server_name {host};\n  return 301 https://$host$request_uri;\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "<VirtualHost *:80>\n  ServerName {host}\n  Redirect permanent / https://{host}/\n</VirtualHost>"
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config, needs the URL Rewrite module -->\n<rewrite>\n  <rules>\n    <rule name=\"HTTPS\" stopProcessing=\"true\">\n      <match url=\"(.*)\" />\n      <conditions><add input=\"{HTTPS}\" pattern=\"off\" /></conditions>\n      <action type=\"Redirect\" url=\"https://{HTTP_HOST}/{R:1}\" redirectType=\"Permanent\" />\n    </rule>\n  </rules>\n</rewrite>"
+   }
+  ],
+  "verify": "curl -sI http://{host}/ | grep -iE '^(HTTP|location)'"
+ },
+ "tls.cert_expired": {
+  "snippets": [
+   {
+    "label": "certbot",
+    "code": "certbot renew --cert-name {host}\nsystemctl reload nginx   # or apache2\nsystemctl list-timers | grep certbot   # auto-renewal timer"
+   },
+   {
+    "label": "Windows",
+    "code": "# win-acme (https://www.win-acme.com) issues and renews Let's Encrypt certificates for IIS:\nwacs.exe --target iis --host {host} --installation iis"
+   }
+  ],
+  "verify": "echo | openssl s_client -connect {host}:{port} -servername {host} 2>/dev/null | openssl x509 -noout -dates -subject"
+ },
+ "tls.cert_invalid": {
+  "snippets": [
+   {
+    "label": "certbot",
+    "code": "certbot certonly --webroot -w /var/www/html -d {host}"
+   }
+  ],
+  "verify": "echo | openssl s_client -connect {host}:{port} -servername {host} -verify_hostname {host} 2>&1 | grep -E 'subject=|Verify return code'"
+ },
+ "dns.spf_missing": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; TXT record on the domain itself. List only what really sends mail for it.\n{host}.  TXT  \"v=spf1 mx include:_spf.yandex.net ~all\"\n; a domain that never sends mail:\n{host}.  TXT  \"v=spf1 -all\""
+   }
+  ],
+  "verify": "dig +short TXT {host} | grep spf1"
+ },
+ "dns.dmarc_missing": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; start by collecting reports, then move to quarantine/reject\n_dmarc.{host}.  TXT  \"v=DMARC1; p=none; rua=mailto:dmarc@{host}\"\n; after 2-4 weeks without legitimate failures:\n_dmarc.{host}.  TXT  \"v=DMARC1; p=quarantine; rua=mailto:dmarc@{host}\""
+   }
+  ],
+  "verify": "dig +short TXT _dmarc.{host}"
+ },
+ "ssh.weak_algorithms": {
+  "snippets": [
+   {
+    "label": "sshd_config",
+    "code": "# /etc/ssh/sshd_config.d/50-crypto.conf (OpenSSH 8.x-9.x)\nKexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512\nCiphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr\nMACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com\nHostKeyAlgorithms ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-256\n\n# check and apply without dropping the current session:\nsshd -t && systemctl reload ssh"
+   }
+  ],
+  "verify": "ssh-audit -p {port} {host}"
+ },
+ "service.redis_noauth": {
+  "snippets": [
+   {
+    "label": "redis.conf",
+    "code": "bind 127.0.0.1 -::1\nprotected-mode yes\nrequirepass <long random password>\n# or users: user app on >password ~app:* +@read +@write -@dangerous\n\n# then: systemctl restart redis"
+   }
+  ],
+  "verify": "redis-cli -h {host} -p {port} ping   # must answer NOAUTH or not connect"
+ },
+ "service.memcached_open": {
+  "snippets": [
+   {
+    "label": "memcached",
+    "code": "# /etc/memcached.conf\n-l 127.0.0.1\n-U 0          # UDP off (amplification attacks)\n\n# then: systemctl restart memcached"
+   }
+  ],
+  "verify": "printf 'stats\\r\\nquit\\r\\n' | nc -w 3 {host} {port} | head -3"
+ },
+ "service.docker_api": {
+  "snippets": [
+   {
+    "label": "daemon.json",
+    "code": "// /etc/docker/daemon.json - only the local socket\n{\n  \"hosts\": [\"unix:///var/run/docker.sock\"]\n}\n// if remote access is really needed: \"tlsverify\": true with tlscacert/tlscert/tlskey\n// and remove -H tcp://... from the systemd unit (systemctl edit docker)"
+   }
+  ],
+  "verify": "curl -s --max-time 5 http://{host}:{port}/version   # must not answer"
+ },
+ "service.etcd_open": {
+  "snippets": [
+   {
+    "label": "etcd",
+    "code": "--client-cert-auth=true\n--trusted-ca-file=/etc/etcd/ca.crt\n--cert-file=/etc/etcd/server.crt\n--key-file=/etc/etcd/server.key\n--listen-client-urls=https://10.0.0.5:2379,https://127.0.0.1:2379"
+   }
+  ],
+  "verify": "curl -s --max-time 5 http://{host}:{port}/version"
+ },
+ "service.elasticsearch_open": {
+  "snippets": [
+   {
+    "label": "elasticsearch.yml",
+    "code": "xpack.security.enabled: true\nnetwork.host: 127.0.0.1\n\n# then set passwords: bin/elasticsearch-reset-password -u elastic"
+   }
+  ],
+  "verify": "curl -s --max-time 5 http://{host}:{port}/_cat/indices   # must return 401"
+ },
+ "service.kubelet_open": {
+  "snippets": [
+   {
+    "label": "kubelet",
+    "code": "# /var/lib/kubelet/config.yaml\nauthentication:\n  anonymous:\n    enabled: false\n  webhook:\n    enabled: true\nauthorization:\n  mode: Webhook\n\n# then: systemctl restart kubelet"
+   }
+  ],
+  "verify": "curl -sk --max-time 5 https://{host}:{port}/pods   # must return 401 or 403"
+ },
+ "exposure.public_port": {
+  "snippets": [
+   {
+    "label": "ufw",
+    "code": "ufw deny {port}\n# or allow only a trusted address:\nufw allow from 203.0.113.10 to any port {port} proto tcp"
+   },
+   {
+    "label": "nftables",
+    "code": "nft add rule inet filter input tcp dport {port} ip saddr != 203.0.113.10 drop"
+   },
+   {
+    "label": "Windows",
+    "code": "New-NetFirewallRule -DisplayName 'Block {port}' -Direction Inbound -Protocol TCP -LocalPort {port} -Action Block"
+   }
+  ],
+  "verify": "nc -zv -w 3 {host} {port}"
+ },
+ "testssl.old_tls": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Turns off SSL 3.0, TLS 1.0 and TLS 1.1 for the server side.\n$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols'\nforeach ($p in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {\n  $k = \"$base\\$p\\Server\"\n  New-Item $k -Force | Out-Null\n  New-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n  New-ItemProperty $k -Name DisabledByDefault -Value 1 -PropertyType DWord -Force | Out-Null\n}\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "openssl s_client -connect {host}:{port} -servername {host} -tls1 </dev/null 2>&1 | grep -E 'Protocol|alert'\nopenssl s_client -connect {host}:{port} -servername {host} -tls1_1 </dev/null 2>&1 | grep -E 'Protocol|alert'"
+ },
+ "testssl.beast": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Turns off SSL 3.0, TLS 1.0 and TLS 1.1 for the server side.\n$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols'\nforeach ($p in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {\n  $k = \"$base\\$p\\Server\"\n  New-Item $k -Force | Out-Null\n  New-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n  New-ItemProperty $k -Name DisabledByDefault -Value 1 -PropertyType DWord -Force | Out-Null\n}\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "openssl s_client -connect {host}:{port} -servername {host} -tls1 </dev/null 2>&1 | grep -E 'Protocol|alert'\nopenssl s_client -connect {host}:{port} -servername {host} -tls1_1 </dev/null 2>&1 | grep -E 'Protocol|alert'"
+ },
+ "testssl.fallback_scsv": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Turns off SSL 3.0, TLS 1.0 and TLS 1.1 for the server side.\n$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols'\nforeach ($p in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {\n  $k = \"$base\\$p\\Server\"\n  New-Item $k -Force | Out-Null\n  New-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n  New-ItemProperty $k -Name DisabledByDefault -Value 1 -PropertyType DWord -Force | Out-Null\n}\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "openssl s_client -connect {host}:{port} -servername {host} -tls1 </dev/null 2>&1 | grep -E 'Protocol|alert'\nopenssl s_client -connect {host}:{port} -servername {host} -tls1_1 </dev/null 2>&1 | grep -E 'Protocol|alert'"
+ },
+ "testssl.legacy_ssl": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Turns off SSL 3.0, TLS 1.0 and TLS 1.1 for the server side.\n$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols'\nforeach ($p in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {\n  $k = \"$base\\$p\\Server\"\n  New-Item $k -Force | Out-Null\n  New-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n  New-ItemProperty $k -Name DisabledByDefault -Value 1 -PropertyType DWord -Force | Out-Null\n}\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host} | grep -E 'SSLv|TLSv'"
+ },
+ "testssl.cbc": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator (Windows Server 2016+). Leaves only AES-GCM suites.\nGet-TlsCipherSuite | Where-Object { $_.Name -like '*_CBC_*' -or $_.Name -like '*3DES*' -or $_.Name -like '*RC4*' } |\n  ForEach-Object { Disable-TlsCipherSuite -Name $_.Name }\nGet-TlsCipherSuite | Select-Object Name   # what is left\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host}"
+ },
+ "testssl.3des": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator\nGet-TlsCipherSuite | Where-Object { $_.Name -like '*3DES*' } | ForEach-Object { Disable-TlsCipherSuite -Name $_.Name }\n$k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Ciphers\\Triple DES 168'\nNew-Item $k -Force | Out-Null\nNew-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host} | grep -iE '3DES|IDEA'"
+ },
+ "testssl.weak_ciphers": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator (Windows Server 2016+). Leaves only AES-GCM suites.\nGet-TlsCipherSuite | Where-Object { $_.Name -like '*_CBC_*' -or $_.Name -like '*3DES*' -or $_.Name -like '*RC4*' } |\n  ForEach-Object { Disable-TlsCipherSuite -Name $_.Name }\nGet-TlsCipherSuite | Select-Object Name   # what is left\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host}"
+ },
+ "testssl.rc4": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Key names contain \"/\", so they are created through .NET.\n$ciphers = (Get-Item 'HKLM:\\').OpenSubKey('SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Ciphers', $true)\nforeach ($c in 'RC4 128/128', 'RC4 64/128', 'RC4 56/128', 'RC4 40/128') {\n  $k = $ciphers.CreateSubKey($c)\n  $k.SetValue('Enabled', 0, [Microsoft.Win32.RegistryValueKind]::DWord); $k.Close()\n}\n$ciphers.Close()\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host} | grep -i rc4"
+ },
+ "testssl.weak_dh": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx\n\n# if DHE suites must stay: a 2048-bit group\n# openssl dhparam -out /etc/nginx/dhparam.pem 2048\nssl_dhparam /etc/nginx/dhparam.pem;"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2\n\n# Apache 2.4.8+ with OpenSSL 1.0.2+ picks a 2048-bit group itself;\n# older versions: append the output of openssl dhparam 2048 to the certificate file"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator: minimum DH key size 2048\n$k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\KeyExchangeAlgorithms\\Diffie-Hellman'\nNew-Item $k -Force | Out-Null\nNew-ItemProperty $k -Name ServerMinKeyBitLength -Value 2048 -PropertyType DWord -Force | Out-Null\n# Reboot Windows to apply"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host} | grep -iE 'dh|logjam'"
+ },
+ "testssl.robot": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator (Windows Server 2016+). Leaves only AES-GCM suites.\nGet-TlsCipherSuite | Where-Object { $_.Name -like '*_CBC_*' -or $_.Name -like '*3DES*' -or $_.Name -like '*RC4*' } |\n  ForEach-Object { Disable-TlsCipherSuite -Name $_.Name }\nGet-TlsCipherSuite | Select-Object Name   # what is left\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host} | grep -E 'TLS_RSA_'"
+ },
+ "testssl.drown": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Turns off SSL 3.0, TLS 1.0 and TLS 1.1 for the server side.\n$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols'\nforeach ($p in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {\n  $k = \"$base\\$p\\Server\"\n  New-Item $k -Force | Out-Null\n  New-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n  New-ItemProperty $k -Name DisabledByDefault -Value 1 -PropertyType DWord -Force | Out-Null\n}\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script sslv2,sslv2-drown -p {port} {host}"
+ },
+ "testssl.openssl_bug": {
+  "snippets": [
+   {
+    "label": "Debian / Ubuntu",
+    "code": "apt update && apt install --only-upgrade openssl libssl3\n# restart every service that uses TLS (or reboot):\nsystemctl restart nginx"
+   },
+   {
+    "label": "RHEL",
+    "code": "dnf upgrade openssl\nsystemctl restart nginx"
+   }
+  ],
+  "verify": "testssl.sh --vulnerable {host}:{port}"
+ },
+ "testssl.renego": {
+  "snippets": [
+   {
+    "label": "Debian / Ubuntu",
+    "code": "apt update && apt install --only-upgrade openssl libssl3 nginx\nsystemctl restart nginx"
+   }
+  ],
+  "verify": "testssl.sh --renegotiation {host}:{port}"
+ },
+ "testssl.crime": {
+  "snippets": [
+   {
+    "label": "Apache",
+    "code": "SSLCompression off"
+   },
+   {
+    "label": "Debian / Ubuntu",
+    "code": "apt update && apt install --only-upgrade openssl libssl3\nsystemctl restart nginx"
+   }
+  ],
+  "verify": "testssl.sh --crime {host}:{port}"
+ },
+ "testssl.winshock": {
+  "snippets": [
+   {
+    "label": "Windows",
+    "code": "# Install the cumulative updates for Windows (MS14-066 and later):\nGet-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 5"
+   }
+  ],
+  "verify": "testssl.sh --winshock {host}:{port}"
+ },
+ "testssl._generic": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Turns off SSL 3.0, TLS 1.0 and TLS 1.1 for the server side.\n$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols'\nforeach ($p in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {\n  $k = \"$base\\$p\\Server\"\n  New-Item $k -Force | Out-Null\n  New-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n  New-ItemProperty $k -Name DisabledByDefault -Value 1 -PropertyType DWord -Force | Out-Null\n}\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "testssl.sh {host}:{port}"
+ },
+ "nuclei.crlf": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# Typical cause: a redirect or header built from $uri (it is URL-decoded).\n# wrong:\nreturn 301 https://$host$uri;\n# right - $request_uri keeps %0D%0A encoded:\nreturn 301 https://$host$request_uri;\n# the same for rewrite ... and add_header ... $uri / $document_uri"
+   }
+  ],
+  "verify": "curl -sk -I \"{url}/%0D%0ASet-Cookie:kaskan=1\" | grep -i 'set-cookie: kaskan'"
+ },
+ "nuclei.vcs": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "location ~ /\\.(git|svn|hg|env) {\n  deny all;\n  return 404;\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "<DirectoryMatch \"/\\.(git|svn|hg)\">\n  Require all denied\n</DirectoryMatch>"
+   },
+   {
+    "label": "IIS",
+    "code": "<system.webServer>\n  <security>\n    <requestFiltering>\n      <hiddenSegments>\n        <add segment=\".git\" />\n        <add segment=\".env\" />\n      </hiddenSegments>\n    </requestFiltering>\n  </security>\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' {url}/.git/HEAD   # must be 403 or 404"
+ },
+ "nuclei.exposed_file": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# deny service files and backups\nlocation ~* \\.(env|bak|old|sql|swp|log|ini|conf)$ {\n  deny all;\n  return 404;\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "<FilesMatch \"\\.(env|bak|old|sql|swp|log|ini|conf)$\">\n  Require all denied\n</FilesMatch>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # must be 403 or 404"
+ },
+ "nuclei.phpinfo": {
+  "snippets": [
+   {
+    "label": "shell",
+    "code": "# find and delete the file\ngrep -rl 'phpinfo()' /var/www --include='*.php'"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\""
+ },
+ "nuclei.panel": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "location /admin/ {\n  allow 203.0.113.0/24;   # office / VPN\n  deny all;\n  # proxy_pass ...\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "<Location /admin>\n  Require ip 203.0.113.0/24\n</Location>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403"
+ },
+ "nuclei.api_docs": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "location ~ ^/(swagger|api-docs|openapi|graphiql) {\n  allow 203.0.113.0/24;\n  deny all;\n}"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\""
+ },
+ "nuclei.cors": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# allow only your own front-end origin, never reflect the request Origin with credentials\nset $cors \"\";\nif ($http_origin = \"https://app.example.com\") { set $cors $http_origin; }\nadd_header Access-Control-Allow-Origin $cors always;\nadd_header Vary Origin always;"
+   }
+  ],
+  "verify": "curl -skI -H 'Origin: https://evil.example' {url} | grep -i access-control-allow"
+ },
+ "nuclei.headers": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "add_header X-Content-Type-Options \"nosniff\" always;\nadd_header Referrer-Policy \"strict-origin-when-cross-origin\" always;\nadd_header X-Frame-Options \"SAMEORIGIN\" always;\n# cookies: Secure; HttpOnly; SameSite=Lax - set them in the application"
+   }
+  ],
+  "verify": "curl -skI {url}"
+ },
+ "nuclei.tls": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# /etc/nginx/nginx.conf, block http (or the server block)\nssl_protocols TLSv1.2 TLSv1.3;\nssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;\nssl_prefer_server_ciphers off;\n\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# /etc/apache2/mods-available/ssl.conf (or the VirtualHost)\nSSLProtocol -all +TLSv1.2 +TLSv1.3\nSSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\nSSLHonorCipherOrder off\n\n# then: apachectl configtest && systemctl reload apache2"
+   },
+   {
+    "label": "IIS / Windows",
+    "code": "# PowerShell as Administrator. Turns off SSL 3.0, TLS 1.0 and TLS 1.1 for the server side.\n$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols'\nforeach ($p in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1') {\n  $k = \"$base\\$p\\Server\"\n  New-Item $k -Force | Out-Null\n  New-ItemProperty $k -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null\n  New-ItemProperty $k -Name DisabledByDefault -Value 1 -PropertyType DWord -Force | Out-Null\n}\n# Reboot Windows to apply: Restart-Computer"
+   }
+  ],
+  "verify": "nmap --script ssl-enum-ciphers -p {port} {host}"
+ },
+ "nuclei.open_redirect": {
+  "snippets": [],
+  "verify": "curl -skI \"{location}\" | grep -i '^location'"
+ },
+ "nuclei.xss": {
+  "snippets": [],
+  "verify": ""
+ },
+ "nuclei.sqli": {
+  "snippets": [],
+  "verify": ""
+ },
+ "nuclei.lfi": {
+  "snippets": [],
+  "verify": ""
+ },
+ "nuclei.ssrf": {
+  "snippets": [],
+  "verify": ""
+ },
+ "nuclei.takeover": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "dig +short CNAME {host}\n# delete the CNAME if the service it points to is no longer yours"
+   }
+  ],
+  "verify": "dig +short CNAME {host}"
+ },
+ "nuclei.cve": {
+  "snippets": [],
+  "verify": ""
+ },
+ "nuclei.detect": {
+  "snippets": [],
+  "verify": ""
+ },
+ "nuclei.dns": {
+  "snippets": [],
+  "verify": "dig +short TXT {host}"
+ },
+ "nuclei.service": {
+  "snippets": [
+   {
+    "label": "ufw",
+    "code": "ufw deny {port}\nufw allow from 203.0.113.10 to any port {port} proto tcp"
+   }
+  ],
+  "verify": "nc -zv -w 3 {host} {port}"
+ },
+ "nuclei._generic": {
+  "snippets": [],
+  "verify": ""
+ },
+ "tls.cert_expiring": {
+  "snippets": [
+   {
+    "label": "certbot",
+    "code": "certbot renew --cert-name {host}\nsystemctl reload nginx   # or apache2\nsystemctl list-timers | grep certbot   # auto-renewal timer"
+   },
+   {
+    "label": "Windows",
+    "code": "# win-acme (https://www.win-acme.com) issues and renews Let's Encrypt certificates for IIS:\nwacs.exe --target iis --host {host} --installation iis"
+   }
+  ],
+  "verify": "echo | openssl s_client -connect {host}:{port} -servername {host} 2>/dev/null | openssl x509 -noout -dates -subject"
+ },
+ "tls.cert_self_signed": {
+  "snippets": [
+   {
+    "label": "certbot",
+    "code": "certbot certonly --webroot -w /var/www/html -d {host}"
+   }
+  ],
+  "verify": "echo | openssl s_client -connect {host}:{port} -servername {host} -verify_hostname {host} 2>&1 | grep -E 'subject=|Verify return code'"
+ },
+ "dns.dmarc_none": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; start by collecting reports, then move to quarantine/reject\n_dmarc.{host}.  TXT  \"v=DMARC1; p=none; rua=mailto:dmarc@{host}\"\n; after 2-4 weeks without legitimate failures:\n_dmarc.{host}.  TXT  \"v=DMARC1; p=quarantine; rua=mailto:dmarc@{host}\""
+   }
+  ],
+  "verify": "dig +short TXT _dmarc.{host}"
+ },
+ "ssh.algorithm_recommendations": {
+  "snippets": [
+   {
+    "label": "sshd_config",
+    "code": "# /etc/ssh/sshd_config.d/50-crypto.conf (OpenSSH 8.x-9.x)\nKexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512\nCiphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr\nMACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com\nHostKeyAlgorithms ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-256\n\n# check and apply without dropping the current session:\nsshd -t && systemctl reload ssh"
+   }
+  ],
+  "verify": "ssh-audit -p {port} {host}"
+ },
+ "host.reboot_required": {
+  "snippets": [
+   {
+    "label": "Debian / Ubuntu",
+    "code": "cat /var/run/reboot-required.pkgs      # what needs the reboot\nneedrestart -r l                       # services still running old libraries\nsystemctl reboot"
+   },
+   {
+    "label": "RHEL / Alma / Rocky",
+    "code": "needs-restarting -r\nneeds-restarting -s                    # services to restart\nsystemctl reboot"
+   }
+  ],
+  "verify": "test -f /var/run/reboot-required && echo 'reboot still required' || echo ok\nuname -r"
+ },
+ "host.os_eol": {
+  "snippets": [
+   {
+    "label": "Ubuntu",
+    "code": "# snapshot or backup first\napt update && apt full-upgrade\ndo-release-upgrade"
+   },
+   {
+    "label": "Debian",
+    "code": "# snapshot or backup first; one release at a time (e.g. bookworm -> trixie)\nsed -i 's/bookworm/trixie/g' /etc/apt/sources.list /etc/apt/sources.list.d/*\napt update && apt full-upgrade\nsystemctl reboot"
+   },
+   {
+    "label": "RHEL / Alma / Rocky",
+    "code": "# in-place major upgrade with Leapp\ndnf install leapp-upgrade\nleapp preupgrade && leapp upgrade\nsystemctl reboot"
+   }
+  ],
+  "verify": "cat /etc/os-release"
+ },
+ "host.ssh_empty_passwords": {
+  "snippets": [
+   {
+    "label": "sshd_config",
+    "code": "# /etc/ssh/sshd_config\nPermitEmptyPasswords no\n\nsshd -t && systemctl reload ssh   # RHEL: systemctl reload sshd"
+   }
+  ],
+  "verify": "sshd -T | grep -i permitemptypasswords"
+ },
+ "host.ssh_root_password": {
+  "snippets": [
+   {
+    "label": "sshd_config",
+    "code": "# /etc/ssh/sshd_config (check /etc/ssh/sshd_config.d/*.conf too - the first value wins)\nPermitRootLogin prohibit-password\n\nsshd -t && systemctl reload ssh   # RHEL: systemctl reload sshd"
+   },
+   {
+    "label": "admin user",
+    "code": "adduser admin\nusermod -aG sudo admin            # RHEL: wheel\nmkdir -p /home/admin/.ssh && cp ~/.ssh/authorized_keys /home/admin/.ssh/\nchown -R admin:admin /home/admin/.ssh && chmod 700 /home/admin/.ssh"
+   }
+  ],
+  "verify": "sshd -T | grep -iE '^(permitrootlogin|passwordauthentication)'"
+ },
+ "host.ssh_root_login": {
+  "snippets": [
+   {
+    "label": "sshd_config",
+    "code": "# after an admin user with sudo and a key works:\nPermitRootLogin no\n\nsshd -t && systemctl reload ssh   # RHEL: systemctl reload sshd"
+   }
+  ],
+  "verify": "sshd -T | grep -i permitrootlogin"
+ },
+ "host.ssh_password_auth": {
+  "snippets": [
+   {
+    "label": "sshd_config",
+    "code": "# /etc/ssh/sshd_config.d/00-keys-only.conf\n# (the first value wins: cloud images often set PasswordAuthentication yes\n#  in 50-cloud-init.conf, so a file named 00-... overrides it)\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\nsshd -t && systemctl reload ssh   # RHEL: systemctl reload sshd"
+   },
+   {
+    "label": "keys",
+    "code": "# on your computer: create a key and copy it to the server\nssh-keygen -t ed25519\nssh-copy-id -p 22 user@server"
+   }
+  ],
+  "verify": "sshd -T | grep -iE '^(passwordauthentication|kbdinteractiveauthentication)'"
+ },
+ "host.uid0_extra": {
+  "snippets": [
+   {
+    "label": "shell",
+    "code": "awk -F: '$3 == 0 {print $1}' /etc/passwd     # accounts with UID 0\nlastlog -u <name>; last <name>                 # was it used\ngrep -r <name> /var/log/auth.log* /var/log/secure* 2>/dev/null | head\n\n# a known service account: give it its own UID\nusermod -u 1500 <name>\n# an unknown account: treat as a compromise, then\nuserdel <name>"
+   }
+  ],
+  "verify": "awk -F: '$3 == 0 {print $1}' /etc/passwd"
+ },
+ "host.empty_password": {
+  "snippets": [
+   {
+    "label": "shell",
+    "code": "awk -F: '$2 == \"\" {print $1}' /etc/shadow    # accounts with an empty password\npasswd -l <name>         # lock it\n# or set a password: passwd <name>"
+   }
+  ],
+  "verify": "awk -F: '$2 == \"\" {print $1}' /etc/shadow"
+ },
+ "host.sudo_nopasswd": {
+  "snippets": [
+   {
+    "label": "sudoers",
+    "code": "# edit only with visudo: visudo -f /etc/sudoers.d/deploy\n# instead of:  deploy ALL=(ALL) NOPASSWD: ALL\ndeploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart myapp, /usr/bin/systemctl status myapp\n\nvisudo -c     # syntax check"
+   }
+  ],
+  "verify": "grep -rn NOPASSWD /etc/sudoers /etc/sudoers.d/"
+ },
+ "host.docker_group": {
+  "snippets": [
+   {
+    "label": "shell",
+    "code": "getent group docker              # who is in the group\ngpasswd -d <user> docker          # remove a user\n# the user can still run containers through sudo docker ..."
+   }
+  ],
+  "verify": "getent group docker"
+ },
+ "host.firewall_inactive": {
+  "snippets": [
+   {
+    "label": "ufw",
+    "code": "# allow SSH FIRST, otherwise you lock yourself out\nufw allow 22/tcp\nufw allow 443/tcp          # and every other port that must be public\nufw default deny incoming\nufw default allow outgoing\nufw enable\nufw status verbose"
+   },
+   {
+    "label": "nftables",
+    "code": "# /etc/nftables.conf\ntable inet filter {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    ct state established,related accept\n    iif lo accept\n    meta l4proto icmp accept\n    meta l4proto ipv6-icmp accept\n    tcp dport { 22, 443 } accept\n    # udp dport 51820 accept   # VPN and other UDP services\n  }\n}\n\n# nft -c -f /etc/nftables.conf && systemctl enable --now nftables"
+   },
+   {
+    "label": "firewalld",
+    "code": "firewall-cmd --permanent --add-service=ssh\nfirewall-cmd --permanent --add-service=https\nfirewall-cmd --set-default-zone=drop\nfirewall-cmd --reload"
+   }
+  ],
+  "verify": "ufw status verbose 2>/dev/null || nft list chain inet filter input\nss -tulpn | grep -v 127.0.0"
+ },
+ "host.cpu_vulnerable": {
+  "snippets": [
+   {
+    "label": "Debian / Ubuntu",
+    "code": "apt install intel-microcode    # or amd64-microcode (Debian: non-free-firmware)\napt update && apt full-upgrade  # newer kernel\nsystemctl reboot"
+   },
+   {
+    "label": "RHEL",
+    "code": "dnf install microcode_ctl linux-firmware\ndnf upgrade kernel\nsystemctl reboot"
+   },
+   {
+    "label": "kernel cmdline",
+    "code": "cat /proc/cmdline    # must not contain mitigations=off or nospectre_*"
+   }
+  ],
+  "verify": "grep -r . /sys/devices/system/cpu/vulnerabilities/"
+ },
+ "host.aslr_weak": {
+  "snippets": [
+   {
+    "label": "sysctl",
+    "code": "echo 'kernel.randomize_va_space = 2' > /etc/sysctl.d/60-aslr.conf\nsysctl --system\n# and remove any other randomize_va_space line from /etc/sysctl.conf and /etc/sysctl.d/"
+   }
+  ],
+  "verify": "sysctl kernel.randomize_va_space"
+ },
+ "host.auto_updates_off": {
+  "snippets": [
+   {
+    "label": "Debian / Ubuntu",
+    "code": "apt install unattended-upgrades\ndpkg-reconfigure -plow unattended-upgrades\n# security updates only by default: /etc/apt/apt.conf.d/50unattended-upgrades"
+   },
+   {
+    "label": "RHEL",
+    "code": "dnf install dnf-automatic\n# /etc/dnf/automatic.conf: upgrade_type = security, apply_updates = yes\nsystemctl enable --now dnf-automatic.timer"
+   }
+  ],
+  "verify": "systemctl status unattended-upgrades --no-pager 2>/dev/null || systemctl list-timers dnf-automatic.timer"
+ },
+ "docker.tcp_api": {
+  "snippets": [
+   {
+    "label": "systemd",
+    "code": "# systemctl edit docker  ->  remove -H tcp://... from the start line\n[Service]\nExecStart=\nExecStart=/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock\n\n# systemctl daemon-reload && systemctl restart docker"
+   },
+   {
+    "label": "daemon.json",
+    "code": "// /etc/docker/daemon.json: no \"hosts\" with tcp://\n// remote access without TLS -> use SSH instead:\n// DOCKER_HOST=ssh://user@server docker ps"
+   }
+  ],
+  "verify": "ss -tlpn | grep dockerd"
+ },
+ "docker.insecure_registry": {
+  "snippets": [
+   {
+    "label": "daemon.json",
+    "code": "// /etc/docker/daemon.json - remove the line\n// \"insecure-registries\": [\"registry.local:5000\"]\n// and give the registry a certificate (or put its CA into /etc/docker/certs.d/<host:port>/ca.crt)\n\n// systemctl restart docker"
+   }
+  ],
+  "verify": "docker info --format '{{.RegistryConfig.InsecureRegistryCIDRs}} {{json .RegistryConfig.IndexConfigs}}'"
+ },
+ "docker.privileged": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    # privileged: true          <- remove\n    cap_drop: [ALL]\n    cap_add: [NET_ADMIN]       # only what the service needs\n    devices:\n      - /dev/net/tun           # e.g. a VPN container\n\n# docker compose up -d"
+   },
+   {
+    "label": "docker run",
+    "code": "docker run --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun ...   # instead of --privileged"
+   }
+  ],
+  "verify": "docker inspect -f '{{.HostConfig.Privileged}}' {container}"
+ },
+ "docker.socket_mount": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  # instead of mounting /var/run/docker.sock into the app:\n  socket-proxy:\n    image: tecnativa/docker-socket-proxy\n    environment:\n      CONTAINERS: 1          # allow only what is needed (read-only API)\n      POST: 0\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n  app:\n    environment:\n      DOCKER_HOST: tcp://socket-proxy:2375"
+   }
+  ],
+  "verify": "docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' {container}"
+ },
+ "docker.sensitive_mount": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    volumes:\n      # - /:/host               <- the whole host\n      # - /etc:/etc            <- system config\n      - /srv/app/data:/data      # only the directory the app needs\n      - /etc/ssl/certs:/etc/ssl/certs:ro   # read-only where possible"
+   }
+  ],
+  "verify": "docker inspect -f '{{range .Mounts}}{{.Source}} -> {{.Destination}} rw={{.RW}}{{\"\\n\"}}{{end}}' {container}"
+ },
+ "docker.host_pid": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    # pid: host       <- remove"
+   }
+  ],
+  "verify": "docker inspect -f '{{.HostConfig.PidMode}}' {container}"
+ },
+ "docker.host_network": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    # network_mode: host     <- remove\n    ports:\n      - \"127.0.0.1:8080:8080\"   # publish only what is needed, on a specific address"
+   }
+  ],
+  "verify": "docker inspect -f '{{.HostConfig.NetworkMode}}' {container}"
+ },
+ "docker.dangerous_caps": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    cap_drop: [ALL]\n    cap_add: [NET_ADMIN]   # keep only what is needed\n    # SYS_MODULE: load the kernel module on the host instead:\n    #   echo amneziawg > /etc/modules-load.d/vpn.conf && modprobe amneziawg"
+   }
+  ],
+  "verify": "docker inspect -f '{{.HostConfig.CapAdd}}' {container}"
+ },
+ "docker.net_caps": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    cap_drop: [ALL]\n    # cap_add: [NET_ADMIN, NET_RAW]   <- only for VPN, routing, monitoring"
+   }
+  ],
+  "verify": "docker inspect -f '{{.HostConfig.CapAdd}}' {container}"
+ },
+ "docker.unconfined": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    security_opt:\n      # - apparmor=unconfined   <- remove\n      # - seccomp=unconfined    <- remove\n      - no-new-privileges:true"
+   }
+  ],
+  "verify": "docker inspect -f '{{.HostConfig.SecurityOpt}}' {container}"
+ },
+ "docker.devices": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    devices:\n      - /dev/net/tun       # normal for VPN\n      # - /dev/sda         <- disks, /dev/mem, /dev/kmem: never"
+   }
+  ],
+  "verify": "docker inspect -f '{{.HostConfig.Devices}}' {container}"
+ },
+ "docker.port_bypass_firewall": {
+  "snippets": [
+   {
+    "label": "compose",
+    "code": "services:\n  app:\n    ports:\n      - \"127.0.0.1:8080:80\"   # only local (behind a reverse proxy)\n      # - \"8080:80\"           <- open to everyone, ufw does not apply"
+   },
+   {
+    "label": "DOCKER-USER",
+    "code": "# allow published port 8080 only from a trusted address (rules survive in DOCKER-USER)\niptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 8080 ! -s 203.0.113.10 -j DROP\n# make it persistent: iptables-save > /etc/iptables/rules.v4 (iptables-persistent)"
+   }
+  ],
+  "verify": "docker ps --format '{{.Names}}\\t{{.Ports}}' | grep 0.0.0.0\niptables -L DOCKER-USER -n"
+ },
+ "docker.image_os_eol": {
+  "snippets": [
+   {
+    "label": "Dockerfile",
+    "code": "# FROM alpine:3.19        <- end of life\nFROM alpine:3.22\n# FROM debian:11 -> debian:12 or 13, ubuntu:20.04 -> 24.04\n\n# docker build -t app:new . && docker compose up -d"
+   },
+   {
+    "label": "third-party image",
+    "code": "docker compose pull && docker compose up -d   # newer image tag from the vendor"
+   }
+  ],
+  "verify": "docker run --rm --entrypoint cat {image} /etc/os-release"
+ },
+ "k8s.privileged": {
+  "snippets": [
+   {
+    "label": "pod spec",
+    "code": "securityContext:\n  privileged: false\n  allowPrivilegeEscalation: false\n  capabilities:\n    drop: [ALL]"
+   },
+   {
+    "label": "namespace",
+    "code": "kubectl label ns {namespace} pod-security.kubernetes.io/enforce=baseline --overwrite"
+   }
+  ],
+  "verify": "kubectl get pod -n {namespace} {pod} -o jsonpath='{range .spec.containers[*]}{.name} {.securityContext.privileged}{\"\\n\"}{end}'"
+ },
+ "k8s.dangerous_caps": {
+  "snippets": [
+   {
+    "label": "pod spec",
+    "code": "securityContext:\n  capabilities:\n    drop: [ALL]\n    add: [NET_BIND_SERVICE]   # only what is needed; never SYS_ADMIN, SYS_MODULE, SYS_PTRACE"
+   }
+  ],
+  "verify": "kubectl get pod -n {namespace} {pod} -o jsonpath='{range .spec.containers[*]}{.name} {.securityContext.capabilities}{\"\\n\"}{end}'"
+ },
+ "k8s.hostpath": {
+  "snippets": [
+   {
+    "label": "pod spec",
+    "code": "volumes:\n  # - name: data\n  #   hostPath: {path: /var/lib/app}     <- node directory\n  - name: data\n    persistentVolumeClaim:\n      claimName: app-data\n  - name: tmp\n    emptyDir: {}"
+   }
+  ],
+  "verify": "kubectl get pod -n {namespace} {pod} -o jsonpath='{range .spec.volumes[*]}{.name} {.hostPath.path}{\"\\n\"}{end}'"
+ },
+ "k8s.host_namespaces": {
+  "snippets": [
+   {
+    "label": "pod spec",
+    "code": "spec:\n  hostNetwork: false\n  hostPID: false\n  hostIPC: false"
+   }
+  ],
+  "verify": "kubectl get pod -n {namespace} {pod} -o jsonpath='{.spec.hostNetwork} {.spec.hostPID} {.spec.hostIPC}'"
+ },
+ "k8s.image_latest": {
+  "snippets": [
+   {
+    "label": "pod spec",
+    "code": "containers:\n  - name: app\n    # image: nginx:latest            <- changes without notice\n    image: nginx:1.27.3@sha256:<digest>\n\n# digest: docker buildx imagetools inspect nginx:1.27.3"
+   }
+  ],
+  "verify": "kubectl get pod -n {namespace} {pod} -o jsonpath='{range .spec.containers[*]}{.image}{\"\\n\"}{end}'"
+ },
+ "k8s.no_network_policy": {
+  "snippets": [
+   {
+    "label": "NetworkPolicy",
+    "code": "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny\n  namespace: {namespace}\nspec:\n  podSelector: {}\n  policyTypes: [Ingress, Egress]\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: allow-dns\n  namespace: {namespace}\nspec:\n  podSelector: {}\n  policyTypes: [Egress]\n  egress:\n    - ports:\n        - {port: 53, protocol: UDP}\n        - {port: 53, protocol: TCP}\n# then add policies that allow the real traffic between the apps"
+   }
+  ],
+  "verify": "kubectl get networkpolicy -n {namespace}"
+ },
+ "k8s.anonymous_access": {
+  "snippets": [
+   {
+    "label": "kubectl",
+    "code": "kubectl get clusterrolebindings,rolebindings -A -o wide | grep -E 'system:(anonymous|unauthenticated)'\nkubectl delete clusterrolebinding <name>\n# the API server can also refuse anonymous requests: --anonymous-auth=false"
+   }
+  ],
+  "verify": "kubectl get clusterrolebindings,rolebindings -A -o wide | grep -E 'system:(anonymous|unauthenticated)'"
+ },
+ "k8s.cluster_admin": {
+  "snippets": [
+   {
+    "label": "Role",
+    "code": "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: deployer\n  namespace: app\nrules:\n  - apiGroups: [apps]\n    resources: [deployments]\n    verbs: [get, list, patch, update]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: deployer\n  namespace: app\nsubjects:\n  - kind: ServiceAccount\n    name: ci\n    namespace: app\nroleRef:\n  kind: Role\n  name: deployer\n  apiGroup: rbac.authorization.k8s.io"
+   },
+   {
+    "label": "kubectl",
+    "code": "kubectl get clusterrolebindings -o wide | grep cluster-admin\nkubectl delete clusterrolebinding <name>"
+   }
+  ],
+  "verify": "kubectl get clusterrolebindings -o wide | grep cluster-admin"
+ },
+ "k8s.wildcard_role": {
+  "snippets": [
+   {
+    "label": "Role",
+    "code": "rules:\n  # - apiGroups: ['*']\n  #   resources: ['*']\n  #   verbs: ['*']          <- everything\n  - apiGroups: ['']\n    resources: [configmaps]\n    verbs: [get, list, watch]"
+   }
+  ],
+  "verify": "kubectl get clusterroles,roles -A -o json | jq -r '.items[] | select(any(.rules[]?; (.verbs // []) | index(\"*\"))) | .metadata.name'"
+ },
+ "k8s.version_eol": {
+  "snippets": [
+   {
+    "label": "kubeadm",
+    "code": "# one minor version at a time: 1.29 -> 1.30 -> 1.31 ...\nkubeadm upgrade plan\nkubeadm upgrade apply v1.31.x\n# then on each node: kubeadm upgrade node, update kubelet and kubectl, restart kubelet\n# managed clusters (EKS, GKE, AKS, Yandex): upgrade from the provider console"
+   }
+  ],
+  "verify": "kubectl version"
+ },
+ "host.os_eol_soon": {
+  "snippets": [
+   {
+    "label": "Ubuntu",
+    "code": "# snapshot or backup first\napt update && apt full-upgrade\ndo-release-upgrade"
+   },
+   {
+    "label": "Debian",
+    "code": "# snapshot or backup first; one release at a time (e.g. bookworm -> trixie)\nsed -i 's/bookworm/trixie/g' /etc/apt/sources.list /etc/apt/sources.list.d/*\napt update && apt full-upgrade\nsystemctl reboot"
+   },
+   {
+    "label": "RHEL / Alma / Rocky",
+    "code": "# in-place major upgrade with Leapp\ndnf install leapp-upgrade\nleapp preupgrade && leapp upgrade\nsystemctl reboot"
+   }
+  ],
+  "verify": "cat /etc/os-release"
+ },
+ "http.version_disclosure.x-powered-by": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# block http\nserver_tokens off;"
+   },
+   {
+    "label": "Apache",
+    "code": "ServerTokens Prod\nServerSignature Off"
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config, IIS 10 -->\n<system.webServer>\n  <security>\n    <requestFiltering removeServerHeader=\"true\" />\n  </security>\n  <httpProtocol>\n    <customHeaders>\n      <remove name=\"X-Powered-By\" />\n    </customHeaders>\n  </httpProtocol>\n</system.webServer>"
+   },
+   {
+    "label": "HTTP.sys",
+    "code": "# \"Microsoft-HTTPAPI/2.0\" is sent by HTTP.sys itself (no IIS site matched the request).\n# PowerShell as Administrator:\nNew-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\HTTP\\Parameters' -Name DisableServerHeader -Value 2 -PropertyType DWord -Force\n# Reboot Windows (or restart the HTTP service) to apply"
+   },
+   {
+    "label": "PHP",
+    "code": "; php.ini\nexpose_php = Off"
+   }
+  ],
+  "verify": "curl -skI {url} | grep -iE '^(server|x-powered-by|x-aspnet-version):'"
+ },
+ "exposure.mgmt_service": {
+  "snippets": [
+   {
+    "label": "ufw",
+    "code": "# only the admin network may reach the port\nufw allow from 203.0.113.0/24 to any port {port} proto tcp\nufw deny {port}/tcp"
+   }
+  ],
+  "verify": ""
+ },
+ "http.csp_missing": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "add_header Content-Security-Policy \"default-src 'self'; frame-ancestors 'self'\" always;"
+   }
+  ],
+  "verify": ""
+ },
+ "http.csp_report_only": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# the same policy, now enforced\nadd_header Content-Security-Policy \"<policy>\" always;"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost or .htaccess, needs mod_headers (a2enmod headers)\nHeader always set Content-Security-Policy \"<policy>\""
+   }
+  ],
+  "verify": "curl -skI {url} | grep -i '^content-security-policy:'"
+ },
+ "tls.no_tls13": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "ssl_protocols TLSv1.2 TLSv1.3;"
+   },
+   {
+    "label": "Apache",
+    "code": "SSLProtocol -all +TLSv1.2 +TLSv1.3"
+   }
+  ],
+  "verify": "openssl s_client -connect {host}:{port} -tls1_3 </dev/null"
+ },
+ "http.nosniff_missing": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# server block\nadd_header X-Content-Type-Options \"nosniff\" always;"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost or .htaccess, needs mod_headers (a2enmod headers)\nHeader always set X-Content-Type-Options \"nosniff\""
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config of the site -->\n<system.webServer>\n  <httpProtocol>\n    <customHeaders>\n      <add name=\"X-Content-Type-Options\" value=\"nosniff\" />\n    </customHeaders>\n  </httpProtocol>\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -skI {url} | grep -i x-content-type-options"
+ },
+ "http.referrer_policy_missing": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# server block\nadd_header Referrer-Policy \"strict-origin-when-cross-origin\" always;"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost or .htaccess, needs mod_headers (a2enmod headers)\nHeader always set Referrer-Policy \"strict-origin-when-cross-origin\""
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config of the site -->\n<system.webServer>\n  <httpProtocol>\n    <customHeaders>\n      <add name=\"Referrer-Policy\" value=\"strict-origin-when-cross-origin\" />\n    </customHeaders>\n  </httpProtocol>\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -skI {url} | grep -i referrer-policy"
+ },
+ "http.cookie_flags": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# nginx 1.19.3+, location with proxy_pass\nproxy_cookie_flags ~ secure httponly samesite=lax;"
+   },
+   {
+    "label": "Apache",
+    "code": "# needs mod_headers (a2enmod headers)\nHeader always edit Set-Cookie ^(.*)$ \"$1; Secure; HttpOnly; SameSite=Lax\""
+   },
+   {
+    "label": "PHP",
+    "code": "; php.ini, session cookie\nsession.cookie_secure = 1\nsession.cookie_httponly = 1\nsession.cookie_samesite = \"Lax\""
+   }
+  ],
+  "verify": "curl -skI {url} | grep -i '^set-cookie'"
+ },
+ "http.trace_enabled": {
+  "snippets": [
+   {
+    "label": "Apache",
+    "code": "# apache2.conf or httpd.conf\nTraceEnable off"
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config of the site -->\n<system.webServer>\n  <security>\n    <requestFiltering>\n      <verbs>\n        <add verb=\"TRACE\" allowed=\"false\" />\n      </verbs>\n    </requestFiltering>\n  </security>\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' -X TRACE {url}   # 405, 403 or 501"
+ },
+ "dns.caa_missing": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; only the listed CA may issue certificates for the domain\n{host}.  CAA  0 issue \"letsencrypt.org\"\n; where CAs report refused requests\n{host}.  CAA  0 iodef \"mailto:security@{host}\""
+   }
+  ],
+  "verify": "dig +short CAA {host}"
+ },
+ "dns.dnssec_missing": {
+  "snippets": [],
+  "verify": "dig +short DS {host}"
+ },
+ "dns.axfr_open": {
+  "snippets": [
+   {
+    "label": "BIND",
+    "code": "# named.conf: no transfers by default\noptions {\n    allow-transfer { none; };\n};\n# only the secondary server may transfer the zone\nzone \"{host}\" {\n    type primary;\n    file \"/etc/bind/db.{host}\";\n    allow-transfer { 192.0.2.54; };\n};\n# then: named-checkconf && rndc reload"
+   },
+   {
+    "label": "PowerDNS",
+    "code": "# pdns.conf: addresses of the secondary servers only\nallow-axfr-ips=192.0.2.54/32"
+   },
+   {
+    "label": "Windows DNS",
+    "code": "# zone properties - Zone Transfers - Only to the following servers (or turn transfers off)\nSet-DnsServerPrimaryZone -Name \"{host}\" -SecureSecondaries TransferToSecureServers -SecondaryServers 192.0.2.54"
+   }
+  ],
+  "verify": "for ns in $(dig +short NS {host}); do echo \"$ns\"; dig +noall +answer AXFR {host} @\"$ns\" | wc -l; done   # 0 from every NS"
+ },
+ "dns.takeover": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; delete the CNAME that points to the deleted resource\n; {host}.  CNAME  <deleted resource name>.\n; or create the resource with the same name in your account again"
+   }
+  ],
+  "verify": "dig +short CNAME {host}   # empty, or a target that resolves"
+ },
+ "http.security_txt_missing": {
+  "snippets": [
+   {
+    "label": "security.txt",
+    "code": "# /.well-known/security.txt (RFC 9116)\nContact: mailto:security@{host}\nExpires: 2027-12-31T23:59:59Z\nPreferred-Languages: ru, en\nCanonical: https://{host}/.well-known/security.txt"
+   },
+   {
+    "label": "nginx",
+    "code": "# server block\nlocation = /.well-known/security.txt {\n    alias /var/www/security.txt;\n    default_type text/plain;\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost\nAlias /.well-known/security.txt /var/www/security.txt\n<Files \"security.txt\">\n    ForceType text/plain\n</Files>"
+   }
+  ],
+  "verify": "curl -s {url}/.well-known/security.txt | grep -Ei '^(contact|expires):'"
+ },
+ "dns.spf_permissive": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; list only what really sends mail for the domain, end with -all\n{host}.  TXT  \"v=spf1 mx include:_spf.example.invalid -all\"\n; during the transition:\n{host}.  TXT  \"v=spf1 mx include:_spf.example.invalid ~all\""
+   }
+  ],
+  "verify": "dig +short TXT {host} | grep spf1"
+ },
+ "web.api": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# API docs only from the developer network\nlocation ~* ^/(swagger|swagger-ui|api-docs|v[23]/api-docs|openapi|redoc|asyncapi) {\n  allow 203.0.113.0/24;   # developer network or VPN\n  deny all;\n  # proxy_pass ... as in the API location\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Spring Boot",
+    "code": "# application.properties (springdoc)\nspringdoc.api-docs.enabled=false\nspringdoc.swagger-ui.enabled=false"
+   },
+   {
+    "label": "ASP.NET Core",
+    "code": "// Program.cs: Swagger only in Development\nif (app.Environment.IsDevelopment())\n{\n    app.UseSwagger();\n    app.UseSwaggerUI();\n}"
+   },
+   {
+    "label": "FastAPI",
+    "code": "app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403 or 404"
+ },
+ "web.config": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# server block: hidden files and directories (.git, .env, .idea, .npmrc), except /.well-known/\nlocation ~ /\\.(?!well-known/) {\n  deny all;\n  return 404;\n}\nlocation ~* \\.(map|git|env|log|sql|bak)$ {\n  deny all;\n  return 404;\n}\n# project files that are not part of the site\nlocation ~* /(composer\\.(json|lock)|package(-lock)?\\.json|yarn\\.lock|nginx\\.conf)$ {\n  deny all;\n  return 404;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost or .htaccess\nRedirectMatch 404 \"/\\.(?!well-known/)\"\n<FilesMatch \"\\.(map|git|env|log|sql|bak)$\">\n  Require all denied\n</FilesMatch>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # must be 403 or 404"
+ },
+ "web.log": {
+  "snippets": [
+   {
+    "label": "debug off",
+    "code": "# Rails, config/environments/production.rb\nconfig.consider_all_requests_local = false\n# Laravel, .env\nAPP_DEBUG=false\n# Symfony, .env\nAPP_ENV=prod\nAPP_DEBUG=0\n# Django, settings.py\nDEBUG = False\n# PHP, php.ini (and do not install Xdebug on production)\ndisplay_errors = Off"
+   },
+   {
+    "label": "nginx",
+    "code": "# server block: hidden files and directories (.git, .env, .idea, .npmrc), except /.well-known/\nlocation ~ /\\.(?!well-known/) {\n  deny all;\n  return 404;\n}\nlocation ~* \\.(map|git|env|log|sql|bak)$ {\n  deny all;\n  return 404;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost or .htaccess\nRedirectMatch 404 \"/\\.(?!well-known/)\"\n<FilesMatch \"\\.(map|git|env|log|sql|bak)$\">\n  Require all denied\n</FilesMatch>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # must be 403 or 404"
+ },
+ "web.metrics": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# service endpoints only from the monitoring network\nlocation ~ ^/(actuator|metrics|prometheus|server-status|nginx_status|stats|status) {\n  allow 203.0.113.0/24;   # monitoring network\n  deny all;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Spring Boot",
+    "code": "# application.properties: only health over the web, management on its own port\nmanagement.endpoints.web.exposure.include=health\nmanagement.server.port=8081   # do not publish this port"
+   },
+   {
+    "label": "Kong / Envoy",
+    "code": "# kong.conf\nadmin_listen = 127.0.0.1:8001\n# Envoy bootstrap: admin on localhost only\nadmin:\n  address:\n    socket_address: { address: 127.0.0.1, port_value: 9901 }"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403 or 404"
+ },
+ "web.graphql": {
+  "snippets": [
+   {
+    "label": "Apollo Server",
+    "code": "// Apollo Server 4\nnew ApolloServer({\n  schema,\n  csrfPrevention: true,            // rejects simple GET requests without a preflight header\n  allowBatchedHttpRequests: false, // the default: do not turn batching on\n  introspection: false,            // in production\n})\n// field suggestions (\"Did you mean ...\"): hide them in production, e.g. GraphQL Armor"
+   },
+   {
+    "label": "nginx",
+    "code": "# GraphQL only by POST\nlocation = /graphql {\n  limit_except POST { deny all; }\n  # proxy_pass ...\n}\n# then: nginx -t && systemctl reload nginx"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # a GET request: 400, 403 or 405"
+ },
+ "web.wordpress": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# server block of the WordPress site\nlocation = /xmlrpc.php { deny all; return 403; }\nlocation ~ ^/wp-json/wp/v2/users { deny all; return 403; }\nif ($args ~* \"(^|&)(author=[0-9]|rest_route=/wp/v2/users)\") { return 403; }\nautoindex off;\nlocation ~* ^/wp-content/.*\\.(log|sql|bak|zip|tar|gz)$ { deny all; return 404; }\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# .htaccess of the site, before the WordPress block\n<Files \"xmlrpc.php\">\n  Require all denied\n</Files>\nOptions -Indexes\nRewriteEngine On\nRewriteCond %{QUERY_STRING} (^|&)author=[0-9] [NC]\nRewriteRule ^ - [F]\nRewriteRule ^wp-json/wp/v2/users - [F]"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' {url}/wp-json/wp/v2/users   # 401, 403 or 404\ncurl -sk -o /dev/null -w '%{http_code}\\n' {url}/xmlrpc.php   # 403"
+ },
+ "web.app": {
+  "snippets": [
+   {
+    "label": "settings",
+    "code": "# Jira - Permission schemes: remove Browse Projects from \"Anyone on the web\";\n#        Global permissions: remove Browse users from anyone; turn off public sign-up\n# GitLab - Admin area > Settings > General > Sign-up restrictions: turn sign-up off;\n#          Visibility and access controls: restrict the Public visibility level\n# AEM - deny /bin/querybuilder.json and /bin/querybuilder.feed.servlet in the Dispatcher filters\n# SharePoint - turn off anonymous access in the web application authentication providers\n# ASP.NET Core - environment variable\nASPNETCORE_ENVIRONMENT=Production"
+   },
+   {
+    "label": "nginx",
+    "code": "# not needed from the internet: only the admin network or VPN\nallow 203.0.113.0/24;\ndeny all;\n# then: nginx -t && systemctl reload nginx"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # 401, 403 or a redirect to login"
+ },
+ "web.installer": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# close the setup wizard until the installation is finished\nlocation ~* ^/(install|installer|setup|wp-admin/(install|setup-config)\\.php) {\n  allow 203.0.113.0/24;   # admin network\n  deny all;\n}\n# then: nginx -t && systemctl reload nginx\n# finish the setup from the admin network, then delete the installer directory (install/, setup/)"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost or .htaccess\n<LocationMatch \"^/(install|installer|setup)\">\n  Require ip 203.0.113.0/24\n</LocationMatch>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # must be 403 or 404"
+ },
+ "web.secret": {
+  "snippets": [
+   {
+    "label": "order",
+    "code": "# 1. revoke the key at the provider and issue a new one: the old key is already public\n#    AWS - IAM, Security credentials: deactivate and delete the access key\n#    GitHub - Settings, Developer settings: delete the token\n#    Stripe - Developers, API keys: roll the key\n#    Slack, Google Cloud and others - revoke or regenerate the token or API key in the console\n# 2. check the provider logs (AWS CloudTrail, GitHub audit log, Stripe events) for use of the old key\n# 3. remove the key from the front-end code and the build, keep it on the server\n#    (environment variable or secret store) and call the provider from your back-end\n# 4. a key that has to stay in the browser (Google Maps, Stripe publishable) - restrict it\n#    by site and API in the provider console"
+   },
+   {
+    "label": "git",
+    "code": "# where the key is in the repository and its history\ngit log -p -S '<first characters of the key>' --all\ngit grep -n '<first characters of the key>'"
+   }
+  ],
+  "verify": "curl -sk \"{location}\" | grep -c '<first characters of the key>'   # 0, and the old key is revoked"
+ },
+ "web.sourcemap": {
+  "snippets": [
+   {
+    "label": "build",
+    "code": "// Vite, vite.config.js\nbuild: { sourcemap: false }\n// webpack, production config\ndevtool: false\n// Next.js, next.config.js\nproductionBrowserSourceMaps: false\n// Angular, angular.json, production configuration\n\"sourceMap\": false"
+   },
+   {
+    "label": "nginx",
+    "code": "# server block: deny the .map files that are already there\nlocation ~* \\.map$ {\n  deny all;\n  return 404;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# VirtualHost or .htaccess\n<FilesMatch \"\\.map$\">\n  Require all denied\n</FilesMatch>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' {url}/<file>.js.map   # 403 or 404 for every map from the list"
+ },
+ "bitrix.scripts": {
+  "snippets": [
+   {
+    "label": "shell",
+    "code": "# site root (bitrixenv - /home/bitrix/www)\ncd /home/bitrix/www && rm -f restore.php bitrixsetup.php"
+   },
+   {
+    "label": "nginx",
+    "code": "# server block, before location ~ \\.php$: in case the files come back\nlocation ~* ^/(restore|bitrixsetup)\\.php$ {\n  deny all;\n  return 404;\n}\n# then: nginx -t && systemctl reload nginx"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # must be 404 or 403"
+ },
+ "bitrix.files": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# server block, before location ~ \\.php$ (nginx takes the first matching regex)\nlocation ~* ^/bitrix/(backup|modules|php_interface|managed_cache|stack_cache|local_cache)/ {\n  deny all;\n  return 404;\n}\nlocation ~* ^/bitrix/\\.settings {\n  deny all;\n  return 404;\n}\nlocation ~* (\\.(log|bak|old|sql)|~)$ {\n  deny all;\n  return 404;\n}\nlocation ~* ^/upload/1c_[a-z_]+/ {   # 1C exchange files\n  deny all;\n  return 404;\n}\nautoindex off;\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# .htaccess of the site root\nOptions -Indexes\n<FilesMatch \"(\\.(log|bak|old|sql)|~)$\">\n  Require all denied\n</FilesMatch>\n# keep the .htaccess files with Deny from all in /bitrix/backup/ and /bitrix/php_interface/"
+   },
+   {
+    "label": "shell",
+    "code": "# copies of the settings\nrm -f /home/bitrix/www/bitrix/php_interface/dbconn.php.bak /home/bitrix/www/bitrix/.settings.php.bak\n# backups - to the 1C-Bitrix cloud or another storage (Settings, Tools, Backup)\n# the exception log - a path outside the site in exception_handling of /bitrix/.settings.php"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # must be 403 or 404"
+ },
+ "bitrix.admin": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# http block: who may open the admin area\ngeo $bx_admin_net {\n  default 0;\n  203.0.113.0/24 1;   # admin network or VPN\n  198.51.100.10 1;    # the 1C server, if it exchanges via /bitrix/admin/1c_exchange.php\n}\nmap \"$bx_admin_net:$uri\" $bx_admin_deny {\n  default 0;\n  \"~^0:/bitrix/admin/\" 1;\n}\n# server block of the site: the rule does not change how PHP is handled\nif ($bx_admin_deny) {\n  return 403;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# without nginx in front, VirtualHost of the site\n<Location \"/bitrix/admin/\">\n  Require ip 203.0.113.0/24\n</Location>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403 or no connection"
+ },
+ "bitrix.modules": {
+  "snippets": [
+   {
+    "label": "1C-Bitrix",
+    "code": "# 1. a backup and a test copy of the site, then in the admin area\n#    Platform update (/bitrix/admin/update_system.php) - install all kernel and module updates\n# 2. check the versions in the module list (/bitrix/admin/module_admin.php)\n#    vote - 21.0.100 or newer (CVE-2022-27228); fileman - the latest one\n# 3. if an old vote version was in use - look for unknown agents (/bitrix/admin/agent_list.php),\n#    administrators and PHP files in the site directory"
+   },
+   {
+    "label": "nginx",
+    "code": "# the polls module is not used: deny its scripts\nlocation ^~ /bitrix/tools/vote/ {\n  deny all;\n  return 404;\n}\n# then: nginx -t && systemctl reload nginx"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # 403 or 404 if the module is not needed; otherwise check the version in the admin area"
+ },
+ "onec.publication": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# in front of the publication (/buh/ - the publication name)\nlocation /buh/ {\n  allow 203.0.113.0/24;   # office network or VPN\n  deny all;\n  proxy_pass http://127.0.0.1:8080;\n}\n# HTTP only as a redirect to HTTPS\nserver {\n  listen 80;\n  return 301 https://$host$request_uri;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# httpd.conf, the publication block from webinst\n<Directory \"C:/inetpub/wwwroot/buh/\">\n  # instead of Require all granted\n  Require ip 203.0.113.0/24\n</Directory>"
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config of the publication directory (IP and Domain Restrictions) -->\n<system.webServer>\n  <security>\n    <ipSecurity allowUnlisted=\"false\">\n      <add ipAddress=\"203.0.113.0\" subnetMask=\"255.255.255.0\" allowed=\"true\" />\n    </ipSecurity>\n  </security>\n</system.webServer>"
+   },
+   {
+    "label": "1C",
+    "code": "# Administration - Users (or Designer - Administration - Users):\n# clear \"Show in the choice list\" for every user, set strong passwords"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403 or no connection"
+ },
+ "onec.interfaces": {
+  "snippets": [
+   {
+    "label": "default.vrd",
+    "code": "<!-- no Usr= and Pwd= in ib=\"...\": authentication is required -->\n<!-- OData is not needed -->\n<standardOdata enable=\"false\"/>\n<!-- web services only by name -->\n<ws pointEnableCommon=\"false\"/>"
+   },
+   {
+    "label": "nginx",
+    "code": "location ~ ^/buh/(odata|ws|hs)/ {\n  allow 198.51.100.10;   # integration server\n  deny all;\n  proxy_pass http://127.0.0.1:8080;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "# httpd.conf\n<LocationMatch \"^/buh/(odata|ws|hs)/\">\n  Require ip 198.51.100.10\n</LocationMatch>"
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config of the publication: OData is not used -->\n<system.webServer>\n  <security>\n    <requestFiltering>\n      <denyUrlSequences>\n        <add sequence=\"/odata/\" />\n      </denyUrlSequences>\n    </requestFiltering>\n  </security>\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403 or no connection"
+ },
+ "onec.vrd": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "location ~* \\.vrd$ {\n  deny all;\n  return 404;\n}\n# then: nginx -t && systemctl reload nginx"
+   },
+   {
+    "label": "Apache",
+    "code": "<FilesMatch \"\\.vrd$\">\n  Require all denied\n</FilesMatch>"
+   },
+   {
+    "label": "IIS",
+    "code": "<!-- web.config of the publication -->\n<system.webServer>\n  <security>\n    <requestFiltering>\n      <fileExtensions>\n        <add fileExtension=\".vrd\" allowed=\"false\" />\n      </fileExtensions>\n    </requestFiltering>\n  </security>\n</system.webServer>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # must be 403 or 404"
+ },
+ "onec.cluster": {
+  "snippets": [
+   {
+    "label": "Windows",
+    "code": "New-NetFirewallRule -DisplayName '1C cluster' -Direction Inbound -Protocol TCP -LocalPort 1540,1541,1545,1560-1591 -RemoteAddress 203.0.113.0/24 -Action Allow\n# and remove the rules that allow these ports from Any\nGet-NetFirewallPortFilter | Where-Object LocalPort -in 1540,1541 | Get-NetFirewallRule"
+   },
+   {
+    "label": "nftables",
+    "code": "nft add rule inet filter input tcp dport { 1540, 1541, 1545, 1560-1591 } ip saddr != 203.0.113.0/24 drop"
+   },
+   {
+    "label": "rac",
+    "code": "rac cluster list\nrac cluster admin register --cluster=<cluster id> --name=<admin> --pwd=<password> --auth=pwd"
+   }
+  ],
+  "verify": "nc -zv -w 3 {host} 1540; nc -zv -w 3 {host} 1541   # from outside: no connection"
+ },
+ "dns.spf_multiple": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; one SPF record, at most 10 include/a/mx/ptr/exists/redirect in it and in the records it includes\n{host}.  TXT  \"v=spf1 ip4:192.0.2.0/24 include:_spf.example.com -all\""
+   }
+  ],
+  "verify": "dig +short TXT {host} | grep -c spf1   # 1"
+ },
+ "dns.spf_lookups": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; one SPF record, at most 10 include/a/mx/ptr/exists/redirect in it and in the records it includes\n{host}.  TXT  \"v=spf1 ip4:192.0.2.0/24 include:_spf.example.com -all\""
+   }
+  ],
+  "verify": "dig +short TXT {host} | grep spf1   # then dig +short TXT <each include>"
+ },
+ "dns.spf_include_missing": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; one SPF record, at most 10 include/a/mx/ptr/exists/redirect in it and in the records it includes\n{host}.  TXT  \"v=spf1 ip4:192.0.2.0/24 include:_spf.example.com -all\""
+   }
+  ],
+  "verify": "dig +short TXT {host} | grep spf1   # then dig +short TXT <each include>"
+ },
+ "dns.spf_ptr": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; one SPF record, at most 10 include/a/mx/ptr/exists/redirect in it and in the records it includes\n{host}.  TXT  \"v=spf1 ip4:192.0.2.0/24 include:_spf.example.com -all\""
+   }
+  ],
+  "verify": "dig +short TXT {host} | grep spf1"
+ },
+ "dns.dmarc_sp_none": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; one policy for the domain and its subdomains, for every message\n{host}.  TXT  \"v=DMARC1; p=reject; rua=mailto:dmarc@example.com\""
+   }
+  ],
+  "verify": "dig +short TXT {host}"
+ },
+ "dns.dmarc_pct": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; one policy for the domain and its subdomains, for every message\n{host}.  TXT  \"v=DMARC1; p=reject; rua=mailto:dmarc@example.com\""
+   }
+  ],
+  "verify": "dig +short TXT {host}"
+ },
+ "dns.dkim_weak_key": {
+  "snippets": [
+   {
+    "label": "OpenDKIM",
+    "code": "# OpenDKIM: a new 2048-bit key under a new selector\nopendkim-genkey -b 2048 -d example.com -s mail2026\n# publish mail2026.txt as mail2026._domainkey TXT, switch signing to it (KeyTable),\n# then delete the old record {host}\n# Yandex 360, Google Workspace, Microsoft 365 - generate the key in their admin area"
+   }
+  ],
+  "verify": "dig +short TXT {host} | tr -d '\" ' | sed 's/.*p=//' | base64 -d | openssl pkey -pubin -inform DER -noout -text | head -1"
+ },
+ "dns.dkim_testing": {
+  "snippets": [],
+  "verify": "dig +short TXT {host}"
+ },
+ "dns.dkim_invalid": {
+  "snippets": [],
+  "verify": "dig +short TXT {host}"
+ },
+ "dns.mta_sts_missing": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; the id changes with every policy edit\n_mta-sts.example.com.    TXT  \"v=STSv1; id=20261208\"\n_smtp._tls.example.com.  TXT  \"v=TLSRPTv1; rua=mailto:tls-reports@example.com\""
+   },
+   {
+    "label": "mta-sts.txt",
+    "code": "# https://mta-sts.example.com/.well-known/mta-sts.txt\n# text/plain, status 200, a valid certificate for mta-sts.example.com, no redirect\nversion: STSv1\nmode: enforce\nmx: mx1.example.com\nmx: *.mail.example.com\nmax_age: 604800"
+   },
+   {
+    "label": "nginx",
+    "code": "server {\n  listen 443 ssl;\n  server_name mta-sts.example.com;\n  ssl_certificate     /etc/letsencrypt/live/mta-sts.example.com/fullchain.pem;\n  ssl_certificate_key /etc/letsencrypt/live/mta-sts.example.com/privkey.pem;\n  location = /.well-known/mta-sts.txt {\n    default_type text/plain;\n    alias /var/www/mta-sts/mta-sts.txt;\n  }\n  location / { return 404; }\n}"
+   }
+  ],
+  "verify": "dig +short TXT {host}"
+ },
+ "dns.mta_sts_invalid": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; the id changes with every policy edit\n_mta-sts.example.com.    TXT  \"v=STSv1; id=20261208\"\n_smtp._tls.example.com.  TXT  \"v=TLSRPTv1; rua=mailto:tls-reports@example.com\""
+   },
+   {
+    "label": "mta-sts.txt",
+    "code": "# https://mta-sts.example.com/.well-known/mta-sts.txt\n# text/plain, status 200, a valid certificate for mta-sts.example.com, no redirect\nversion: STSv1\nmode: enforce\nmx: mx1.example.com\nmx: *.mail.example.com\nmax_age: 604800"
+   }
+  ],
+  "verify": ""
+ },
+ "dns.mta_sts_unavailable": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "server {\n  listen 443 ssl;\n  server_name mta-sts.example.com;\n  ssl_certificate     /etc/letsencrypt/live/mta-sts.example.com/fullchain.pem;\n  ssl_certificate_key /etc/letsencrypt/live/mta-sts.example.com/privkey.pem;\n  location = /.well-known/mta-sts.txt {\n    default_type text/plain;\n    alias /var/www/mta-sts/mta-sts.txt;\n  }\n  location / { return 404; }\n}"
+   },
+   {
+    "label": "mta-sts.txt",
+    "code": "# https://mta-sts.example.com/.well-known/mta-sts.txt\n# text/plain, status 200, a valid certificate for mta-sts.example.com, no redirect\nversion: STSv1\nmode: enforce\nmx: mx1.example.com\nmx: *.mail.example.com\nmax_age: 604800"
+   }
+  ],
+  "verify": "curl -sS -o /dev/null -w '%{http_code}\\n' {location}   # 200, no certificate error"
+ },
+ "dns.mta_sts_not_enforced": {
+  "snippets": [
+   {
+    "label": "mta-sts.txt",
+    "code": "# https://mta-sts.example.com/.well-known/mta-sts.txt\n# text/plain, status 200, a valid certificate for mta-sts.example.com, no redirect\nversion: STSv1\nmode: enforce\nmx: mx1.example.com\nmx: *.mail.example.com\nmax_age: 604800"
+   },
+   {
+    "label": "DNS",
+    "code": "; the id changes with every policy edit\n_mta-sts.example.com.    TXT  \"v=STSv1; id=20261208\"\n_smtp._tls.example.com.  TXT  \"v=TLSRPTv1; rua=mailto:tls-reports@example.com\""
+   }
+  ],
+  "verify": "curl -s {location} | grep mode"
+ },
+ "dns.mta_sts_mx_mismatch": {
+  "snippets": [
+   {
+    "label": "mta-sts.txt",
+    "code": "# https://mta-sts.example.com/.well-known/mta-sts.txt\n# text/plain, status 200, a valid certificate for mta-sts.example.com, no redirect\nversion: STSv1\nmode: enforce\nmx: mx1.example.com\nmx: *.mail.example.com\nmax_age: 604800"
+   },
+   {
+    "label": "DNS",
+    "code": "; the id changes with every policy edit\n_mta-sts.example.com.    TXT  \"v=STSv1; id=20261208\"\n_smtp._tls.example.com.  TXT  \"v=TLSRPTv1; rua=mailto:tls-reports@example.com\""
+   }
+  ],
+  "verify": "curl -s {location} | grep mx"
+ },
+ "dns.mta_sts_max_age": {
+  "snippets": [
+   {
+    "label": "mta-sts.txt",
+    "code": "# https://mta-sts.example.com/.well-known/mta-sts.txt\n# text/plain, status 200, a valid certificate for mta-sts.example.com, no redirect\nversion: STSv1\nmode: enforce\nmx: mx1.example.com\nmx: *.mail.example.com\nmax_age: 604800"
+   }
+  ],
+  "verify": "curl -s {location} | grep max_age"
+ },
+ "dns.tlsrpt_missing": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; the id changes with every policy edit\n_mta-sts.example.com.    TXT  \"v=STSv1; id=20261208\"\n_smtp._tls.example.com.  TXT  \"v=TLSRPTv1; rua=mailto:tls-reports@example.com\""
+   }
+  ],
+  "verify": "dig +short TXT {host}"
+ },
+ "dns.nomail_spoofable": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; the domain sends and receives no mail\n{host}.         TXT  \"v=spf1 -all\"\n_dmarc.{host}.  TXT  \"v=DMARC1; p=reject\"\n{host}.         MX   0 ."
+   }
+  ],
+  "verify": "dig +short TXT {host}; dig +short TXT _dmarc.{host}; dig +short MX {host}"
+ },
+ "edge.admin": {
+  "snippets": [
+   {
+    "label": "FortiGate",
+    "code": "config system interface\n  edit \"wan1\"\n    set allowaccess ping\n  next\nend\nconfig system admin\n  edit \"admin\"\n    set trusthost1 203.0.113.0 255.255.255.0\n  next\nend"
+   },
+   {
+    "label": "Cisco ASA",
+    "code": "no http 0.0.0.0 0.0.0.0 outside\nhttp 203.0.113.0 255.255.255.0 inside\nssh 203.0.113.0 255.255.255.0 inside\nwrite memory"
+   },
+   {
+    "label": "PAN-OS",
+    "code": "# Network > Network Profiles > Interface Mgmt: no HTTPS/SSH on the untrust interface\n# Device > Setup > Interfaces > Management: Permitted IP Addresses 203.0.113.0/24, then Commit"
+   },
+   {
+    "label": "MikroTik",
+    "code": "/ip service set www-ssl address=203.0.113.0/24\n/ip service set winbox address=203.0.113.0/24\n/ip service disable www,telnet,ftp,api,api-ssl"
+   },
+   {
+    "label": "ESXi",
+    "code": "esxcli network firewall ruleset set --ruleset-id=vSphereClient --allowed-all=false\nesxcli network firewall ruleset allowedip add --ruleset-id=vSphereClient --ip-address=203.0.113.0/24"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403 or no connection"
+ },
+ "edge.eol": {
+  "snippets": [
+   {
+    "label": "Exchange Management Shell",
+    "code": "Get-ExchangeServer | Format-Table Name, Edition, AdminDisplayVersion\n# supported: Exchange Server SE, Version 15.2 (Build 2562.x) and newer"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -D - \"{location}\" | grep -i '^x-owa-version'   # 15.2.2562 or newer"
+ },
+ "edge.winbox": {
+  "snippets": [
+   {
+    "label": "MikroTik",
+    "code": "/ip service set winbox address=203.0.113.0/24\n/ip service disable api,api-ssl\n/ip firewall filter add chain=input in-interface=ether1 protocol=tcp dst-port=8291,8728,8729 action=drop comment=\"no management from WAN\"\n/ip firewall filter move [find comment=\"no management from WAN\"] destination=0"
+   }
+  ],
+  "verify": "nc -zv -w 3 {host} 8291   # from outside: timed out or refused"
+ },
+ "edge.os_eol": {
+  "snippets": [
+   {
+    "label": "PowerShell",
+    "code": "Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, BuildNumber, CSDVersion\n# Server 2008 without PowerShell 3: wmic os get Caption,Version,CSDVersion\n# supported: Windows Server 2016 (10.0.14393) and newer"
+   },
+   {
+    "label": "Windows Firewall",
+    "code": "netsh advfirewall firewall set rule group=\"Remote Desktop\" new remoteip=203.0.113.0/24"
+   }
+  ],
+  "verify": "nmap -Pn -p 3389 --script rdp-ntlm-info {host}   # Product_Version 10.0.14393 or newer, or no connection"
+ },
+ "tls.ct_caa_mismatch": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; one issue record per CA you use, issuewild - for wildcard certificates\n{host}.  CAA  0 issue \"letsencrypt.org\"\n{host}.  CAA  0 issue \"sectigo.com\"\n{host}.  CAA  0 iodef \"mailto:security@{host}\"\n# certificates of the domain in the CT logs\n# https://crt.sh/?q={host}"
+   }
+  ],
+  "verify": "dig +short CAA {host}   # the CA of the certificate is in an issue record, or the certificate is revoked"
+ },
+ "dns.mx_dangling": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; MX only to existing mail servers\n{host}.  MX  10 mx1.{host}.\n; delete the record that points to a missing name or a free domain\n; {host}.  MX  20 mx.old-provider.example.\ndig +short MX {host}\ndig +short NS old-provider.example   # empty and NXDOMAIN - anyone can register it"
+   }
+  ],
+  "verify": "for mx in $(dig +short MX {host} | awk '{print $2}'); do echo \"$mx $(dig +short A $mx)\"; done   # an address for every MX"
+ },
+ "dns.mx_unresolvable": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; MX only to existing mail servers\n{host}.  MX  10 mx1.{host}.\n; delete the record that points to a missing name or a free domain\n; {host}.  MX  20 mx.old-provider.example.\ndig +short MX {host}\ndig +short NS old-provider.example   # empty and NXDOMAIN - anyone can register it"
+   }
+  ],
+  "verify": "for mx in $(dig +short MX {host} | awk '{print $2}'); do echo \"$mx $(dig +short A $mx)\"; done   # an address for every MX"
+ },
+ "dns.ns_dangling": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; NS only to DNS servers that serve the zone - in the zone and at the registrar\n{host}.  NS  ns1.{host}.\n{host}.  NS  ns2.{host}.\n; delete the server of the old provider\n; {host}.  NS  ns.old-dns.example.\nwhois {host} | grep -i 'name server'   # the delegation at the registrar"
+   }
+  ],
+  "verify": "for ns in $(dig +short NS {host}); do echo \"$ns $(dig +short A $ns)\"; done   # only your servers, each with an address"
+ },
+ "dns.ns_unresolvable": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; NS only to DNS servers that serve the zone - in the zone and at the registrar\n{host}.  NS  ns1.{host}.\n{host}.  NS  ns2.{host}.\n; delete the server of the old provider\n; {host}.  NS  ns.old-dns.example.\nwhois {host} | grep -i 'name server'   # the delegation at the registrar"
+   }
+  ],
+  "verify": "for ns in $(dig +short NS {host}); do echo \"$ns $(dig +short A $ns)\"; done   # an address for every NS"
+ },
+ "dns.ns_lame": {
+  "snippets": [
+   {
+    "label": "DNS",
+    "code": "; NS only to DNS servers that serve the zone - in the zone and at the registrar\n{host}.  NS  ns1.{host}.\n{host}.  NS  ns2.{host}.\n; delete the server of the old provider\n; {host}.  NS  ns.old-dns.example.\nwhois {host} | grep -i 'name server'   # the delegation at the registrar"
+   }
+  ],
+  "verify": "for ns in $(dig +short NS {host}); do echo \"$ns\"; dig +norec +short SOA {host} @\"$ns\"; done   # the zone SOA from every NS"
+ },
+ "storage.listing": {
+  "snippets": [
+   {
+    "label": "S3",
+    "code": "# files readable by link, no list: a bucket policy with s3:GetObject only\n{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": \"*\",\n  \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::example-bucket/*\"}]}\n# the public-read ACL gives the list too\naws s3api put-bucket-acl --bucket example-bucket --acl private\n# Yandex, VK Cloud, Selectel, Timeweb, DigitalOcean: the same with --endpoint-url of the provider"
+   },
+   {
+    "label": "Google Cloud Storage",
+    "code": "gcloud storage buckets remove-iam-policy-binding gs://example-bucket --member=allUsers --role=roles/storage.objectViewer\ngcloud storage buckets add-iam-policy-binding gs://example-bucket --member=allUsers --role=roles/storage.legacyObjectReader"
+   },
+   {
+    "label": "Azure",
+    "code": "# access level blob: files by link, no list (or off - private)\naz storage container set-permission --account-name exampleacc --name media --public-access blob"
+   }
+  ],
+  "verify": "curl -s 'https://example-bucket.s3.amazonaws.com/?list-type=2&max-keys=5'   # AccessDenied, not ListBucketResult"
+ },
+ "storage.takeover": {
+  "snippets": [
+   {
+    "label": "Shell",
+    "code": "# where the site links to the bucket\ngrep -rn 'example-bucket' /var/www/\n# remove the link, or create the bucket with this name in your account first and keep it\naws s3api create-bucket --bucket example-bucket --region eu-west-1 --create-bucket-configuration LocationConstraint=eu-west-1\nyc storage bucket create --name example-bucket   # Yandex Object Storage\naz storage account create --name exampleacc --resource-group example-group   # Azure: the account"
+   }
+  ],
+  "verify": "curl -s -o /dev/null -w '%{http_code}\\n' 'https://example-bucket.s3.amazonaws.com/'   # not 404"
+ },
+ "apidocs.docs": {
+  "snippets": [
+   {
+    "label": "Spring Boot (springdoc)",
+    "code": "# application.properties of the production profile\nspringdoc.api-docs.enabled=false\nspringdoc.swagger-ui.enabled=false"
+   },
+   {
+    "label": "FastAPI",
+    "code": "app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)"
+   },
+   {
+    "label": "ASP.NET Core",
+    "code": "if (app.Environment.IsDevelopment())\n{\n    app.UseSwagger();\n    app.UseSwaggerUI();\n}"
+   },
+   {
+    "label": "nginx",
+    "code": "location ~* ^/(swagger|openapi|api-docs|v[23]/api-docs|redoc|docs) {\n    allow 203.0.113.0/24;   # developers\n    deny all;\n    proxy_pass http://app;\n}"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 401, 403 or 404"
+ },
+ "apidocs.graphql": {
+  "snippets": [
+   {
+    "label": "Apollo Server",
+    "code": "new ApolloServer({ schema, introspection: process.env.NODE_ENV !== 'production' });"
+   },
+   {
+    "label": "Spring for GraphQL",
+    "code": "# application.properties\nspring.graphql.schema.introspection.enabled=false"
+   },
+   {
+    "label": "Python (graphql-core)",
+    "code": "from graphql.validation import NoSchemaIntrospectionCustomRule\n# add NoSchemaIntrospectionCustomRule to the validation rules of the server (Strawberry, Ariadne, Graphene)"
+   }
+  ],
+  "verify": "curl -sk -G \"{location}\" --data-urlencode 'query={__schema{queryType{name}}}' -H 'apollo-require-preflight: true'   # an error instead of __schema"
+ },
+ "apidocs.actuator": {
+  "snippets": [
+   {
+    "label": "application.properties",
+    "code": "management.endpoints.web.exposure.include=health,info\n# Spring Boot 3: never show the values\nmanagement.endpoint.env.show-values=NEVER\nmanagement.endpoint.configprops.show-values=NEVER\n# the rest - on a separate port, not published outside\nmanagement.server.port=8081\nmanagement.server.address=127.0.0.1"
+   },
+   {
+    "label": "nginx",
+    "code": "location /actuator/ {\n    deny all;\n}\nlocation = /actuator/health {\n    proxy_pass http://app;\n}"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 401, 403 or 404"
+ },
+ "apidocs.debug": {
+  "snippets": [
+   {
+    "label": "Django",
+    "code": "# settings.py of the production server\nDEBUG = False\nALLOWED_HOSTS = [\"{host}\"]"
+   },
+   {
+    "label": "Rails",
+    "code": "# run with RAILS_ENV=production; config/environments/production.rb\nconfig.consider_all_requests_local = false"
+   }
+  ],
+  "verify": "curl -sk \"{location}kaskan-check-404\" | grep -ciE 'DEBUG = True|Routing Error'   # 0"
+ },
+ "wayback.backup": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "location ~* \\.(sql|dump|bak|old|swp|tar|tgz|gz|zip|7z|rar)$ {\n    deny all;\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "<FilesMatch \"\\.(sql|dump|bak|old|swp|tar|tgz|gz|zip|7z|rar)$\">\n    Require all denied\n</FilesMatch>"
+   },
+   {
+    "label": "Web archive",
+    "code": "# what the web archive remembers about the site\ncurl -s 'https://web.archive.org/cdx/search/cdx?url={host}/&matchType=prefix&collapse=urlkey&fl=original' | grep -Ei '\\.(sql|dump|bak|old|zip|tar|tgz|gz|7z|rar)$'"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # 403 or 404"
+ },
+ "wayback.secret": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# hidden files (.env, .git, .svn, .htpasswd)\nlocation ~ /\\.(?!well-known) {\n    deny all;\n}\n# copies of configs and source code\nlocation ~* \\.(php|inc|conf|ini|ya?ml)(\\.bak|\\.old|\\.orig|\\.save|~)$ {\n    deny all;\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "<FilesMatch \"^\\.\">\n    Require all denied\n</FilesMatch>"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # 403 or 404"
+ },
+ "wayback.debug": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "location ~* (\\.log$|/phpinfo\\.php$|/adminer[^/]*\\.php$|/phpmyadmin/) {\n    allow 203.0.113.0/24;   # admins\n    deny all;\n}"
+   },
+   {
+    "label": "Apache",
+    "code": "<Location \"/server-status\">\n    Require ip 203.0.113.0/24\n</Location>"
+   },
+   {
+    "label": "PHP",
+    "code": "; php.ini: the log outside the web root\nerror_log = /var/log/php/error.log"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # 403 or 404"
+ },
+ "wayback.endpoint": {
+  "snippets": [
+   {
+    "label": "nginx",
+    "code": "# the old admin page only from the admin network\nlocation /old-admin/ {\n    allow 203.0.113.0/24;   # admins\n    deny all;\n}\n# the old API version is gone\nlocation /api/v1/ {\n    return 410;\n}"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # from outside: 403, 404 or 410"
+ },
+ "jsapi.open": {
+  "snippets": [
+   {
+    "label": "Express",
+    "code": "// the auth middleware before the API routes\napp.use('/api', requireAuth)"
+   },
+   {
+    "label": "Django REST Framework",
+    "code": "# settings.py\nREST_FRAMEWORK = {\n    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],\n}"
+   },
+   {
+    "label": "nginx",
+    "code": "# an internal API path only from the office network\nlocation /api/internal/ {\n    allow 203.0.113.0/24;   # office\n    deny all;\n}"
+   }
+  ],
+  "verify": "curl -sk -o /dev/null -w '%{http_code}\\n' \"{location}\"   # without login: 401 or 403"
+ },
+ "host.win_reboot_required": {
+  "snippets": [
+   {
+    "label": "PowerShell",
+    "code": "# in a maintenance window\nRestart-Computer"
+   }
+  ],
+  "verify": "Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending'\n[System.Environment]::OSVersion.Version"
+ },
+ "host.win_smb1": {
+  "snippets": [
+   {
+    "label": "PowerShell (Administrator)",
+    "code": "Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force\nUninstall-WindowsFeature FS-SMB1        # Windows Server\n# Windows 10/11: Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol\nRestart-Computer"
+   }
+  ],
+  "verify": "Get-SmbServerConfiguration | Select-Object EnableSMB1Protocol"
+ },
+ "host.win_rdp_no_nla": {
+  "snippets": [
+   {
+    "label": "PowerShell (Administrator)",
+    "code": "Get-CimInstance -Namespace root/cimv2/TerminalServices -ClassName Win32_TSGeneralSetting -Filter \"TerminalName='RDP-Tcp'\" |\n  Invoke-CimMethod -MethodName SetUserAuthenticationRequired -Arguments @{UserAuthenticationRequired=1}"
+   }
+  ],
+  "verify": "(Get-CimInstance -Namespace root/cimv2/TerminalServices -ClassName Win32_TSGeneralSetting -Filter \"TerminalName='RDP-Tcp'\").UserAuthenticationRequired"
+ },
+ "host.win_firewall_off": {
+  "snippets": [
+   {
+    "label": "PowerShell (Administrator)",
+    "code": "# allow the needed ports first, for example RDP from the admin network:\n# New-NetFirewallRule -DisplayName 'RDP admins' -Direction Inbound -Protocol TCP -LocalPort 3389 -RemoteAddress 192.0.2.0/24 -Action Allow\nSet-NetFirewallProfile -Profile Domain,Private,Public -Enabled True"
+   }
+  ],
+  "verify": "Get-NetFirewallProfile | Select-Object Name, Enabled"
+ }
+}

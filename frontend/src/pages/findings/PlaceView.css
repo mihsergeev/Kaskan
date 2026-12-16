@@ -1,0 +1,75 @@
+/* Где лежат пакеты: «Что обновлять» в задаче, строка в «Что сделать», колонка «Пакеты» */
+.place {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-inset);
+  min-width: 0;
+}
+.place-main { display: grid; gap: 0.25rem; min-width: 0; }
+.place-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.place-app { font-size: 1.15rem; line-height: 1.3; overflow-wrap: anywhere; }
+.place-paths { list-style: none; margin: 0.2rem 0 0; padding: 0; display: grid; gap: 0.15rem; min-width: 0; }
+.place-paths li {
+  font-size: 0.78rem;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--border-strong);
+}
+.place-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; min-width: 0; }
+.place-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font: 0.78rem/1.6 var(--font-mono);
+  padding: 0 0.5rem;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.place-chip-soft { background: var(--hover); color: var(--text-soft); }
+.place-line {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 0.25rem 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-soft);
+  min-width: 0;
+}
+.place-ico { flex: none; color: var(--text-muted); }
+.place-line > .place-ico { margin-top: 0.1rem; }
+.place-line > span { min-width: 0; overflow-wrap: anywhere; }
+.where-list { list-style: none; margin: 0.35rem 0 0; padding: 0; display: grid; gap: 0.3rem; min-width: 0; }
+.where-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.35rem; align-items: start; font-size: 0.82rem; }
+.where-list li > .place-ico { margin-top: 0.15rem; }
+.where-body { min-width: 0; overflow-wrap: anywhere; }
+.where-path { display: block; font-size: 0.76rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.where-filter { min-width: 0; max-width: 100%; }
+tr.where-group td { background: var(--hover); font-weight: 600; font-size: 0.82rem; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  /* пакеты задачи на телефоне - карточками: пакет крупно, остальное подписанными строками */
+  table.task-pkgs thead { display: none; }
+  table.task-pkgs, table.task-pkgs tbody, table.task-pkgs tr, table.task-pkgs td { display: block; width: auto; }
+  table.task-pkgs tr { padding: 0.45rem 0; border-top: 1px solid var(--border); }
+  table.task-pkgs td { padding: 0.05rem 0; border: 0; }
+  table.task-pkgs td.task-pkg-name { font-weight: 600; }
+  table.task-pkgs td[data-label]::before, table.updates-table td[data-label]::before {
+    content: attr(data-label) ": "; color: var(--text-muted); font-family: var(--font-sans);
+  }
+  /* «Что обновить» на телефоне - тоже карточками: приоритет и пакет с местом, ниже версия и как обновить */
+  table.updates-table thead { display: none; }
+  table.updates-table, table.updates-table tbody, table.updates-table tr, table.updates-table td { display: block; width: auto; }
+  table.updates-table tr { padding: 0.6rem 0; border-top: 1px solid var(--border); }
+  table.updates-table td { padding: 0.1rem 0; border: 0; white-space: normal; }
+  table.updates-table td.upd-prio > .nowrap { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; align-items: baseline; }
+  .place { gap: 0.55rem; padding: 0.65rem; }
+  .place-app { font-size: 1.05rem; }
+}

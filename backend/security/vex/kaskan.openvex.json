@@ -1,0 +1,46 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/mihsergeev/Kaskan/blob/main/backend/security/vex/kaskan.openvex.json",
+  "author": "Kaskan project",
+  "role": "Document Creator",
+  "timestamp": "2026-11-25T00:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {"name": "CVE-2026-123158"},
+      "products": [
+        {
+          "@id": "pkg:oci/kaskan-scanner?repository_url=ghcr.io/mihsergeev/kaskan-scanner",
+          "subcomponents": [{"@id": "pkg:deb/debian/openssh-client"}]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in sshd built with musl libc and without PAM. The scanner image ships only the OpenSSH client (openssh-client, Debian, glibc); sshd is not installed. Debian: binary packages are not affected, see https://security-tracker.debian.org/tracker/CVE-2026-123158"
+    },
+    {
+      "vulnerability": {"name": "CVE-2019-6110"},
+      "products": [
+        {
+          "@id": "pkg:oci/kaskan-scanner?repository_url=ghcr.io/mihsergeev/kaskan-scanner",
+          "subcomponents": [{"@id": "pkg:deb/debian/openssh-client"}]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is in how the scp client displays server stderr. The scanner never runs scp: it starts only /usr/bin/ssh (kaskan_scanner/collect.py) and captures its output instead of showing it on a terminal. Debian rates it unimportant, upstream does not consider it a vulnerability, see https://security-tracker.debian.org/tracker/CVE-2019-6110"
+    },
+    {
+      "vulnerability": {"name": "CVE-2020-15778"},
+      "products": [
+        {
+          "@id": "pkg:oci/kaskan-scanner?repository_url=ghcr.io/mihsergeev/kaskan-scanner",
+          "subcomponents": [{"@id": "pkg:deb/debian/openssh-client"}]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Command injection through the destination argument of scp (toremote). The scanner never runs scp: it starts only /usr/bin/ssh with a fixed argument list (kaskan_scanner/collect.py). Debian rates it unimportant (negligible security impact), see https://security-tracker.debian.org/tracker/CVE-2020-15778"
+    }
+  ]
+}

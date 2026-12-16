@@ -1,0 +1,107 @@
+/* «?» у заголовка страницы или блока: открывает боковую панель справки */
+.title-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.help-link {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: middle;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+/* внутри заголовка блока «?» чуть меньше и с отступом от текста */
+h2 .help-link,
+h3 .help-link,
+h4 .help-link {
+  width: 1.3rem;
+  height: 1.3rem;
+  margin-left: 0.4rem;
+  font-size: 0.78rem;
+}
+
+.help-link:hover {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.help-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* сенсорный экран: цель нажатия не меньше 44px, кружок прежний */
+@media (pointer: coarse) {
+  .help-link {
+    position: relative;
+  }
+  .help-link::after {
+    content: '';
+    position: absolute;
+    inset: -0.6rem;
+  }
+}
+
+/* места, где «?» стоит не в заголовке: шапка блока «Ждем исправления», угол плиток обзора,
+   строка вердикта на обзоре */
+.wait-head-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-right: 0.85rem;
+}
+
+.wait-head-row > .task-card-head {
+  flex: 1;
+  min-width: 0;
+}
+
+.ov-tiles {
+  position: relative;
+}
+
+.ov-tiles-help {
+  position: absolute;
+  top: -0.6rem;
+  right: -0.6rem;
+  z-index: 1;
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.ov-tiles-help .help-link {
+  background: var(--bg-card);
+}
+
+/* узкий экран: угол плиток почти у края страницы, а на сенсорном экране вокруг «?» еще зона нажатия
+   0.6rem - со сдвигом вправо они вылезали за страницу, и обзор прокручивался вбок на 2-3px */
+@media (max-width: 900px) {
+  .ov-tiles-help {
+    right: 0;
+  }
+}
+
+.ov-hero-kicker {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@media print {
+  .help-link { display: none; }
+}

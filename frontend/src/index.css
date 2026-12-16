@@ -1,0 +1,133 @@
+/* Kaskan: палитра «Апертура» (логотип 39). Темная тема по умолчанию, светлая - по кнопке. */
+:root {
+  --bg: #131b23;
+  --bg-header: #18212a;
+  --bg-card: #18212a;
+  --bg-inset: #141c24;
+  --border: #2b3640;
+  --border-strong: #3e4b57;
+  --text: #f2f1ec;
+  --text-muted: #93a2af;
+  --text-soft: #acbac7;
+  --hover: rgba(242, 241, 236, 0.05);
+  --row-zebra: rgba(242, 241, 236, 0.02);
+
+  /* акцент - светлый стальной (кнопка бренда #cfdfed); зеленый - только «все хорошо» */
+  --accent: #a9cbe8;
+  --accent-strong: #cfdfed;
+  --accent-soft: rgba(169, 203, 232, 0.12);
+  --accent-ink: #17232d;
+  --ok: #4cc79a;
+  --ok-soft: rgba(76, 199, 154, 0.13);
+
+  --danger: #ff6b7d;
+  --danger-solid: #c4283f;
+  --warn: #f0c45a;
+  --info: #8db9e2;
+
+  --sev-critical: #ff5d73;
+  --sev-high: #ff9f43;
+  --sev-medium: #f7d154;
+  --sev-low: #5ea8ff;
+
+  --shadow-card: none;
+  --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.55);
+
+  --font-sans: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+
+  color-scheme: dark;
+  font-family: var(--font-sans);
+}
+
+:root[data-theme='light'] {
+  --bg: #f4f5f3;
+  --bg-header: #ffffff;
+  --bg-card: #ffffff;
+  --bg-inset: #f7f8f6;
+  --border: #d8dedf;
+  --border-strong: #b5c0c4;
+  --text: #192028;
+  --text-muted: #52616c;
+  --text-soft: #3b4853;
+  --hover: rgba(25, 32, 40, 0.045);
+  --row-zebra: rgba(25, 32, 40, 0.022);
+
+  /* акцент - navy бренда */
+  --accent: #233e58;
+  --accent-strong: #182c40;
+  --accent-soft: rgba(35, 62, 88, 0.09);
+  --accent-ink: #ffffff;
+  --ok: #047857;
+  --ok-soft: rgba(4, 120, 87, 0.1);
+
+  --danger: #c41d3a;
+  --danger-solid: #a8172f;
+  --warn: #8a5f0b;
+  --info: #2a5d8c;
+
+  --sev-critical: #c41d3a;
+  --sev-high: #b84a06;
+  --sev-medium: #8a5f0b;
+  --sev-low: #1f5fb4;
+
+  --shadow-card: 0 1px 2px rgba(12, 22, 36, 0.05);
+  --shadow-modal: 0 18px 50px rgba(12, 22, 36, 0.22);
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--accent);
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  margin: 0 0 0.75rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+h2 {
+  font-size: 1.2rem;
+}
+
+h3 {
+  font-size: 1rem;
+}
+
+p {
+  margin: 0.4rem 0;
+  line-height: 1.5;
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -1,0 +1,136 @@
+/* «Как проверяли» на экране результата внешнего скана (ScanHow.tsx) */
+.scan-how {
+  display: grid;
+  gap: 0.9rem;
+  margin-top: 1.25rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.result .scan-how h3 {
+  margin: 0;
+}
+
+.scan-how__part {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+
+.scan-how h4 {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.scan-how p {
+  margin: 0;
+}
+
+.scan-how ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.scan-how li + li {
+  margin-top: 0.15rem;
+}
+
+.scan-how__times {
+  display: grid;
+  gap: 0.3rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.scan-how__times li {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(2rem, 1fr) minmax(4.5rem, max-content);
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.82rem;
+}
+
+.scan-how .scan-how__times li + li {
+  margin-top: 0;
+}
+
+.scan-how__bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-muted) 20%, transparent);
+  overflow: hidden;
+}
+
+.scan-how__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.scan-how__sec {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.scan-how__more summary {
+  color: var(--text-soft);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.scan-how__more .scan-how__times {
+  margin-top: 0.35rem;
+}
+
+.scan-how__gaps ul {
+  color: var(--text);
+}
+
+.scan-how__gaps strong {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.scan-how__kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 0.9rem;
+  margin: 0;
+}
+
+.scan-how__kv dt {
+  color: var(--text-muted);
+}
+
+.scan-how__kv dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.scan-how__product + .scan-how__product {
+  margin-top: 0.35rem;
+}
+
+.scan-how .pill {
+  white-space: normal;
+}
+
+@media (max-width: 460px) {
+  .scan-how__times li {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    row-gap: 0.2rem;
+  }
+
+  .scan-how__bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

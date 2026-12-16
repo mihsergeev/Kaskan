@@ -1,0 +1,27 @@
+/* фишка с иконкой: цвет тона и его мягкая подложка (color-mix с прозрачным) */
+.icon-chip {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 11px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 15%, transparent);
+}
+
+.icon-chip-sm { width: 30px; height: 30px; border-radius: 8px; }
+.icon-chip-md { width: 40px; height: 40px; }
+.icon-chip-lg { width: 48px; height: 48px; border-radius: 13px; }
+
+.tone-info { --tone: var(--info); }
+.tone-danger { --tone: var(--sev-critical); }
+.tone-high { --tone: var(--sev-high); }
+.tone-medium { --tone: var(--sev-medium); }
+.tone-ok { --tone: var(--ok); }
+.tone-violet { --tone: #b49cf0; }
+.tone-neutral { --tone: var(--text-soft); }
+
+:root[data-theme='light'] .tone-violet { --tone: #6a4fc4; }
+
+@media print {
+  .icon-chip { background: none; }
+}

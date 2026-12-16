@@ -1,0 +1,35 @@
+/* одна проблема общей службы (SharedPlace.tsx) */
+.shared-line {
+  margin-top: 0.15rem;
+}
+
+.shared-more {
+  margin-left: 0.25rem;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+
+.related-findings {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.related-group h4 {
+  margin: 0 0 0.2rem;
+  font-size: 0.9rem;
+}
+
+.related-group p {
+  margin: 0 0 0.4rem;
+}
+
+.related-group li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.related-group li > .mono {
+  flex-basis: 100%;
+}

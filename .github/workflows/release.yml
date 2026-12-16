@@ -1,0 +1,161 @@
+name: Release
+
+# On a vX.Y.Z tag: build the backend, frontend and scanner images, scan them and publish them to GHCR as
+# ghcr.io/<owner>/kaskan-{backend,frontend,scanner}:X.Y.Z (compose.yml takes them by KASKAN_VERSION).
+# latest moves only to the highest stable version. The tag is made by ops/release.py ("Release X.Y.Z").
+# Collector builds are not made here: they are signed offline with the release key
+# (deploy/sign-collector.py, deploy/release-installer.py) and attached to the GitHub release by hand.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# One release at a time: the latest decision and its push of two releases never interleave.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # The same SHA was already fully checked on main: CI is not run a second time. Without a fresh successful
+  # CI of this commit (every job and every named step, ops/release-ci.py) the release is blocked.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 ops/release-ci.py
+
+  images:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # The token does not stay in .git/config during the build and scans: git below only reads the public
+      # tags (ls-remote), and docker login, not git, publishes the images.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute owner (lowercase), version and latest
+        id: meta
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          # the tag must be the version the tree says: a hand-made tag on another commit fails here
+          want=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' backend/app/config.py)
+          if [ "$version" != "$want" ]; then
+            echo "tag $GITHUB_REF_NAME, but backend/app/config.py says $want" >&2
+            exit 1
+          fi
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # latest only for the highest stable version: a backport or pre-release tag never moves it back.
+          # The tags come from GitHub: the checkout is shallow and has none. A failed ls-remote or a tag
+          # missing from the list stops the release.
+          tags=$(git ls-remote --tags --refs origin 'refs/tags/v*')
+          latest=$(printf '%s\n' "$tags" | sh ops/release-latest.sh "$GITHUB_REF_NAME")
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      # Built locally first: GHCR gets exactly the images scanned below.
+      - name: Build backend
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./backend
+          target: runtime
+          load: true
+          tags: ghcr.io/${{ steps.meta.outputs.owner }}/kaskan-backend:${{ steps.meta.outputs.version }}
+
+      - name: Build frontend
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./frontend
+          load: true
+          tags: ghcr.io/${{ steps.meta.outputs.owner }}/kaskan-frontend:${{ steps.meta.outputs.version }}
+
+      - name: Build scanner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./scanner
+          target: runtime
+          load: true
+          tags: ghcr.io/${{ steps.meta.outputs.owner }}/kaskan-scanner:${{ steps.meta.outputs.version }}
+
+      # Fixed HIGH and CRITICAL vulnerabilities and secrets block the release. The panel's own VEX
+      # (backend/security/vex) holds the reviewed "not affected" statements.
+      - name: Scan release backend
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_VEX: backend/security/vex/kaskan.openvex.json
+        with:
+          image-ref: ghcr.io/${{ steps.meta.outputs.owner }}/kaskan-backend:${{ steps.meta.outputs.version }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan release frontend
+        if: ${{ !cancelled() && steps.meta.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_VEX: backend/security/vex/kaskan.openvex.json
+        with:
+          image-ref: ghcr.io/${{ steps.meta.outputs.owner }}/kaskan-frontend:${{ steps.meta.outputs.version }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan release scanner
+        if: ${{ !cancelled() && steps.meta.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_VEX: backend/security/vex/kaskan.openvex.json
+        with:
+          image-ref: ghcr.io/${{ steps.meta.outputs.owner }}/kaskan-scanner:${{ steps.meta.outputs.version }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish verified images
+        env:
+          OWNER: ${{ steps.meta.outputs.owner }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          LATEST: ${{ steps.meta.outputs.latest }}
+        run: |
+          for image in kaskan-backend kaskan-frontend kaskan-scanner; do
+            docker push "ghcr.io/$OWNER/$image:$VERSION"
+          done
+          if [ "$LATEST" = true ]; then
+            # once more right before the push: a newer tag may have appeared during the build and scans
+            tags=$(git ls-remote --tags --refs origin 'refs/tags/v*')
+            LATEST=$(printf '%s\n' "$tags" | sh ops/release-latest.sh "$GITHUB_REF_NAME")
+          fi
+          if [ "$LATEST" = true ]; then
+            for image in kaskan-backend kaskan-frontend kaskan-scanner; do
+              docker tag "ghcr.io/$OWNER/$image:$VERSION" "ghcr.io/$OWNER/$image:latest"
+              docker push "ghcr.io/$OWNER/$image:latest"
+            done
+          else
+            echo "latest is left as is: $GITHUB_REF_NAME is not the highest stable version"
+          fi

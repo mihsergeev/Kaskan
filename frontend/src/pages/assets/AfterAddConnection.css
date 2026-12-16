@@ -1,0 +1,97 @@
+.after-connection {
+  --wire-color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.72rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-inset);
+}
+
+.after-connection[data-state='waiting'] {
+  --wire-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.after-connection[data-state='connected'] {
+  --wire-color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+  background: var(--ok-soft);
+}
+
+.after-connection[data-state='offline'],
+.after-connection[data-state='late'],
+.after-connection[data-state='expired'] {
+  --wire-color: var(--warn);
+}
+
+.after-connection[data-state='error'],
+.after-connection[data-state='missing'],
+.after-connection[data-state='revoked'] {
+  --wire-color: var(--danger);
+}
+
+.after-connection-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.after-connection[data-state='connected'] .after-connection-copy strong {
+  color: var(--ok);
+}
+
+.after-connection-wire {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  color: var(--wire-color);
+}
+
+.after-connection-node {
+  display: grid;
+  justify-items: center;
+  gap: 0.14rem;
+  font-size: 0.72rem;
+}
+
+.after-connection-line {
+  position: relative;
+  inline-size: clamp(2rem, 8vw, 4.5rem);
+  block-size: 2px;
+  margin-block-start: 9px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 6px);
+}
+
+.after-connection[data-state='waiting'] .after-connection-line {
+  background: color-mix(in srgb, currentColor 50%, transparent);
+}
+
+.after-connection[data-state='connected'] .after-connection-line {
+  background: currentColor;
+}
+
+.after-connection-packet {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-start: 0;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: after-connection-packet 1.4s ease-in-out infinite;
+}
+
+@keyframes after-connection-packet {
+  from { inset-inline-start: 0; opacity: 0.25; }
+  35% { opacity: 1; }
+  to { inset-inline-start: calc(100% - 6px); opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .after-connection-packet { animation: none; display: none; }
+}

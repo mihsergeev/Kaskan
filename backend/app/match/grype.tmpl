@@ -1,0 +1,10 @@
+{{- /* Kaskan: одна компактная JSON-строка на совпадение, только нужные поля.
+Полный JSON Grype кладет к каждому совпадению метаданные пакета и вырастает
+до сотен мегабайт. id пакета - его bom-ref в SBOM: по нему результат пачки
+образов раскладывается по образам (engines.run_grype_batch). */ -}}
+{{- range .Matches -}}
+{{- $rel := list -}}{{- range .RelatedVulnerabilities -}}{{- $rel = append $rel (dict "id" .ID) -}}{{- end -}}
+{{- $up := list -}}{{- range .Artifact.Upstreams -}}{{- $up = append $up (dict "name" .Name) -}}{{- end -}}
+{{- $cv := list -}}{{- range .Vulnerability.Cvss -}}{{- $cv = append $cv (dict "metrics" (dict "baseScore" .Metrics.BaseScore)) -}}{{- end -}}
+{{ dict "vulnerability" (dict "id" .Vulnerability.ID "severity" .Vulnerability.Severity "fix" (dict "versions" .Vulnerability.Fix.Versions "state" .Vulnerability.Fix.State) "cvss" $cv) "relatedVulnerabilities" $rel "artifact" (dict "id" .Artifact.ID "name" .Artifact.Name "version" .Artifact.Version "type" .Artifact.Type "upstreams" $up) | toJson }}
+{{ end -}}

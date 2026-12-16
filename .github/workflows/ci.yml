@@ -1,0 +1,216 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19.0-alpine3.24@sha256:8b0ff4cdf221f0c53d7fcda681d3b461be725c492cd881c5ec9c0ad25023f188
+        env:
+          POSTGRES_USER: kaskan
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: kaskan_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kaskan -d kaskan_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Tests run inside the image that ships, plus pinned dev dependencies:
+      # what was checked is what gets released.
+      - name: Build test image
+        run: docker build --target test --tag kaskan-backend:test backend
+      - name: Lint and tests on PostgreSQL 19
+        run: >-
+          docker run --rm --network host
+          -e KASKAN_TEST_DB_URL=postgresql+asyncpg://kaskan:ci-only-password@127.0.0.1:5432/kaskan_test
+          kaskan-backend:test
+      - name: Runtime image builds
+        run: docker build --target runtime --tag kaskan-backend:ci backend
+      - name: Versions and guide copies in sync
+        run: python3 ops/check-consistency.py
+      - name: Collector install script
+        run: shellcheck -s sh -S warning backend/app/collector/install.sh
+      # pwsh is preinstalled on the GitHub Ubuntu runners
+      - name: Windows installer Ed25519 (RFC 8032 vectors and rejected forms)
+        run: pwsh -NoProfile -File backend/tests/install_ps1_test.ps1
+
+  ops:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shell scripts
+        run: shellcheck -x -S warning ops/*.sh ops/tests/*.sh
+      # ops/release.py (version bump, CHANGELOG, commit and tag) in a throwaway repository, and the release
+      # gate of release.yml: the CI evidence check and the choice of the latest tag
+      - name: Release scripts
+        run: |
+          python3 ops/release.py --self-test
+          python3 ops/tests/release_ci_test.py
+          sh ops/tests/release-latest-test.sh
+      # own network and mount namespaces: the runner's network and iptables stay as they are
+      - name: Egress firewall rules
+        run: sudo bash ops/tests/egress-firewall-test.sh
+      - name: Backup target with sshd and rrsync (rsync 3.2.7 and 3.4.1)
+        run: |
+          for img in \
+            ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b \
+            ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db; do
+            docker run --rm -v "$PWD:/src:ro" "$img" bash -c 'apt-get update -qq &&
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+              openssh-server openssh-client rsync python3 >/dev/null &&
+              bash /src/ops/tests/backup-target-test.sh'
+          done
+
+  collector:
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+    env:
+      CGO_ENABLED: "0"
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    defaults:
+      run:
+        working-directory: collector
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Modules match go.sum
+        run: go mod download && go mod verify
+      - name: Format, vet and tests
+        run: test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...
+      - name: Static builds for amd64 and arm64
+        run: for a in amd64 arm64; do GOOS=linux GOARCH=$a go build -trimpath -o /tmp/kaskan-agent-$a .; done
+      - name: Windows (amd64) vet, test build and binary
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        run: >-
+          go vet ./... && go test -c -o /tmp/collector-windows.test.exe .
+          && go build -trimpath -o /tmp/kaskan-agent-windows-amd64.exe .
+      - name: Known vulnerabilities in reachable code
+        run: sh vulncheck.sh
+
+  # Windows Server 2008 R2 SP1 - 2012 R2: the same code built with Go 1.20 (the last Go for Windows 7 / 2012) and
+  # legacy.mod; govulncheck runs on the binary from the current Go image against vuln-accepted-legacy.txt.
+  collector-legacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows legacy (amd64) vet, test build and binary with Go 1.20
+        run: >-
+          docker run --rm -v "$PWD/collector:/src:ro" -v "$RUNNER_TEMP:/out" -w /src
+          -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOOS=windows -e GOARCH=amd64
+          golang:1.20.14-alpine3.19@sha256:e47f121850f4e276b2b210c56df3fda9191278dd84a3a442bfe0b09934462a8f
+          sh -euc 'go mod download -modfile=legacy.mod golang.org/x/sys && go vet -modfile=legacy.mod .
+          && go test -modfile=legacy.mod -c -o /tmp/legacy.test.exe .
+          && go build -modfile=legacy.mod -trimpath -o /out/kaskan-agent-windows-amd64-legacy.exe .'
+      - name: Known vulnerabilities in the legacy binary
+        run: >-
+          docker run --rm -v "$PWD/collector:/src:ro" -v "$RUNNER_TEMP:/out:ro" -e GOTOOLCHAIN=local
+          golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+          sh /src/vulncheck.sh legacy /out/kaskan-agent-windows-amd64-legacy.exe
+
+  # The legacy build's tests with legacyToolchain=true need Windows (legacy.mod has no Linux SBOM modules):
+  # Go 1.20.14 from go.dev, checked against its published SHA-256, on a Windows runner (administrator, so the
+  # tests of the installer's directories and uninstall run too).
+  collector-legacy-test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go 1.20.14 for Windows
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'go1.20.14.windows-amd64.zip'
+          Invoke-WebRequest -UseBasicParsing 'https://go.dev/dl/go1.20.14.windows-amd64.zip' -OutFile $zip
+          $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($sum -ne '0e0d0190406ead891d94ecf00f961bb5cfa15ddd47499d2649f12eee80aee110') { throw "go1.20.14 zip: $sum" }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'go120')
+      - name: Legacy build tests on Windows
+        shell: pwsh
+        working-directory: collector
+        env:
+          CGO_ENABLED: "0"
+          GOTOOLCHAIN: local
+        run: |
+          & (Join-Path $env:RUNNER_TEMP 'go120/go/bin/go.exe') test -modfile=legacy.mod -count=1 .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # The Nuclei that scanner/Dockerfile builds: tag sources checked by SHA-256 plus
+  # scanner/nuclei/go.mod and go.sum, in the same Go image.
+  nuclei:
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Known vulnerabilities in reachable Nuclei code
+        run: sh scanner/nuclei/vulncheck.sh
+
+  scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build test image
+        run: docker build --target test --tag kaskan-scanner:test scanner
+      # без сети: тесты сканера не должны никуда ходить
+      - name: Lint and tests
+        run: docker run --rm --network none kaskan-scanner:test
+      - name: Runtime image builds
+        run: docker build --target runtime --tag kaskan-scanner:ci scanner
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image build runs npm ci, oxlint, the i18n check, tsc and vite build.
+      - name: Build frontend image
+        run: docker build --tag kaskan-frontend:ci frontend
+      - name: nginx config is valid
+        run: docker run --rm --read-only --tmpfs /tmp kaskan-frontend:ci nginx -t
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install pip-audit
+      - name: Known vulnerabilities in backend dependencies
+        run: pip-audit -r backend/requirements.lock --disable-pip --require-hashes
+      - name: Known vulnerabilities in scanner dependencies
+        run: pip-audit -r scanner/requirements.lock --disable-pip --require-hashes
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - name: Known vulnerabilities in frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high

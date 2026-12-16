@@ -1,0 +1,138 @@
+/* ---------- поверхность атаки сайта (SurfaceCard.tsx) ---------- */
+.surface-lead {
+  margin: 0.9rem 0 0.6rem;
+}
+
+.surface-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.surface-filter {
+  max-width: 100%;
+}
+
+.surface-pickbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-inset);
+}
+
+.surface-pickbar label.check {
+  margin: 0;
+}
+
+.surface-limit {
+  flex-basis: 100%;
+  color: var(--warn);
+}
+
+table.surface-table td.surface-check,
+table.surface-table th.surface-check {
+  width: 2rem;
+  padding-right: 0;
+}
+
+table.surface-table td.surface-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+table.surface-table td.surface-name,
+table.surface-table td.surface-asset,
+table.surface-table td.surface-ns {
+  overflow-wrap: anywhere;
+}
+
+/* кластер: имя пропало из маршрутов последнего снимка */
+table.surface-table .surface-gone {
+  font-family: var(--font-sans);
+  font-weight: 400;
+}
+
+.surface-addrs {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.surface-addrs .mono {
+  overflow-wrap: anywhere;
+}
+
+.surface-cname {
+  color: var(--text-muted);
+}
+
+.surface-add > p {
+  margin: 0 0 0.5rem;
+}
+
+.surface-add label.check {
+  margin: 0.75rem 0;
+}
+
+.surface-add-names {
+  margin: 0 0 0.75rem;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.2rem;
+  overflow-wrap: anywhere;
+}
+
+.surface-add-list {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+/* телефон: строки - карточками, подпись колонки из data-label */
+@media (max-width: 520px) {
+  table.surface-table thead { display: none; }
+  table.surface-table, table.surface-table tbody, table.surface-table tr, table.surface-table td {
+    display: block;
+    width: auto;
+  }
+  table.surface-table tr {
+    position: relative;
+    padding: 0.55rem 0;
+    border-top: 1px solid var(--border);
+  }
+  table.surface-table tbody tr:first-child { border-top: 0; }
+  table.surface-table.surface-pick tr { padding-left: 2rem; }
+  table.surface-table td,
+  table.surface-table tr:last-child td {
+    padding: 0.1rem 0;
+    border: 0;
+  }
+  table.surface-table td.nowrap { white-space: normal; }
+  table.surface-table td.surface-name { font-weight: 600; }
+  table.surface-table td.surface-check {
+    position: absolute;
+    left: 0;
+    top: 0.55rem;
+    width: auto;
+    padding: 0;
+  }
+  table.surface-table td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+  }
+  table.surface-table td.surface-dns[data-label]::before,
+  table.surface-table td.surface-ns[data-label]::before {
+    display: block;
+  }
+}

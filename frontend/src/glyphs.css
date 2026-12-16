@@ -1,0 +1,103 @@
+/* Пиктограммы важности и оценки (glyphs.tsx). Цвет уровня - из --sev (классы sev-* в App.css). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sev-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.sev-mark-shape {
+  flex: none;
+  color: var(--sev);
+}
+
+.sev-mark-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  white-space: nowrap;
+}
+
+.sev-mark-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* в цветной плашке фигура стоит перед текстом и не меняет высоту строки */
+.pill.sev .sev-mark-shape {
+  margin-inline-end: 0.3em;
+  vertical-align: -0.05em;
+}
+
+.sev-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.9rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+/* ---------- оценка защищенности в шестиграннике ---------- */
+.grade-hex {
+  flex: none;
+  display: block;
+  overflow: visible;
+}
+
+.grade-hex path {
+  fill: color-mix(in srgb, var(--hex) 14%, transparent);
+  stroke: var(--hex);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.grade-hex text {
+  fill: var(--hex);
+  font: 600 18px var(--font-mono);
+}
+
+.grade-hex-good { --hex: var(--ok); }
+.grade-hex-mid { --hex: var(--warn); }
+.grade-hex-bad { --hex: var(--danger); }
+.grade-hex-none { --hex: var(--text-muted); }
+
+.grade-hex-none path {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-dasharray: 4 4;
+}
+
+.grade-hex-none text {
+  font-weight: 400;
+}
+
+@media print {
+  .grade-hex path { fill: none; }
+}
+
+/* фигура перед названием в плитке-счетчике и в метрике окна находки */
+.stat-label .sev-mark,
+.fm-sev-mark {
+  margin-inline-end: 0.4em;
+}
+
+.fm-sev-mark {
+  vertical-align: 0.05em;
+}

@@ -1,0 +1,39 @@
+# Одноразовая демо-панель для скриншотов README: только db, backend и frontend поверх compose.yml.
+# Поднимает и убирает ее docs/make-shots.py (docker compose -p kaskan-shots), вручную не нужен.
+#
+# - База в tmpfs: после `down` от демо-данных ничего не остается.
+# - Сканера, feeds, matcher и notifier нет: данные кладет docs/demo-seed.py через тот же API и те же
+#   функции приема, что у настоящих сервисов. Бэкенд без выхода наружу (только сети db и app).
+# - Планировщик и самопроверка выключены: иначе панель ставила бы задачи и меняла демо-статусы.
+services:
+  db-init:
+    image: kaskan-shots-postgres:19
+    volumes: !reset []
+    tmpfs:
+      - /var/lib/postgresql:size=1g,mode=1777
+  db:
+    image: kaskan-shots-postgres:19
+    volumes: !reset []
+    tmpfs:
+      - /var/lib/postgresql:size=1g,mode=1777
+  backend:
+    image: kaskan-shots-backend:demo
+    # demo-seed.py serve - тот же uvicorn app.main:app; демо-адреса из диапазонов документации
+    # (RFC 5737, RFC 3849) он считает публичными, а демо-имена резолвит по своей таблице
+    command: ["sh", "-c", "alembic upgrade head && exec python /demo/demo-seed.py serve"]
+    environment:
+      KASKAN_MAINTENANCE_INTERVAL: "0"
+      KASKAN_SELFCHECK: "0"
+      KASKAN_TRUSTED_PROXY_HOPS: "1"
+    volumes: !override
+      - ./docs/demo-seed.py:/demo/demo-seed.py:ro
+    # вместо каталога бэкапов хоста: demo-seed.py кладет сюда статус ночного бэкапа
+    tmpfs:
+      - /backups:size=1m,mode=1777
+    networks: !override
+      - db
+      - app
+  frontend:
+    image: kaskan-shots-frontend:demo
+    ports: !override
+      - "${KASKAN_SHOTS_BIND:-127.0.0.1:18150}:8080"

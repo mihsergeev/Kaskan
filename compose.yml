@@ -1,0 +1,391 @@
+# Kaskan: PostgreSQL 19 + backend (FastAPI) + frontend (nginx, SPA и прокси /api).
+# Данные - в KASKAN_DATA_DIR (по умолчанию ./data). Публикация с TLS и списком
+# разрешенных адресов - в compose.caddy.yml.
+#
+#   cp .env.example .env    # заполнить секреты
+#   docker compose up -d
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# Проверка живости для сервисов без HTTP (scanner, feeds, matcher): главный процесс (PID 1) не зомби
+# и не остановлен. Своего файла-пульса у них пока нет, notifier проверяется по пульсу.
+x-alive: &alive-check
+  test: ["CMD", "python", "-c", "import sys; s = open('/proc/1/stat').read(); sys.exit(s[s.rindex(')') + 2] in 'ZTtXx')"]
+  interval: 60s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+
+services:
+  # Каталог данных базы на хосте: docker создает его от root, а postgres работает без root
+  # (uid 70 в образе). Разовый шаг без сети и только с CAP_CHOWN выдает корень каталога
+  # пользователю postgres и завершается; данные внутри не трогает.
+  db-init:
+    image: kaskan-postgres:19
+    pull_policy: never
+    user: "0:0"
+    entrypoint: ["chown", "postgres:postgres", "/var/lib/postgresql"]
+    command: []
+    restart: "no"
+    logging: *default-logging
+    network_mode: none
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ${KASKAN_DATA_DIR:-./data}/postgres:/var/lib/postgresql
+
+  db:
+    build: ./deploy/postgres
+    image: kaskan-postgres:19
+    restart: unless-stopped
+    logging: *default-logging
+    # образ сразу работает от postgres (без root и gosu): привилегии не нужны
+    cap_drop:
+      - ALL
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256m
+    # в покое база занимает 0,4-0,8 ГБ (shared_buffers 256 МБ); запас - на autovacuum, индексы и загрузку
+    # источников. Без предела разросшаяся база могла занять память всего сервера
+    mem_limit: ${KASKAN_MEM_DB:-2g}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${KASKAN_PG_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${KASKAN_PG_EFFECTIVE_CACHE:-1GB}
+      - -c
+      - work_mem=${KASKAN_PG_WORK_MEM:-16MB}
+      - -c
+      - maintenance_work_mem=${KASKAN_PG_MAINT_MEM:-256MB}
+      - -c
+      - random_page_cost=1.1
+    environment:
+      POSTGRES_DB: kaskan
+      POSTGRES_USER: kaskan
+      POSTGRES_PASSWORD: ${KASKAN_DB_PASSWORD:?задайте KASKAN_DB_PASSWORD}
+    # PG 18+ хранит данные в подкаталоге версии, поэтому монтируем корень кластера
+    volumes:
+      - ${KASKAN_DATA_DIR:-./data}/postgres:/var/lib/postgresql
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kaskan -d kaskan"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  backend:
+    image: ghcr.io/mihsergeev/kaskan-backend:${KASKAN_VERSION:?задайте тег релиза, например 0.1.0}
+    build:
+      context: ./backend
+      target: runtime
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: ${KASKAN_MEM_BACKEND:-1g}
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      KASKAN_DB_URL: postgresql+asyncpg://kaskan:${KASKAN_DB_PASSWORD}@db:5432/kaskan
+      # Пароли ролей feeds, matcher и notifier с узкими правами: бэкенд создает роли и выдает
+      # права при старте. Пустой пароль - сервис ходит в базу учеткой kaskan, как раньше.
+      KASKAN_DB_PASSWORD_FEEDS: ${KASKAN_DB_PASSWORD_FEEDS:-}
+      KASKAN_DB_PASSWORD_MATCHER: ${KASKAN_DB_PASSWORD_MATCHER:-}
+      KASKAN_DB_PASSWORD_NOTIFIER: ${KASKAN_DB_PASSWORD_NOTIFIER:-}
+      KASKAN_ADMIN_USER: ${KASKAN_ADMIN_USER:-admin}
+      KASKAN_ADMIN_PASSWORD: ${KASKAN_ADMIN_PASSWORD:-}
+      KASKAN_ADMIN_PASSWORD_RESET: ${KASKAN_ADMIN_PASSWORD_RESET:-0}
+      KASKAN_PANEL_URL: ${KASKAN_PANEL_URL:-}
+      KASKAN_SCAN_EGRESS: ${KASKAN_SCAN_EGRESS:-}
+      KASKAN_TRUSTED_PROXY_HOPS: ${KASKAN_TRUSTED_PROXY_HOPS:-1}
+      KASKAN_SESSION_TTL_HOURS: ${KASKAN_SESSION_TTL_HOURS:-12}
+      KASKAN_SESSION_IDLE_MINUTES: ${KASKAN_SESSION_IDLE_MINUTES:-120}
+      KASKAN_SCANNER_TOKEN: ${KASKAN_SCANNER_TOKEN:?задайте KASKAN_SCANNER_TOKEN (openssl rand -hex 32)}
+      KASKAN_SECRET_KEY: ${KASKAN_SECRET_KEY:?задайте KASKAN_SECRET_KEY (openssl rand -hex 32)}
+      # Своя служба interactsh (self-hosted OAST) для слепых активных проверок (blind SSRF/SSTI/command
+      # injection/XXE): адрес сервера и токен авторизации. Оба пустые (по умолчанию) - OAST выключен,
+      # активные проверки идут без внешних колбэков. Бэкенд кладет их в задачу только для активного скана.
+      KASKAN_OAST_SERVER: ${KASKAN_OAST_SERVER:-}
+      KASKAN_OAST_TOKEN: ${KASKAN_OAST_TOKEN:-}
+      KASKAN_COLLECTOR_PUBKEY: ${KASKAN_COLLECTOR_PUBKEY:-}
+      KASKAN_COLLECTOR_POLL_SECONDS: ${KASKAN_COLLECTOR_POLL_SECONDS:-300}
+      KASKAN_COLLECTOR_IPS: ${KASKAN_COLLECTOR_IPS:-any}
+      KASKAN_AGENT_ALLOW_IPS: ${KASKAN_AGENT_ALLOW_IPS:-}
+      KASKAN_BACKUP_MAX_AGE_HOURS: ${KASKAN_BACKUP_MAX_AGE_HOURS:-48}
+      # самопроверка панели: объект «эта панель» и SBOM своих компонентов (0 - выключить)
+      KASKAN_SELFCHECK: ${KASKAN_SELFCHECK:-1}
+      # теги Go спрашивает feeds; бэкенду - знать, что запрос выключен (off), и не ставить в очередь
+      KASKAN_GOPROXY: ${KASKAN_GOPROXY:-https://proxy.golang.org}
+    # Подписанные сборки коллектора: панель только раздает их и проверяет подпись.
+    volumes:
+      - ${KASKAN_COLLECTOR_DIST:-./collector-dist}:/collector:ro
+      # бэкапы делает ops/backup.sh на хосте; бэкенд только показывает их статус
+      - ${KASKAN_BACKUP_DIR:-./backups}:/backups:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    # api-out: только подтверждение владения целью (DNS и файл на сайте) по
+    # публичным адресам; частные адреса для этого отклоняет и сам бэкенд.
+    networks:
+      - db
+      - app
+      - scanapi
+      - api-out
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    image: ghcr.io/mihsergeev/kaskan-frontend:${KASKAN_VERSION}
+    build: ./frontend
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    depends_on:
+      - backend
+    # По умолчанию слушаем только localhost: наружу панель выводит Caddy
+    # (compose.caddy.yml) или ваш обратный прокси.
+    ports:
+      - "${KASKAN_BIND:-127.0.0.1:8080}:8080"
+    # front - только для опубликованного порта, app - к бэкенду без выхода наружу
+    networks:
+      - front
+      - app
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Сканер: ходит в проверяемые сети, но не видит базу, фронтенд и ключи.
+  # С бэкендом говорит только по внутренней сети scanapi через /internal/
+  # с токеном. Все сетевые соединения - только к адресам из задачи.
+  scanner:
+    image: ghcr.io/mihsergeev/kaskan-scanner:${KASKAN_VERSION}
+    build:
+      context: ./scanner
+      target: runtime
+    restart: unless-stopped
+    logging: *default-logging
+    # Сканер выполняет до N задач сразу (настройка панели, по умолчанию 2). Nuclei одной задачи - 0,3-0,85 ГБ
+    # (больше всего первый запуск после старта), Python и остальные инструменты - до 0,2 ГБ: 3 ГБ хватает
+    # двум задачам с запасом. Больше одновременных - и лимит выше, около 1 ГБ на задачу (5 задач - 5g).
+    mem_limit: ${KASKAN_MEM_SCANNER:-3g}
+    pids_limit: 1024
+    # nuclei при параллельных deep-сканах держит много открытых файлов/сокетов; дефолтный soft-лимит
+    # nofile 1024 приводил к "Too many open files" и падению задачи (nuclei-expose). Поднимаем лимит
+    # дескрипторов (hard = системный предел ядра), память по-прежнему ограничена mem_limit/pids_limit.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      KASKAN_API_URL: http://backend:8000
+      KASKAN_SCANNER_TOKEN: ${KASKAN_SCANNER_TOKEN}
+      KASKAN_RUNNER: ${KASKAN_RUNNER:-scanner-1}
+    volumes:
+      - nuclei-templates:/data/nuclei:ro
+    depends_on:
+      - backend
+    networks:
+      - scanapi
+      - scan-out
+    healthcheck: *alive-check
+
+  # Источники уязвимостей: CVE List, NVD, KEV, EPSS, OSV, Canonical VEX, эксплойты,
+  # endoflife.date, свежие шаблоны Nuclei. Пишет в базу, наружу ходит только
+  # к источникам. API здесь не работает.
+  feeds:
+    image: ghcr.io/mihsergeev/kaskan-backend:${KASKAN_VERSION}
+    command: ["python", "-m", "app.feeds"]
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: ${KASKAN_MEM_FEEDS:-2g}
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      # роль kaskan_feeds, если задан KASKAN_DB_PASSWORD_FEEDS; иначе пользователь пуст -> учетка kaskan
+      KASKAN_DB_URL: postgresql+asyncpg://${KASKAN_DB_PASSWORD_FEEDS:+kaskan_feeds}:${KASKAN_DB_PASSWORD_FEEDS:-${KASKAN_DB_PASSWORD}}@db:5432/kaskan
+      KASKAN_NVD_API_KEY: ${KASKAN_NVD_API_KEY:-}
+      KASKAN_FEEDS_OSV_ECOSYSTEMS: ${KASKAN_FEEDS_OSV_ECOSYSTEMS:-Debian,Ubuntu,Alpine,PyPI,npm,Go}
+      KASKAN_NUCLEI_TEMPLATES: ${KASKAN_NUCLEI_TEMPLATES:-pinned}
+      KASKAN_GOPROXY: ${KASKAN_GOPROXY:-https://proxy.golang.org}
+    volumes:
+      - feeds-work:/work
+      - nuclei-templates:/nuclei
+      - vulndb:/vulndb
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - db
+      - feeds-out
+    healthcheck: *alive-check
+
+  # Сопоставление пакетов серверов с уязвимостями: своя база OSV, Grype и
+  # Trivy с базами из тома vulndb. SBOM пришел с сервера - недоверенный ввод,
+  # поэтому движки работают здесь: только база, без выхода наружу.
+  matcher:
+    image: ghcr.io/mihsergeev/kaskan-backend:${KASKAN_VERSION}
+    command: ["python", "-m", "app.match"]
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: ${KASKAN_MEM_MATCHER:-3g}
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    environment:
+      # роль kaskan_matcher, если задан KASKAN_DB_PASSWORD_MATCHER; иначе пользователь пуст -> учетка kaskan
+      KASKAN_DB_URL: postgresql+asyncpg://${KASKAN_DB_PASSWORD_MATCHER:+kaskan_matcher}:${KASKAN_DB_PASSWORD_MATCHER:-${KASKAN_DB_PASSWORD}}@db:5432/kaskan
+    volumes:
+      - vulndb:/vulndb:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - db
+    healthcheck: *alive-check
+
+  # Оповещения и пассивный мониторинг: Telegram, SMTP, webhook, crt.sh, RDAP.
+  # Бэкенд в каналы не ходит - он пишет события в таблицу alerts, отсюда они
+  # уходят в каналы. Секреты каналов хранятся в базе и в API не отдаются.
+  notifier:
+    image: ghcr.io/mihsergeev/kaskan-backend:${KASKAN_VERSION}
+    command: ["python", "-m", "app.notify"]
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    environment:
+      # роль kaskan_notifier, если задан KASKAN_DB_PASSWORD_NOTIFIER; иначе пользователь пуст -> учетка kaskan
+      KASKAN_DB_URL: postgresql+asyncpg://${KASKAN_DB_PASSWORD_NOTIFIER:+kaskan_notifier}:${KASKAN_DB_PASSWORD_NOTIFIER:-${KASKAN_DB_PASSWORD}}@db:5432/kaskan
+      KASKAN_PANEL_URL: ${KASKAN_PANEL_URL:-}
+      KASKAN_SECRET_KEY: ${KASKAN_SECRET_KEY}
+      KASKAN_SURFACE_MONITOR: ${KASKAN_SURFACE_MONITOR:-1}
+      # свой адрес Bot API (прокси или зеркало), если api.telegram.org недоступен
+      KASKAN_TELEGRAM_API: ${KASKAN_TELEGRAM_API:-https://api.telegram.org}
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - db
+      - notify-out
+    # пульс - после каждого удачного прохода доставки (раз в ~5 с); 5 минут без него - проход завис
+    # или нет базы
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.stat('/tmp/kaskan-notifier.alive').st_mtime > 300)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+networks:
+  # Без выхода наружу (internal): база, бэкенд <-> сканер, фронтенд <-> бэкенд.
+  # Docker закрывает им только пересылку (FORWARD), а адрес шлюза моста на хосте
+  # остается доступен: постоянные имена мостов нужны ops/egress-firewall.sh, чтобы
+  # закрыть из этих сетей и сам хост (INPUT).
+  db:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-db
+  scanapi:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-sapi
+  app:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-app
+  # Сети с выходом наружу: у каждой роли свой мост с постоянным именем
+  # (KASKAN_BRIDGE_PREFIX, до 8 символов). По этим именам ops/egress-firewall.sh
+  # вешает правила на хосте: внутренние сети, метаданные облака и сам хост
+  # закрыты, открыть их можно только файлом /etc/kaskan/egress-allow.conf.
+  # IPv6 в этих сетях выключен.
+  #
+  # опубликованный порт фронтенда; сам фронтенд соединений наружу не открывает
+  front:
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-web
+    enable_ipv6: false
+  # сканер -> проверяемые цели
+  scan-out:
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-scan
+    enable_ipv6: false
+  # feeds -> источники уязвимостей и шаблонов
+  feeds-out:
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-feeds
+    enable_ipv6: false
+  # notifier -> Telegram, SMTP, webhook, crt.sh, RDAP
+  notify-out:
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-notify
+    enable_ipv6: false
+  # бэкенд -> подтверждение владения целью (DNS, /.well-known/kaskan-verify.txt)
+  api-out:
+    driver_opts:
+      com.docker.network.bridge.name: ${KASKAN_BRIDGE_PREFIX:-kaskan}-api
+    enable_ipv6: false
+
+volumes:
+  # загрузки источников (временные архивы, до сотен мегабайт)
+  feeds-work: {}
+  # проверенные шаблоны Nuclei: feeds пишет, сканер читает
+  nuclei-templates: {}
+  # базы Trivy и Grype: feeds пишет, matcher читает
+  vulndb: {}

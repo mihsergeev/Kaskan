@@ -1,0 +1,12 @@
+IP to country data
+
+The country shown next to an address is looked up offline in a table built from
+DB-IP IP-to-Country Lite (https://db-ip.com), edition 2026-11.
+
+The data is licensed under the Creative Commons Attribution 4.0 International
+License (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+"IP Geolocation by DB-IP" - https://db-ip.com
+
+Changes: ranges are merged and stored as a sorted list of range starts with
+ISO 3166-1 country codes (backend/app/geoip.csv.gz, built by ops/build-geoip.py).
+The table is part of the backend image. No addresses are sent to DB-IP or anyone else.

@@ -1,0 +1,629 @@
+/* ================================================================ обзор: герой-сводка, фишки плиток, «Что сделать» */
+
+/* герой: кольцо оценки слева, вердикт и главное справа; на фоне узор диафрагмы */
+.ov-hero {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 1.25rem 2.25rem;
+  padding: 1.5rem 1.75rem;
+  border-radius: 14px;
+}
+
+.ov-hero-pattern {
+  position: absolute;
+  right: -110px;
+  top: -120px;
+  width: 420px;
+  height: 420px;
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+:root[data-theme='light'] .ov-hero-pattern {
+  opacity: 0.55;
+}
+
+.ov-hero-ring {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 9.5rem;
+  min-height: 3rem;
+}
+
+.ov-ring {
+  display: block;
+  width: 9.5rem;
+  height: 9.5rem;
+}
+
+.ov-ring-track,
+.ov-ring-value {
+  fill: none;
+  stroke-width: 14;
+}
+
+.ov-ring-track {
+  stroke: var(--border);
+}
+
+.ov-ring-value {
+  stroke: var(--tone);
+  stroke-linecap: round;
+}
+
+.ov-ring-empty .ov-ring-track {
+  stroke: var(--border-strong);
+  stroke-width: 3;
+  stroke-dasharray: 6 9;
+}
+
+.ov-ring-score {
+  font-family: var(--font-mono);
+  font-size: 46px;
+  font-weight: 500;
+  fill: var(--text);
+}
+
+.ov-ring-grade {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  fill: var(--text-muted);
+}
+
+.ov-hero-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.ov-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+
+.ov-verdict svg {
+  flex: none;
+}
+
+.ov-hero-title {
+  margin: 0.15rem 0 0;
+  font-size: 1.6rem;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.ov-hero-text {
+  margin: 0;
+  max-width: 42rem;
+  color: var(--text-muted);
+}
+
+.ov-hero-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ov-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.45rem;
+}
+
+.ov-hero-actions > a.button {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.ov-hero-loading .ov-hero-body {
+  min-height: 6rem;
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .ov-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 1.25rem 1.1rem;
+  }
+
+  .ov-hero-ring,
+  .ov-ring {
+    width: 7.5rem;
+    height: 7.5rem;
+  }
+
+  .ov-hero-nodata .ov-hero-ring,
+  .ov-hero-loading .ov-hero-ring {
+    height: auto;
+  }
+
+  .ov-hero-pattern {
+    width: 300px;
+    height: 300px;
+    right: -100px;
+    top: -100px;
+  }
+
+  .ov-hero-title {
+    font-size: 1.3rem;
+  }
+}
+
+@media (max-width: 400px) {
+  .ov-hero-actions {
+    align-self: stretch;
+  }
+
+  .ov-hero-actions > * {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
+
+/* плитки: фишка с иконкой рядом с подписью */
+.ov-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.ov-tile-head .ov-tile-label {
+  min-width: 0;
+}
+
+/* узкие плитки (две в ряд): фишка над подписью, чтобы длинное слово не рвалось */
+@media (max-width: 600px) {
+  .ov-tile-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+}
+
+/* «Что сделать» по всем объектам: строки задач с фишкой типа */
+.ov-todo {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ov-todo li + li {
+  border-top: 1px solid var(--border);
+}
+
+.ov-todo-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.35rem 0.85rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.7rem 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.ov-todo-row:hover {
+  background: var(--hover);
+  filter: none;
+}
+
+.ov-todo-row:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.ov-todo-main {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+/* каркас «Что сделать», пока считается первая страница отчета: место под строки занято сразу */
+.ov-skel-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: 0.85rem;
+  align-items: center;
+  padding: 0.85rem 0;
+}
+
+.ov-skel-row > span {
+  display: block;
+  height: 0.8rem;
+  border-radius: 0.4rem;
+  background: var(--border);
+}
+
+.ov-skel-row > span:first-child {
+  height: 2rem;
+  border-radius: 0.6rem;
+}
+
+.ov-skel-row:nth-child(2) > span:last-child {
+  width: 80%;
+}
+
+.ov-skel-row:nth-child(3) > span:last-child {
+  width: 60%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ov-skel-row > span {
+    animation: ov-skel 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes ov-skel {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* агенты без связи: одна строка над плитками */
+.ov-agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 1rem;
+  padding-block: 0.7rem;
+}
+
+.ov-agents-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--warn);
+}
+
+.ov-agents-title strong {
+  color: var(--text);
+}
+
+.ov-agents-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  min-width: 0;
+}
+
+.ov-agent {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .ov-todo-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .ov-todo-row > :last-child {
+    grid-column: 2;
+  }
+}
+
+@media print {
+  .ov-hero {
+    break-inside: avoid;
+  }
+
+  .ov-hero-pattern,
+  .ov-hero-actions {
+    display: none;
+  }
+}
+
+.ov-match .ov-agents-title {
+  color: var(--danger);
+}
+
+/* «Общая картина уязвимостей»: счетчики со ссылками и «Что сделать» (VulnPicture.tsx) */
+.vp {
+  min-width: 0;
+}
+
+.vp-lead {
+  margin: -0.4rem 0 0.9rem;
+}
+
+.vp-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vp-counters {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0 0 1.1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.vp-counter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  height: 100%;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.vp-counter-link:hover {
+  background: var(--hover);
+}
+
+/* счетчик из пакетов и сканов: две ссылки на свои списки */
+.vp-counter-parts {
+  overflow-wrap: anywhere;
+}
+
+.vp-truncated {
+  margin: -0.6rem 0 1rem;
+}
+
+.vp-counter-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.vp-counter-value {
+  font: 600 1.35rem var(--font-mono);
+}
+
+/* главное - «исправить сейчас»: крупнее остальных */
+.vp-fix {
+  border-color: var(--border-strong);
+}
+
+.vp-fix .vp-counter-value {
+  font-size: 1.9rem;
+}
+
+.vp-sub {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+/* «Что сделать»: заголовок и вкладки «Что сделать» / «По объектам» */
+.vp-what-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.35rem;
+}
+
+.vp-what-lead {
+  margin: 0 0 0.2rem;
+}
+
+.vp-group {
+  margin: 0.9rem 0 0.1rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.vp-more {
+  margin-top: 0.4rem;
+}
+
+.vp-actions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vp-action {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) minmax(0, 22rem);
+  gap: 0.3rem 0.85rem;
+  align-items: center;
+  padding: 0.6rem 0;
+}
+
+.vp-action + .vp-action {
+  border-top: 1px solid var(--border);
+}
+
+/* срочность: цвет как у P1 и P2 (.prio-p1, .prio-p2) */
+.vp-level {
+  justify-self: start;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  color: var(--accent-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vp-level-0 { background: var(--sev-critical); }
+.vp-level-1 { background: var(--sev-high); }
+
+:root[data-theme='light'] .vp-level,
+:root[data-theme='light'] .vp-cell {
+  color: #ffffff;
+}
+
+.vp-action-main {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.vp-action-where {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.vp-asset {
+  max-width: 100%;
+  padding: 0 0.45rem;
+  border-radius: 6px;
+  background: var(--hover);
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-asset-more {
+  color: var(--text-soft);
+}
+
+.vp-items-toggle {
+  font-size: 0.8rem;
+}
+
+/* «По объектам»: таблица прокручивается внутри карточки, имя объекта закреплено */
+.vp-matrix-wrap {
+  max-width: 100%;
+  margin-top: 0.4rem;
+  overflow-x: auto;
+}
+
+table.vp-matrix {
+  width: auto;
+  min-width: 100%;
+}
+
+table.vp-matrix th,
+table.vp-matrix td {
+  text-align: center;
+}
+
+table.vp-matrix th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-card);
+  text-align: left;
+}
+
+table.vp-matrix tbody th {
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* длинное имя объекта - многоточием, целиком - в подсказке */
+table.vp-matrix tbody th a {
+  display: inline-block;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
+.vp-cell {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.7rem;
+  height: 1.4rem;
+  padding: 0 0.35rem;
+  border-radius: 6px;
+  color: var(--accent-ink);
+  font: 600 0.8rem var(--font-mono);
+  text-decoration: none;
+}
+
+.vp-cell-empty {
+  color: var(--text-muted);
+}
+
+.vp-total {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* что внутри задачи: образы, пути старых копий, бинарники */
+.vp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.vp-chip {
+  max-width: 100%;
+  padding: 0 0.45rem;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .vp-counters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .vp-counters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vp-counters li:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .vp-action {
+    grid-template-columns: 4.6rem minmax(0, 1fr);
+  }
+
+  .vp-action-where {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  table.vp-matrix tbody th a {
+    max-width: 9rem;
+  }
+}

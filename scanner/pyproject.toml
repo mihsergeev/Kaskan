@@ -1,0 +1,42 @@
+[project]
+name = "kaskan-scanner"
+version = "1.0.0"
+description = "Kaskan - isolated scanner worker"
+license = "BSD-3-Clause"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.28",
+    "dnspython>=2.8",
+    "cryptography>=46",
+    "ssh-audit==3.9.0",
+    # спецификации OpenAPI в YAML (apidocs.py), только безопасный загрузчик; та же версия, что у бэкенда
+    "pyyaml>=6.0.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0",
+    "pytest-asyncio>=1.3",
+    "ruff>=0.14",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+output-format = "concise"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+# тесты пишут временные файлы и читают их синхронно - это нормально
+"tests/*" = ["S108", "ASYNC230", "ASYNC240"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["kaskan_scanner"]

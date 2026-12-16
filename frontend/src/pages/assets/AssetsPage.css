@@ -1,0 +1,872 @@
+.actions.asset-registry-actions {
+  margin-top: 0;
+}
+
+.asset-registry-layout {
+  display: grid;
+  /* дерево групп уже таблицы: место нужнее колонке имени объекта */
+  grid-template-columns: 15rem minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.asset-registry-content {
+  min-width: 0;
+}
+
+.asset-group-tree {
+  min-width: 0;
+  padding: 0.65rem 0.35rem 0.25rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+
+.asset-group-tree h2 {
+  margin: 0 0.5rem 0.4rem;
+  font-size: 0.95rem;
+}
+
+.asset-group-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.asset-group-tree > .asset-group-list {
+  max-height: min(68vh, 42rem);
+  overflow: auto;
+  padding: 0.15rem 0.25rem 0.4rem;
+  scrollbar-width: thin;
+}
+
+.asset-group-list .asset-group-list {
+  margin-inline-start: 0.65rem;
+  padding-inline-start: 0.45rem;
+  border-inline-start: 1px solid var(--border);
+}
+
+.asset-group-row {
+  min-width: 10.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+}
+
+.asset-group-row:hover {
+  background: var(--hover);
+}
+
+.asset-group-row.asset-group-selected {
+  background: var(--accent-soft);
+}
+
+.asset-group-row.asset-group-selected .asset-group-select {
+  color: var(--accent);
+}
+
+.asset-group-row.asset-drop-target {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.asset-group-select,
+.asset-group-toggle,
+.asset-row-menu {
+  padding: 0.35rem 0.4rem;
+  background: transparent;
+  color: var(--text);
+}
+
+.asset-group-select:hover,
+.asset-group-toggle:hover,
+.asset-row-menu:hover {
+  background: var(--hover);
+  filter: none;
+}
+
+.asset-group-select {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.asset-group-select[draggable='true'],
+.asset-drag-handle {
+  cursor: grab;
+}
+
+.asset-drag-handle:active,
+.asset-group-select[draggable='true']:active {
+  cursor: grabbing;
+}
+
+.asset-group-toggle,
+.asset-group-toggle-spacer {
+  flex: 0 0 1.4rem;
+}
+
+.asset-group-toggle {
+  padding-inline: 0;
+  color: var(--text-soft);
+}
+
+.asset-group-row .asset-group-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-row-menu {
+  min-width: 1.7rem;
+  color: var(--text-soft);
+  line-height: 1;
+}
+
+.asset-registry-table .data .asset-registry-action {
+  width: 2.6rem;
+  padding-inline: 0.2rem;
+  text-align: center;
+}
+
+.asset-drag-handle {
+  flex: none;
+  margin-inline-start: -0.3rem;
+  padding: 0.12rem;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.asset-registry-path,
+.asset-group-subject,
+.hidden-assets-list li > :first-child {
+  overflow-wrap: anywhere;
+}
+
+.asset-group-form {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.asset-group-form .actions {
+  margin-top: 0.3rem;
+}
+
+.hidden-assets-section + .hidden-assets-section {
+  margin-top: 1rem;
+}
+
+.hidden-assets-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hidden-assets-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.asset-select {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin: -0.35rem 0 -0.35rem -0.35rem;
+  padding: 0.35rem;
+  cursor: pointer;
+}
+
+.asset-select input {
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+  cursor: pointer;
+}
+
+.asset-registry-table .data tbody tr.asset-row-selected td {
+  background: var(--accent-soft);
+}
+
+/* панель массовых действий: внизу экрана поверх страницы. В потоке над таблицей она сдвигала
+   строки при первом выделении, и следующий клик по чекбоксу попадал в соседнюю строку */
+.asset-bulk-bar {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(46rem, calc(100vw - 2rem));
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg-card);
+  border: 1px solid var(--accent);
+  border-radius: 0.6rem;
+  box-shadow: var(--shadow-card);
+}
+
+/* место под панелью, чтобы она не закрывала последние строки таблицы */
+.asset-registry-layout:has(.asset-bulk-bar) {
+  padding-bottom: 6rem;
+}
+
+@media print {
+  .asset-bulk-bar {
+    display: none;
+  }
+}
+
+.asset-bulk-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.asset-bulk-delete {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.asset-bulk-delete p {
+  margin: 0;
+}
+
+.asset-bulk-names {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+  overflow-wrap: anywhere;
+}
+
+.asset-bulk-warning {
+  padding: 0.55rem 0.7rem;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: 0.45rem;
+}
+
+/* дерево групп уходит наверх, пока рядом с ним таблице не хватает места даже без необязательных колонок */
+@media (max-width: 1100px) {
+  .asset-registry-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .asset-group-tree > .asset-group-list {
+    max-height: min(34vh, 17rem);
+  }
+}
+
+@media (max-width: 520px) {
+  .asset-registry-table .registry-object {
+    gap: 0.35rem;
+  }
+
+  .asset-registry-table .registry-object .registry-kind,
+  .asset-drag-handle {
+    display: none;
+  }
+
+  .asset-bulk-actions {
+    width: 100%;
+  }
+
+  .asset-bulk-actions button {
+    flex: 1 1 auto;
+  }
+}
+
+/* ---------- пиктограммы: тип объекта в фишке, бейджи «что на нем», счетчики с формой важности, оценка ---------- */
+.registry-kind {
+  flex: none;
+  display: inline-flex;
+}
+
+.registry-object-text {
+  min-width: 0;
+}
+
+.registry-legend {
+  margin-inline-start: auto;
+}
+
+.asset-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asset-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  padding: 0.12rem 0.45rem;
+  border-radius: 0.4rem;
+  background: var(--hover);
+  border: 1px solid var(--border);
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.asset-badge svg {
+  flex: none;
+  color: var(--tone);
+}
+
+.asset-badge.tone-danger,
+.asset-badge.tone-high {
+  color: var(--tone);
+  border-color: color-mix(in srgb, var(--tone) 45%, transparent);
+}
+
+.asset-badge-more {
+  font-family: var(--font-mono);
+}
+
+/* «без агента»: ссылка на карточку сразу с мастером агента */
+.asset-badge-link a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.asset-badge-link:hover,
+.asset-badge-link:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  color: var(--accent);
+}
+
+.registry-tally {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.7rem;
+  font-size: 0.9rem;
+}
+
+.registry-tally .sev-mark-text {
+  color: var(--sev);
+  font-weight: 600;
+}
+
+/* уязвимости пакетов в колонке «Находки»: срочные приоритеты и общее число */
+.registry-pkg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.4rem;
+  margin-top: 0.15rem;
+}
+
+/* балл защищенности настроек: тише цифры «к исправлению», ведет на вкладку защищенности */
+.registry-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-muted);
+  text-decoration: none;
+  opacity: 0.85;
+}
+
+.registry-score:hover {
+  opacity: 1;
+}
+
+.registry-score-num {
+  font: 500 0.8rem var(--font-mono);
+  color: var(--text-muted);
+}
+
+@media (max-width: 520px) {
+  .registry-legend {
+    margin-inline-start: 0;
+  }
+
+  /* на телефоне колонке находок нужно место под «Критическая · 2»: объект чуть уже, подпись переносится */
+  .registry.asset-registry-table th:first-child {
+    width: 55%;
+  }
+
+  .registry-tally {
+    font-size: 0.8rem;
+    gap: 0.1rem 0.5rem;
+  }
+
+  /* подпись течет строкой за фигурой: «· 2» переносится, слово не рвется */
+  .registry-tally .sev-mark:has(.sev-mark-text) {
+    display: block;
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+
+  .asset-badge {
+    white-space: normal;
+  }
+}
+
+/* ---------- вкладки по типу: Серверы, Сайты, Подсети, Кластеры и справа объект панели ---------- */
+.asset-type-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+  margin: 0 0 1rem;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+button.asset-type-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: none;
+  margin-bottom: -1px;
+  padding: 0.55rem 0.85rem 0.6rem;
+  background: transparent;
+  color: var(--text-muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0.5rem 0.5rem 0 0;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+button.asset-type-tab:hover {
+  filter: none;
+  color: var(--text);
+  background: var(--hover);
+}
+
+button.asset-type-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.asset-type-tab-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+
+button.asset-type-tab-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--tone);
+}
+
+button.asset-type-tab-active .asset-type-tab-icon {
+  color: var(--bg-card);
+  background: var(--tone);
+}
+
+/* пустой тип: виден (туда можно добавить первый объект), но не спорит с непустыми */
+button.asset-type-tab-empty:not(.asset-type-tab-active) {
+  opacity: 0.6;
+}
+
+button.asset-type-tab-empty:not(.asset-type-tab-active) .asset-type-tab-icon {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent);
+}
+
+.asset-type-tab-count {
+  min-width: 1.6rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-soft);
+  font: 500 0.78rem var(--font-mono);
+  text-align: center;
+}
+
+button.asset-type-tab-active .asset-type-tab-count {
+  background: color-mix(in srgb, var(--tone) 18%, transparent);
+  color: var(--text);
+}
+
+button.asset-type-tab-panel {
+  margin-inline-start: auto;
+}
+
+/* быстрый фильтр вкладки */
+button.filter-chip {
+  padding: 0.42rem 0.8rem;
+  background: var(--bg-card);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+button.filter-chip:hover {
+  filter: none;
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+button.filter-chip-on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------- таблица вкладки ----------
+   Ширины по содержимому: каждая колонка, кроме объекта, сжимается до своего содержимого (width: 1px
+   у таблицы с автоматической раскладкой), весь остаток получает колонка объекта. Содержимое узких колонок
+   не переносится, у ОС и портов ширина ограничена (AssetTypeViews.css). Имя и ядро переносятся только
+   в местах <wbr> (Breakable), поэтому их самый длинный кусок задает наименьшую ширину колонки. */
+.registry.asset-type-table table { table-layout: auto; }
+/* запас на случай, если содержимое все же шире места: прокрутка вместо обрезанных колонок */
+.registry.asset-type-table { overflow-x: auto; }
+.registry.asset-type-table th.col-object { width: auto; }
+.registry.asset-type-table th:not(.col-object) { width: 1px; }
+
+.registry.asset-type-table table.data :is(th, td) {
+  padding-inline: 0.5rem;
+}
+
+.registry.asset-type-table table.data :is(th, td):first-child {
+  padding-inline-start: 0.75rem;
+}
+
+.asset-type-table td:is(.col-collect, .col-findings, .col-containers, .col-grade, .col-check, .col-tls,
+  .col-domain, .col-names, .col-headers, .col-hosts, .col-nodes, .col-pods) {
+  white-space: nowrap;
+}
+
+/* шапка и числа не рвутся по буквам (.registry разрешает перенос где угодно ради длинных адресов) */
+.registry.asset-type-table th,
+.asset-type-table td:not(.col-object) {
+  overflow-wrap: normal;
+}
+
+/* узкие колонки сжаты до наименьшей ширины (width: 1px), и flex-перенос ставил «Средняя · 1» и «● 6» друг
+   под другом, а «Имена в журналах» - в две строки. На телефоне (карточки) перенос нужен, там правила свои */
+@media (min-width: 521px) {
+  .asset-type-table td.col-findings .registry-tally {
+    flex-wrap: nowrap;
+  }
+
+  .registry.asset-type-table th:not(.col-object) {
+    white-space: nowrap;
+  }
+}
+
+/* имя - только по <wbr>; break-word не уменьшает наименьшую ширину колонки и рвет слово, лишь если
+   кусок длиннее всей карточки телефона */
+.asset-type-table .registry-name a,
+.asset-type-table .registry-runs-on a,
+.asset-type-table .registry-target {
+  overflow-wrap: break-word;
+}
+
+/* строки имени примерно поровну: «d1-appdev.backend.» / «example.test», а не одинокое «tech» */
+.asset-type-table .registry-name a {
+  text-wrap: balance;
+}
+
+/* ОС одной строкой, если влезает; ядро целиком мелким моноширинным, перенос только по дефисам */
+.asset-type-table .os-cell {
+  display: block;
+  width: max-content;
+  max-width: 10rem;
+}
+
+.asset-type-table .os-name {
+  display: block;
+}
+
+.asset-type-table .kernel {
+  display: block;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+/* «нет отчета 12 мин», «опрос задерживается»: колонка по содержимому, длинное состояние - в две строки по словам */
+.asset-type-table :is(.collect-warn, .collect-bad) {
+  width: max-content;
+  max-width: 6.5rem;
+  overflow-wrap: normal;
+}
+
+/* «Сайты на сервере: 2» переносится по словам, если колонку сжали: иначе оно, а не имя, задавало бы ее минимум */
+.asset-type-table button.asset-sites-toggle {
+  white-space: normal;
+  text-align: start;
+}
+
+.registry-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.registry-sub {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.4rem;
+  margin-top: 0.1rem;
+}
+
+.registry-sub .asset-registry-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.registry-sub .asset-registry-path svg {
+  flex: none;
+}
+
+.registry-sub .os-ico {
+  flex: none;
+}
+
+/* «на dock1 · через caddy на 443» под именем сайта: одним текстом, длинное имя сервера переносится по точкам
+   рядом со значком, а не уходит целиком на следующую строку */
+.registry-runs-on {
+  margin-top: 0.15rem;
+  color: var(--text-soft);
+}
+
+.registry-runs-on svg {
+  margin-inline-end: 0.3rem;
+  vertical-align: -0.15em;
+  color: var(--info);
+}
+
+.registry-runs-on a {
+  font-weight: 500;
+  color: var(--text);
+}
+
+button.asset-sites-toggle {
+  display: inline-flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  color: var(--text-soft);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+button.asset-sites-toggle svg {
+  color: var(--ok);
+}
+
+button.asset-sites-toggle:hover,
+button.asset-sites-toggle[aria-expanded='true'] {
+  color: var(--text);
+  border-color: var(--ok);
+}
+
+.asset-sites-caret {
+  color: var(--text-muted);
+}
+
+/* вложенные строки сайтов под сервером */
+.asset-type-table tr.asset-sites-row > td {
+  padding: 0 0.6rem 0.6rem 3.4rem;
+  background: var(--bg-inset);
+}
+
+.asset-type-table tr.asset-sites-row:hover > td {
+  background: var(--bg-inset);
+}
+
+.asset-site-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asset-site-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0 0.5rem 0.75rem;
+  border-inline-start: 2px solid color-mix(in srgb, var(--ok) 50%, var(--border));
+}
+
+.asset-site-link + .asset-site-link {
+  border-top: 1px dashed var(--border);
+}
+
+.asset-site-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.asset-site-name a {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.asset-site-name a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* рядом дерево групп: оно чуть уже (на узком экране дерево уходит наверх, правило выше) */
+@media (min-width: 1101px) and (max-width: 1280px) {
+  .asset-registry-layout {
+    grid-template-columns: 13.5rem minmax(0, 1fr);
+  }
+}
+
+
+/* ---------- телефон: строки - карточками, подпись колонки из data-label ---------- */
+@media (max-width: 760px) {
+  .registry.asset-type-table {
+    background: transparent;
+    border: 0;
+    overflow: visible;
+  }
+
+  .asset-type-table table,
+  .asset-type-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .asset-type-table thead tr {
+    display: flex;
+    padding: 0 0.2rem 0.4rem;
+  }
+
+  .asset-type-table thead th {
+    display: none;
+    border: 0;
+    padding: 0;
+  }
+
+  /* в шапке остается только «выбрать все» с подписью */
+  .registry.asset-type-table thead th.col-object {
+    display: block;
+    width: auto;
+  }
+
+  .asset-type-table tbody tr[data-asset-id] {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem 1rem;
+    margin-bottom: 0.65rem;
+    padding: 0.8rem 0.9rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 0.65rem;
+  }
+
+  .asset-type-table tbody tr[data-asset-id].asset-row-selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .asset-type-table.registry tbody tr td {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .asset-type-table.registry tbody tr:hover td {
+    background: transparent;
+  }
+
+  .asset-type-table td.col-object {
+    grid-column: 1 / -1;
+    padding-inline-end: 2rem !important;
+  }
+
+  /* «к исправлению» со стрелкой и пометкой сопоставления - главная цифра: во всю ширину, с переносом */
+  .asset-type-table td.col-findings {
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
+
+  .asset-type-table td.col-findings .fix-line {
+    flex-wrap: wrap;
+  }
+
+  .asset-type-table td[data-label]:not(.col-object)::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.15rem;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+  }
+
+  .asset-type-table td.asset-registry-action {
+    position: absolute;
+    top: 0.45rem;
+    right: 0.35rem;
+    width: auto;
+  }
+
+  .asset-type-table tbody tr.asset-sites-row {
+    display: block;
+    margin: -0.8rem 0 0.65rem;
+    padding: 0.2rem 0.9rem 0.5rem;
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    border-top: 0;
+    border-radius: 0 0 0.65rem 0.65rem;
+  }
+
+  .asset-type-table tr.asset-sites-row > td {
+    padding: 0;
+  }
+
+  .asset-site-link {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.3rem 0.6rem;
+  }
+
+  .asset-site-link > :nth-child(n + 3) {
+    grid-column: 2;
+  }
+
+  .asset-type-table .registry-object .registry-kind {
+    display: inline-flex;
+  }
+}

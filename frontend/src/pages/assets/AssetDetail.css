@@ -1,0 +1,358 @@
+/* Карточка объекта: шапка, полоса цифр, вкладки, обзор и задачи. Цвета - только переменные темы (index.css). */
+.asset-page { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.asset-page .card + .card { margin-top: 0; }
+.asset-page > .card,
+.asset-page > .card + .card { margin: 0; }
+
+.asset-head { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; justify-content: space-between; align-items: flex-start; }
+.asset-head-main { display: grid; gap: 0.4rem; min-width: 0; flex: 1 1 22rem; }
+.asset-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.65rem; min-width: 0; }
+.asset-title h1 { margin: 0; font-size: 1.5rem; min-width: 0; }
+.asset-title .kind-icon { flex: none; background: var(--accent-soft); color: var(--accent); }
+.asset-facts-line { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; color: var(--text-soft); font-size: 0.9rem; min-width: 0; }
+.asset-facts-line > span { min-width: 0; }
+.asset-target { color: var(--text); }
+.asset-head-actions { margin-top: 0; flex-wrap: wrap; }
+
+/* полоса из шести цифр */
+.asset-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-card);
+}
+.asset-strip > div { display: grid; gap: 0.1rem; align-content: start; padding: 0.8rem 1rem; min-width: 0; overflow-wrap: anywhere; }
+.asset-strip > div + div { border-left: 1px solid var(--border); }
+.asset-strip b { font: 600 1.45rem/1.25 var(--font-mono); }
+.asset-strip b.strip-small { font-size: 1rem; padding-top: 0.3rem; }
+.asset-strip b.strip-grade { display: inline-flex; align-items: center; gap: 0.45rem; }
+.strip-label { color: var(--text-muted); font-size: 0.8rem; }
+.strip-note { color: var(--text-soft); font-size: 0.8rem; }
+/* состояние сбора: точка цвета тона (ok, warn, bad) и текст того же цвета */
+.strip-state, .conn-state { display: inline-flex; align-items: baseline; gap: 0.4rem; }
+.strip-state.tone-ok, .conn-state.tone-ok { color: var(--text-soft); }
+.strip-state.tone-warn, .conn-state.tone-warn { color: var(--warn); }
+.strip-state.tone-bad, .conn-state.tone-bad { color: var(--danger); }
+.strip-state.tone-muted, .conn-state.tone-muted { color: var(--text-muted); }
+.state-dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; transform: translateY(-0.05rem); }
+.strip-state.tone-ok .state-dot, .conn-state.tone-ok .state-dot { background: var(--ok); }
+.strip-state.tone-muted .state-dot, .conn-state.tone-muted .state-dot { background: var(--text-muted); }
+.asset-strip .strip-bad { color: var(--sev-critical); }
+.asset-strip .strip-mid { color: var(--sev-high); }
+.asset-strip .strip-good { color: var(--ok); }
+/* объект панели: пять плиток вместо шести (нет оценки и «Открыто наружу», есть «Компоненты») */
+@media (min-width: 1101px) {
+  .asset-strip.strip-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .asset-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .asset-strip > div + div { border-left: 0; }
+  .asset-strip > div:nth-child(n + 4) { border-top: 1px solid var(--border); }
+  .asset-strip > div:not(:nth-child(3n + 1)) { border-left: 1px solid var(--border); }
+}
+@media (max-width: 600px) {
+  .asset-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .asset-strip > div { padding: 0.65rem 0.75rem; }
+  .asset-strip > div:not(:nth-child(3n + 1)) { border-left: 0; }
+  .asset-strip > div:nth-child(n + 3) { border-top: 1px solid var(--border); }
+  .asset-strip > div:nth-child(even) { border-left: 1px solid var(--border); }
+  .asset-strip b { font-size: 1.2rem; }
+}
+
+/* вкладки: переносятся строками, без прокрутки страницы вбок */
+.asset-tabs { display: flex; flex-wrap: wrap; gap: 0.15rem; border-bottom: 1px solid var(--border); }
+.asset-tabs .tab { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 44px; margin-bottom: -1px; }
+.tab-count { font-size: 0.72rem; padding: 0 0.45rem; border-radius: 999px; background: var(--hover); color: var(--text-soft); }
+
+/* вкладки объекта: читаемый текст, значок раздела, активная - подсвеченная плашка с чертой снизу.
+   Рамка фокуса только с клавиатуры: после клика мышью она висела вокруг вкладки */
+.asset-tabs { gap: 0.25rem; padding-bottom: 0; }
+.asset-tabs .tab {
+  gap: 0.5rem;
+  padding: 0.55rem 0.95rem;
+  border-radius: 9px 9px 0 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-soft);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+.asset-tabs .tab > svg { color: var(--text-muted); flex: none; }
+.asset-tabs .tab:hover { color: var(--text); background: var(--hover); }
+.asset-tabs .tab:hover > svg { color: var(--text-soft); }
+.asset-tabs .tab-active,
+.asset-tabs .tab-active:hover {
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.asset-tabs .tab-active > svg,
+.asset-tabs .tab-active:hover > svg { color: var(--accent); }
+.asset-tabs .tab:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+.asset-tabs .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.asset-tabs .tab-count {
+  min-width: 1.4rem;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35rem;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.asset-tabs .tab-active .tab-count { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+@media (max-width: 640px) {
+  .asset-tabs .tab { padding: 0.5rem 0.65rem; font-size: 0.9rem; gap: 0.4rem; }
+  .asset-tabs .tab > svg { display: none; }
+}
+
+@media print {
+  .asset-tabs .tab > svg { display: none; }
+}
+
+/* две колонки: основное и справка; на узком экране справка уходит вниз */
+.asset-split { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+.asset-main { flex: 999 1 36rem; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+.asset-aside { flex: 1 1 20rem; max-width: 30rem; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+.asset-main > .card, .asset-aside > .card, .asset-main > .card + .card, .asset-aside > .card + .card { margin: 0; }
+.asset-aside .actions { justify-content: flex-start; flex-wrap: wrap; }
+@media (max-width: 850px) {
+  .asset-aside { max-width: none; flex-basis: 100%; }
+}
+dl.kv.asset-facts, dl.kv.conn-facts { grid-template-columns: auto minmax(0, 1fr); }
+dl.kv.asset-facts dd, dl.kv.conn-facts dd { overflow-wrap: anywhere; min-width: 0; }
+dl.kv.conn-facts dd select { max-width: 100%; }
+
+/* задачи */
+.task-brief, .task-card-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.35rem 0.8rem;
+  align-items: start;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  padding: 0.7rem 0;
+  cursor: pointer;
+}
+.task-brief { border-top: 1px solid var(--border); }
+.card .task-brief:first-of-type { border-top: 0; }
+.task-brief:hover, .task-card-head:hover { background: var(--hover); filter: none; }
+.task-brief-main { display: grid; gap: 0.3rem; min-width: 0; }
+.task-brief-level { padding-top: 0.1rem; }
+.task-where { display: flex; flex-wrap: wrap; gap: 0.3rem; min-width: 0; }
+/* раскрытая задача: разделы с заголовком над текстом, каждая улика - отдельная плашка (адрес, что найдено, что сделать) */
+.task-sec { display: grid; gap: 0.35rem; min-width: 0; }
+.task-sec-title {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.task-sec p { line-height: 1.55; }
+.task-sec > button { justify-self: start; }
+.task-evidence ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.4rem; }
+.task-evidence li {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  border-inline-start: 3px solid var(--border-strong);
+  background: var(--hover);
+  overflow-wrap: anywhere;
+}
+.task-ev-where { font-size: 0.8rem; color: var(--text-soft); }
+.task-ev-what { color: var(--text); font-weight: 500; }
+.task-ev-action { font-size: 0.85rem; color: var(--text-soft); }
+.later-tasks { display: grid; gap: 0.5rem; }
+.later-tasks > p { margin: 0; }
+.later-tier { display: grid; gap: 0.35rem; }
+.later-tier .fix-section { margin: 0.25rem 0 0; }
+.task-where > span {
+  font: 0.75rem/1.5 var(--font-mono);
+  padding: 0 0.45rem;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text-soft);
+  max-width: 100%;
+}
+.task-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-card); }
+.task-card-head { grid-template-columns: auto minmax(0, 1fr) auto auto; padding: 0.85rem 1rem; border-radius: 10px; }
+.task-arrow { color: var(--text-soft); }
+.task-card-body { display: grid; gap: 0.75rem; padding: 0.85rem 1rem 1rem; border-top: 1px solid var(--border); min-width: 0; }
+.task-card-body p { margin: 0; overflow-wrap: anywhere; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+/* «Ждем исправления»: не задача - приглушенная карточка внизу, разделы по статусу поставщика */
+.wait-card { margin-top: 0.5rem; background: var(--bg-card); border: 1px dashed var(--border-strong); border-radius: 10px; }
+.wait-section { display: grid; gap: 0.5rem; min-width: 0; }
+.wait-section-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; padding: 0.25rem 0;
+  background: none; border: 0; color: var(--text); text-align: left; cursor: pointer;
+}
+.wait-section-head:hover { background: none; filter: none; }
+.wait-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; min-width: 0; }
+.wait-item { display: grid; gap: 0.4rem; padding: 0.55rem 0; border-top: 1px solid var(--border); min-width: 0; }
+.wait-item-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.75rem; min-width: 0; }
+/* колонка не шире карточки: длинная команда прокручивается внутри своего блока, а не раздвигает страницу */
+.wait-hint { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; padding-left: 0.75rem; border-left: 2px solid var(--border-strong); min-width: 0; }
+.wait-hint .copy-box { min-width: 0; }
+.wait-hint p { margin: 0; overflow-wrap: anywhere; }
+.tasks-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; }
+.chip-filters { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.chip-filters button {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-soft);
+  border-radius: 999px;
+  padding: 0.3rem 0.8rem;
+  min-height: 34px;
+  font-weight: 600;
+  font-size: 0.82rem;
+  box-shadow: none;
+}
+.chip-filters button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+@media (max-width: 520px) {
+  .task-brief, .task-card-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .task-brief-level { grid-column: 1 / -1; }
+  .task-card-head .task-arrow { grid-row: 1; grid-column: 2; }
+}
+
+/* что видно из интернета - ExposureCard.css */
+
+/* сбор данных списком */
+.conn-list { display: grid; gap: 0.75rem; }
+.conn-item { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-inset); min-width: 0; }
+.conn-item-head { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; align-items: center; justify-content: space-between; }
+.conn-item p { margin: 0; }
+.conn-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.conn-actions:empty { display: none; }
+dl.kv.conn-extra { margin-top: 0.75rem; }
+
+/* события и оценка по разделам */
+.event-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.event-list li { overflow-wrap: anywhere; }
+.score-bars { display: grid; gap: 0.5rem; }
+.score-row { display: grid; grid-template-columns: minmax(0, 8.5rem) minmax(0, 1fr) 2rem; gap: 0.6rem; align-items: center; font-size: 0.84rem; }
+.score-bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.score-bar i { display: block; height: 100%; background: var(--info); }
+.score-bar i.bar-good { background: var(--ok); }
+.score-bar i.bar-mid { background: var(--warn); }
+.score-bar i.bar-bad { background: var(--danger); }
+
+.collect-now h3 { margin: 0 0 0.4rem; }
+.collect-now .actions { justify-content: flex-start; margin-bottom: 1rem; }
+/* ход запроса сбора: шаги с отметками, текущий - цветом акцента, сбой - цветом ошибки */
+.collect-steps { list-style: none; margin: 0.25rem 0 0.4rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; font-size: 0.85rem; }
+.collect-step { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--text-muted); }
+.step-mark { display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 1.5px solid currentColor; font: 700 0.7rem/1 var(--font-mono); }
+.step-done { color: var(--text-soft); }
+.step-done .step-mark { color: var(--ok); }
+.step-now { color: var(--text); }
+.step-now .step-mark { color: var(--accent); border-style: dashed; }
+.step-fail { color: var(--danger); }
+.collect-now .conn-state { margin: 0 0 0.4rem; }
+
+@media (max-width: 520px) {
+  .asset-title h1 { font-size: 1.3rem; }
+  .asset-head-actions { width: 100%; }
+}
+
+/* плашка оценки в заголовке карточки - буква и балл в одну строку */
+.asset-page .card-head .grade { width: auto; height: auto; padding: 0.2rem 0.65rem; white-space: nowrap; font-size: 1rem; }
+/* длинная команда прокручивается внутри своего блока, а не вылезает за карточку */
+.task-card-body > * { min-width: 0; }
+/* «Что сделать»: фишка типа задачи перед важностью; на телефоне фишка и важность строкой над текстом */
+.task-brief { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+@media (max-width: 520px) {
+  .task-brief { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .task-brief > .icon-chip { grid-row: 1; grid-column: 1; }
+  .task-brief > .task-brief-level { grid-row: 1; grid-column: 2 / -1; align-self: center; padding-top: 0; }
+  .task-brief > .task-brief-main { grid-column: 1 / 3; }
+}
+
+/* призыв подключить агент: кнопка в шапке, плашка на «Обзоре», строка плитки «Данные» */
+.agent-head-btn { display: inline-flex; align-items: center; gap: 0.4rem; }
+.agent-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 0 0 1rem;
+  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-card));
+}
+.agent-banner-soft { border-color: var(--border); background: var(--bg-card); }
+.agent-banner-body { flex: 1; min-width: 0; font-size: 0.92rem; overflow-wrap: anywhere; }
+.agent-banner-note { display: block; margin-top: 0.2rem; }
+.agent-banner-actions { margin-top: 0; flex: none; flex-wrap: wrap; align-items: center; }
+.strip-agent .link { font-size: inherit; padding: 0; }
+@media (max-width: 640px) {
+  .agent-banner { flex-wrap: wrap; }
+  .agent-banner-actions { width: 100%; }
+}
+@media print {
+  .agent-banner, .agent-head-btn { display: none; }
+}
+
+/* неполное сопоставление: движок сервера упал, находки не закрываются сами (MatchIssue.tsx) */
+.match-banner-bad {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg-card));
+}
+
+.match-banner-bad .show-banner-icon {
+  color: var(--danger);
+}
+
+/* задачи к исправлению: номер, раздел, внутри - группы (backend app/fix_tasks.py) */
+.fix-tasks-title { display: grid; gap: 0.15rem; min-width: 0; }
+.fix-tasks-title h3 { margin: 0; font-size: 1.05rem; }
+.fix-task-wrap { display: grid; gap: 0.5rem; min-width: 0; }
+.fix-section {
+  margin: 0.6rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.fix-section-later { margin-top: 1.1rem; text-transform: none; letter-spacing: 0; font-size: 0.82rem; }
+.fix-task-head { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.fix-num {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  font: 600 0.85rem var(--font-mono);
+  background: var(--hover);
+  color: var(--text-soft);
+}
+/* контур, а не заливка: цвета важности в темной теме светлые, белая цифра на них не читается */
+.fix-num-0, .fix-num-1 { background: transparent; box-shadow: inset 0 0 0 2px currentColor; }
+.fix-num-0 { color: var(--danger); }
+.fix-num-1 { color: var(--warn); }
+.fix-task-side { display: grid; justify-items: end; gap: 0.25rem; }
+.fix-task-groups { display: grid; gap: 0.5rem; min-width: 0; }
+.fix-task-groups .task-card { box-shadow: none; background: transparent; }
+@media (max-width: 520px) {
+  .fix-task-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .fix-task-head .fix-task-side { grid-column: 2 / -1; grid-row: 2; justify-items: start; }
+  .fix-task-head .task-arrow { grid-row: 1; grid-column: 3; }
+}
+
+/* Активные проверки (DAST) в карточке разрешения */
+.active-tests { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+.active-tests p { margin: 0.35rem 0 0; }

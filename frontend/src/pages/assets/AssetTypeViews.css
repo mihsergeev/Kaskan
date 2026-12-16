@@ -1,0 +1,313 @@
+/* Индикаторы вкладок объектов по типу (AssetTypeViews.tsx): кольцо срока, гистограмма находок,
+   заголовки безопасности, сбор данных, порты. Нужны и списку, и карточке объекта (связь сайт - сервер). */
+.expiry {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  --expiry: var(--text-muted);
+}
+
+.expiry-ok { --expiry: var(--ok); }
+.expiry-warn { --expiry: var(--warn); }
+.expiry-bad { --expiry: var(--danger); }
+
+.expiry-ring {
+  flex: none;
+}
+
+.expiry-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 3;
+}
+
+.expiry-fill {
+  fill: none;
+  stroke: var(--expiry);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.expiry-x {
+  stroke: var(--expiry);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.expiry-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.registry .expiry-text .small {
+  display: inline;
+}
+
+.expiry-date {
+  font-variant-numeric: tabular-nums;
+}
+
+.expiry-left {
+  color: var(--text-muted);
+}
+
+.expiry-warn .expiry-left,
+.expiry-bad .expiry-left {
+  color: var(--expiry);
+  font-weight: 600;
+}
+
+.host-findings {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.host-findings-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+}
+
+/* «к исправлению: N» и изменение за неделю: рост - тревожно, снижение - хорошо */
+.fix-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.fix-pill {
+  font-weight: 600;
+}
+
+/* «N задач» и под ними мелко «N уязвимостей P1/P2» со стрелкой за неделю */
+.fix-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+}
+
+.fix-vulns {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.fix-trend {
+  font: 600 0.8rem var(--font-mono);
+}
+
+.fix-trend-up { color: var(--danger); }
+.fix-trend-down { color: var(--ok); }
+
+.sev-bars {
+  flex: none;
+  overflow: visible;
+}
+
+.sev-bar.sev-critical { fill: var(--sev-critical); }
+.sev-bar.sev-high { fill: var(--sev-high); }
+.sev-bar.sev-medium { fill: var(--sev-medium); }
+.sev-bar.sev-low { fill: var(--sev-low); }
+.sev-bar.sev-bar-zero { fill: var(--border-strong); }
+
+.headers-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+  --dots: var(--text-muted);
+}
+
+.headers-ok { --dots: var(--ok); }
+.headers-warn { --dots: var(--warn); }
+.headers-bad { --dots: var(--danger); }
+
+.headers-dot-row {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.headers-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+
+.headers-dot-on {
+  background: var(--dots);
+  box-shadow: none;
+}
+
+.collect {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+/* «нет отчета 12 мин» шире колонки: переносится внутри нее, а не наезжает на «Находки» */
+.collect-warn,
+.collect-bad {
+  align-items: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.collect-warn > svg,
+.collect-bad > svg {
+  flex: none;
+  margin-top: 0.1rem;
+}
+
+/* агент и под ним значок «обновление»: сборка устарела или нет самообновления */
+.collect-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+
+.collect-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.4rem;
+  border-radius: 0.4rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.collect-ok { color: var(--ok); }
+.collect-warn { color: var(--warn); }
+.collect-bad { color: var(--danger); }
+.collect-muted { color: var(--text-muted); }
+
+.collect-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
+a.collect-none {
+  color: var(--text-soft);
+  text-decoration: none;
+  padding: 0.1rem 0.45rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 0.4rem;
+}
+
+a.collect-none:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.cell-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-icon svg {
+  color: var(--text-muted);
+}
+
+/* не больше 2 строк: строка таблицы показывает 5 портов и «+N» (assetTypes.ts PORTS_SHOWN) по 3 в строку,
+   колонка шириной ровно в три фишки; полный список - в подсказке */
+.port-chips {
+  display: inline-grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 0.25rem;
+}
+
+.port-chip {
+  padding: 0.05rem 0.25rem;
+  line-height: 1.35;
+  text-align: center;
+  border-radius: 0.35rem;
+  background: var(--hover);
+  border: 1px solid var(--border);
+  font: 500 0.75rem var(--font-mono);
+  color: var(--text-soft);
+}
+
+.port-chip-more {
+  color: var(--text-muted);
+}
+
+.names-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.pill.names-new {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 60%, transparent);
+}
+
+
+/* связь сайт - сервер в карточке объекта и вложенные строки сайтов под сервером */
+.site-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-links li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0;
+}
+
+.site-links li + li {
+  border-top: 1px solid var(--border);
+}
+
+.site-links-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.site-links-name a {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.site-links-name a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.site-links-name .small {
+  color: var(--text-muted);
+}
+
+/* значок «сопоставление неполное» в колонке находок (MatchIssue.tsx) */
+.match-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  text-decoration: none;
+  white-space: nowrap;
+}

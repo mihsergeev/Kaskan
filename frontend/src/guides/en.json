@@ -1,0 +1,1730 @@
+{
+ "http.hsts_missing": {
+  "title": "HSTS header is missing",
+  "what": "The site works over HTTPS but does not tell the browser to use only HTTPS. The Strict-Transport-Security header is remembered by the browser, so later visits go straight to a secure connection.",
+  "risk": "When a user types the address without https:// or follows an old link, the first request goes out in clear text. On a public Wi-Fi it can be intercepted and answered with a fake page, or cookies without the Secure flag can be stolen.",
+  "steps": [
+   "Make sure the whole site, and any subdomains you will include, open over HTTPS without errors.",
+   "Add Strict-Transport-Security to HTTPS responses (examples below). Start with max-age=31536000 without includeSubDomains.",
+   "Once every subdomain works over HTTPS, add includeSubDomains.",
+   "Check with the command below that the header is sent."
+  ],
+  "note": "HSTS cannot be undone quickly: browsers remember its max-age. Do not add includeSubDomains or preload until HTTPS works on every subdomain."
+ },
+ "http.clickjacking": {
+  "title": "No clickjacking protection",
+  "what": "The site's pages can be loaded inside someone else's page in an invisible frame (iframe).",
+  "risk": "An attacker covers your site with a transparent frame and shows a \"Get your prize\" button. The user actually clicks a button on your site: confirms a payment, changes settings, deletes data.",
+  "steps": [
+   "If the site must never be framed, send X-Frame-Options: DENY and Content-Security-Policy: frame-ancestors 'none'.",
+   "If it frames only itself, use SAMEORIGIN and frame-ancestors 'self' (examples below).",
+   "If partners legitimately embed it, list their domains in frame-ancestors."
+  ]
+ },
+ "http.version_disclosure": {
+  "title": "Server discloses its software version",
+  "what": "Response headers (Server, X-Powered-By, X-AspNet-Version) show which software and version answers. The value is shown in \"What was found\" or \"Where\".",
+  "risk": "Not a vulnerability by itself, but it makes attacks easier: the version tells which known vulnerabilities apply. Attackers' scanners look for exactly these responses.",
+  "steps": [
+   "Turn off version output in the web server and in the application platform (examples below).",
+   "\"Microsoft-HTTPAPI/2.0\" is sent by Windows itself (HTTP.sys) when a request matched no IIS site, for example when the server is accessed by IP. The DisableServerHeader registry value removes it.",
+   "Keeping the software updated matters most: hiding the version does not protect against vulnerabilities."
+  ]
+ },
+ "http.version_disclosure.x-powered-by": {
+  "title": "X-Powered-By header discloses the platform",
+  "what": "The response has an X-Powered-By header (such as PHP/8.1 or ASP.NET) showing the platform and often its version.",
+  "risk": "Makes it easier to match known vulnerabilities to your version. Low risk, easy fix.",
+  "steps": [
+   "PHP: expose_php = Off in php.ini.",
+   "ASP.NET / IIS: remove the header in web.config (example below).",
+   "Express (Node.js): app.disable('x-powered-by')."
+  ]
+ },
+ "http.dir_listing": {
+  "title": "Directory listing is enabled",
+  "what": "When a directory has no index file, the server shows a list of all files in it.",
+  "risk": "Anyone sees the site structure and can download files never meant to be public: backups, exports, configs, uploaded documents.",
+  "steps": [
+   "Turn off directory listing in the web server (examples below).",
+   "Look at what was visible and remove everything unnecessary from the web root."
+  ]
+ },
+ "http.no_https_redirect": {
+  "title": "HTTP does not redirect to HTTPS",
+  "what": "The site answers on http:// itself instead of redirecting to https://.",
+  "risk": "A user who came over http:// works without encryption: passwords and cookies can be intercepted on a shared network.",
+  "steps": [
+   "Set up a permanent redirect (301) of all port 80 requests to HTTPS (examples below).",
+   "Then add HSTS so that the browser switches to HTTPS by itself."
+  ]
+ },
+ "tls.cert_expired": {
+  "title": "TLS certificate has expired",
+  "what": "The site's certificate is past its validity date.",
+  "risk": "Browsers show a full-page warning and most users leave. Programs and API clients stop connecting. Users learn to click \"proceed anyway\", which helps interception attacks.",
+  "steps": [
+   "Renew the certificate (Let's Encrypt: certbot renew, or win-acme on Windows).",
+   "Reload the web server so it picks up the new file.",
+   "Check that automatic renewal is enabled and works (certbot timer or the win-acme task)."
+  ]
+ },
+ "tls.cert_expiring": {
+  "title": "TLS certificate expires soon",
+  "what": "The certificate expires in less than 14 days (for short-lived certificates - less than a third of its lifetime or less than two days). Usually this means automatic renewal did not work.",
+  "risk": "Once it expires, the site becomes unavailable to browsers and programs without warning.",
+  "steps": [
+   "Renew the certificate now (examples below).",
+   "Find out why renewal failed: timer, file permissions, domain validation (HTTP-01 blocked by a firewall, DNS-01 without DNS access)."
+  ]
+ },
+ "tls.cert_invalid": {
+  "title": "Certificate does not match this name",
+  "what": "The certificate is issued for another name, the chain is incomplete, or the issuer is not trusted.",
+  "risk": "Browsers show a warning. If users and programs ignore it, nobody notices when an attacker swaps the certificate.",
+  "steps": [
+   "Issue a certificate that covers exactly this name (SAN), for example from Let's Encrypt.",
+   "Serve the full chain (fullchain.pem, not cert.pem).",
+   "If the check went to an IP address and the certificate is for a domain, this is expected: check by the domain name."
+  ]
+ },
+ "tls.cert_self_signed": {
+  "title": "Self-signed certificate",
+  "what": "The certificate is signed by itself rather than by a trusted certificate authority.",
+  "risk": "Browsers and programs cannot verify the server. Users click \"accept the risk\", and a fake server goes unnoticed.",
+  "steps": [
+   "For a public service, get a free Let's Encrypt certificate.",
+   "For an internal service, use a corporate CA and deploy its root certificate to the clients."
+  ]
+ },
+ "dns.spf_missing": {
+  "title": "No SPF record",
+  "what": "The domain has no SPF record listing the servers allowed to send mail on its behalf.",
+  "risk": "Anyone can send mail from your domain and recipients cannot tell it is forged. Your real mail lands in spam more often.",
+  "steps": [
+   "List everything that sends mail for the domain: mail server, Google/Yandex, newsletters, CRM.",
+   "Publish a v=spf1 TXT record with that list (example below). A domain that never sends mail: v=spf1 -all.",
+   "Then set up DKIM and DMARC."
+  ]
+ },
+ "dns.dmarc_missing": {
+  "title": "No DMARC record",
+  "what": "There is no _dmarc record telling mail servers what to do with messages that fail SPF and DKIM.",
+  "risk": "Forged mail from your domain is delivered and you get no reports about forgery attempts.",
+  "steps": [
+   "Publish _dmarc with p=none and a report address (example below).",
+   "Watch the reports for 2-4 weeks: do all legitimate senders pass SPF/DKIM?",
+   "Move the policy to p=quarantine, then to p=reject."
+  ]
+ },
+ "dns.dmarc_none": {
+  "title": "DMARC policy is p=none",
+  "what": "DMARC is in monitoring mode: messages that fail the check are still delivered.",
+  "risk": "Forged mail from your domain is not blocked, only reported.",
+  "steps": [
+   "Check in the DMARC reports that all legitimate senders pass SPF or DKIM.",
+   "Change the policy to p=quarantine, and after a couple of weeks to p=reject (example below)."
+  ]
+ },
+ "ssh.weak_algorithms": {
+  "title": "SSH server offers weak algorithms",
+  "what": "The SSH server accepts outdated key exchange, cipher or MAC algorithms (such as diffie-hellman-group1-sha1, CBC modes, hmac-sha1). The list is in \"What was found\".",
+  "risk": "Weak algorithms weaken the session: some allow attacks on encryption or tampering with intercepted traffic. Update OpenSSH itself too: versions before 9.6 are vulnerable to Terrapin.",
+  "steps": [
+   "Set a list of modern algorithms only in sshd_config (example below).",
+   "Check the config with sshd -t and reload without closing your current session.",
+   "Open a second session and make sure login works before closing the first one."
+  ],
+  "note": "Very old clients (PuTTY before 0.70, old libraries in scripts and network gear) may stop connecting."
+ },
+ "ssh.algorithm_recommendations": {
+  "title": "SSH algorithms not recommended by ssh-audit",
+  "what": "ssh-audit suggests removing some algorithms: they are not broken yet but are considered aging (such as NIST curves or RSA with SHA-1).",
+  "risk": "No direct threat, this is hardening for the future.",
+  "steps": [
+   "Compare the list in \"What was found\" with your clients.",
+   "Remove the extra algorithms from sshd_config (example below) and test login in a new session."
+  ]
+ },
+ "service.redis_noauth": {
+  "title": "Redis without a password",
+  "what": "Redis accepts commands from the network without a password.",
+  "risk": "Anyone reads and wipes the data. With CONFIG SET attackers write their own files to disk (SSH keys, cron jobs) and take over the server. Open Redis instances are mass-infected with miners.",
+  "steps": [
+   "Bind Redis to 127.0.0.1 or an internal interface and enable protected-mode.",
+   "Set a password (requirepass) or ACL users (example below).",
+   "Close port 6379 to the outside with a firewall.",
+   "Check the server for signs of compromise: unknown keys in ~/.ssh/authorized_keys, cron jobs, high-CPU processes."
+  ]
+ },
+ "service.memcached_open": {
+  "title": "Memcached is open without authentication",
+  "what": "Memcached answers network requests without a password.",
+  "risk": "Cached data (sessions, application responses) can be read and replaced. An open UDP port is used for DDoS amplification of tens of thousands of times.",
+  "steps": [
+   "Bind memcached to 127.0.0.1 and turn off UDP (example below).",
+   "Close port 11211 with a firewall."
+  ]
+ },
+ "service.docker_api": {
+  "title": "Docker API without authentication",
+  "what": "The Docker daemon accepts commands from the network without a client certificate.",
+  "risk": "This is full root on the server: anyone starts a container that mounts the host root and does anything. Such servers are found and taken over within minutes.",
+  "steps": [
+   "Close the port (usually 2375/2376) with a firewall right away.",
+   "Remove -H tcp:// from the daemon settings (example below). If remote access is needed, use only tlsverify with client certificates or SSH (DOCKER_HOST=ssh://).",
+   "Treat the server as compromised: check running containers, images, cron and authorized_keys."
+  ]
+ },
+ "service.etcd_open": {
+  "title": "etcd without authentication",
+  "what": "etcd (the store of Kubernetes and other systems) answers without client certificates.",
+  "risk": "etcd holds all Kubernetes cluster secrets. Access to it equals full control of the cluster.",
+  "steps": [
+   "Enable client-cert-auth and TLS (example below).",
+   "Listen only on internal addresses and restrict port 2379 with a firewall.",
+   "Rotate cluster secrets if the port was open to the outside."
+  ]
+ },
+ "service.elasticsearch_open": {
+  "title": "Elasticsearch without authentication",
+  "what": "Elasticsearch answers requests without a login and password.",
+  "risk": "All indices leak (logs, personal data). Open databases are mass-downloaded and wiped with a ransom note.",
+  "steps": [
+   "Enable xpack.security and set passwords (example below).",
+   "Listen only on an internal address, close 9200/9300 with a firewall."
+  ]
+ },
+ "service.kubelet_open": {
+  "title": "kubelet API without authentication",
+  "what": "The kubelet on a Kubernetes node answers anonymous requests.",
+  "risk": "Through the kubelet API one can run commands in any container on the node and read its secrets.",
+  "steps": [
+   "Turn off anonymous access and enable Webhook authorization (example below).",
+   "Close port 10250 to everything except the control plane."
+  ]
+ },
+ "exposure.public_port": {
+  "title": "Service is reachable from the internet",
+  "what": "The port of a service that is usually needed only inside (a database, an admin panel, remote access) is open to the whole internet.",
+  "risk": "Scanners and bots hit the service constantly: password guessing, exploits for known vulnerabilities. One vulnerability or weak password and the server is taken.",
+  "steps": [
+   "Decide who really needs access to this port.",
+   "Close the port with a firewall or allow only trusted addresses (office, VPN) - examples below.",
+   "If the service is not needed from outside at all, bind it to 127.0.0.1 or an internal interface."
+  ]
+ },
+ "testssl.old_tls": {
+  "title": "Deprecated TLS 1.0/1.1 is enabled",
+  "what": "The server accepts TLS 1.0 or 1.1 connections. These protocols are formally deprecated (RFC 8996) and modern browsers no longer use them.",
+  "risk": "Old protocols allow downgrade attacks and use weak constructions (BEAST, CBC attacks). The practical risk is low, but PCI DSS and most standards require turning them off.",
+  "steps": [
+   "Keep only TLS 1.2 and TLS 1.3 (examples below).",
+   "On Windows the protocols are turned off in the SCHANNEL registry, a reboot is required.",
+   "Check with the command below: a TLS 1.0/1.1 connection attempt must fail."
+  ],
+  "note": "Before turning it off, check old clients: Windows 7 and Server 2008 R2 without updates, Android 4.x, old Java, 1C and embedded devices (printers, POS terminals) may stop connecting."
+ },
+ "testssl.beast": {
+  "title": "BEAST: CBC ciphers on TLS 1.0",
+  "what": "The server allows CBC ciphers on TLS 1.0 (or SSL 3). The BEAST attack (2011) can under certain conditions decrypt parts of the traffic, such as cookies.",
+  "risk": "Modern browsers have long mitigated it on their side, so the practical risk is low. The fix is the same: turn off TLS 1.0.",
+  "steps": [
+   "Turn off TLS 1.0 and SSL 3 (examples below) - that is enough.",
+   "If old clients still need TLS 1.0, this is an accepted risk: mark it \"Accept risk\" with a date."
+  ],
+  "note": "Before turning it off, check old clients: Windows 7 and Server 2008 R2 without updates, Android 4.x, old Java, 1C and embedded devices (printers, POS terminals) may stop connecting."
+ },
+ "testssl.cbc": {
+  "title": "Obsolete CBC ciphers",
+  "what": "The server offers CBC-mode cipher suites (such as ECDHE-RSA-AES256-SHA). testssl counts them as obsolete: LUCKY13 is a timing attack that in theory recovers parts of encrypted data.",
+  "risk": "The attack is complex and almost never seen in practice, so the risk is low. Modern clients do not need these ciphers, and removing them raises the TLS grade.",
+  "steps": [
+   "Keep only AEAD ciphers (AES-GCM and CHACHA20-POLY1305) on TLS 1.2 and TLS 1.3 (examples below, the Mozilla Intermediate list).",
+   "On Windows turn off the *_CBC_* suites with Disable-TlsCipherSuite and reboot.",
+   "Check the cipher list with the command below."
+  ],
+  "note": "Without CBC, Windows 7/8 with old IE, Android 4.3 and older, and Java 7 will not connect. For a public site in 2026 this is usually acceptable."
+ },
+ "testssl.3des": {
+  "title": "64-bit block ciphers: 3DES (SWEET32)",
+  "what": "The server allows 3DES or IDEA ciphers with a 64-bit block. With a very long session (hundreds of gigabytes in one connection) the SWEET32 attack recovers parts of the data.",
+  "risk": "Low for a regular site, but no modern client needs 3DES, and it lowers the TLS grade and fails PCI DSS.",
+  "steps": [
+   "Remove 3DES and IDEA from the cipher list (examples below).",
+   "On Windows: Disable-TlsCipherSuite for the 3DES suites and the Triple DES 168 Enabled=0 registry value, then reboot."
+  ],
+  "note": "Only Windows XP / IE8 needs 3DES. Turning it off almost never breaks anything."
+ },
+ "testssl.weak_ciphers": {
+  "title": "Weak or null ciphers",
+  "what": "The server allows ciphers without encryption (NULL), without server authentication (aNULL), 40-56-bit export ones (EXPORT, FREAK) or other weak ones (LOW).",
+  "risk": "Such connections can be decrypted or the server impersonated. An attacker on the network can force a weak cipher.",
+  "steps": [
+   "Set an explicit list of strong ciphers (examples below) instead of the defaults.",
+   "Update OpenSSL and the web server: current versions have no export ciphers at all."
+  ]
+ },
+ "testssl.rc4": {
+  "title": "RC4 cipher is allowed",
+  "what": "The server allows the RC4 stream cipher, which is broken (RFC 7465 forbids it in TLS).",
+  "risk": "With enough traffic, parts of the data (such as cookies) are recovered statistically.",
+  "steps": [
+   "Remove RC4 from the cipher list (examples below).",
+   "On Windows turn RC4 off in the SCHANNEL registry and reboot."
+  ]
+ },
+ "testssl.weak_dh": {
+  "title": "Weak Diffie-Hellman parameters (LOGJAM)",
+  "what": "The server uses a Diffie-Hellman group of 1024 bits or less, or a widely shared prime.",
+  "risk": "A well-resourced attacker can precompute the parameters and decrypt recorded traffic.",
+  "steps": [
+   "Use only ECDHE ciphers (examples below) - then DH parameters are not needed.",
+   "If DHE is required, generate a 2048-bit group (openssl dhparam 2048) or set a 2048 minimum on Windows."
+  ]
+ },
+ "testssl.legacy_ssl": {
+  "title": "SSL 2.0 or SSL 3.0 is enabled",
+  "what": "The server accepts SSL 2.0/3.0, protocols broken and forbidden for over ten years.",
+  "risk": "POODLE and DROWN decrypt traffic, including normal TLS connections that use the same key.",
+  "steps": [
+   "Turn off SSLv2 and SSLv3 (examples below). Usually it is enough to set TLS 1.2 and 1.3 explicitly.",
+   "Check every service with the same certificate (mail, FTP, panels) - SSL must be off there too."
+  ]
+ },
+ "testssl.drown": {
+  "title": "DROWN: SSLv2 with the same key",
+  "what": "SSLv2 is enabled on this or another server that shares the certificate key. DROWN uses it to decrypt regular TLS connections.",
+  "risk": "Recorded traffic to the site can be decrypted.",
+  "steps": [
+   "Turn off SSLv2 everywhere this certificate or key is used (web, SMTP/IMAP/POP3, FTP).",
+   "If the key lived on old SSLv2-capable equipment, reissue the certificate with a new key."
+  ]
+ },
+ "testssl.robot": {
+  "title": "ROBOT: RSA key exchange",
+  "what": "The server supports RSA key exchange suites (TLS_RSA_*) and is vulnerable to the Bleichenbacher attack (ROBOT).",
+  "risk": "An attacker can decrypt recorded traffic and sign data with the server key.",
+  "steps": [
+   "Turn off TLS_RSA_* suites and keep only ECDHE (examples below).",
+   "Update the firmware of the load balancer or the software that terminates TLS (often F5, Citrix, Cisco)."
+  ]
+ },
+ "testssl.fallback_scsv": {
+  "title": "No protocol downgrade protection (TLS_FALLBACK_SCSV)",
+  "what": "The server does not support TLS_FALLBACK_SCSV, which stops an attacker from forcing a connection down to an older protocol version.",
+  "risk": "Matters only while TLS 1.0/1.1 are enabled: a connection can be downgraded to them. Windows (SCHANNEL) does not support this mechanism at all.",
+  "steps": [
+   "Turn off TLS 1.0 and 1.1 (examples below) - then there is nothing to downgrade to and the finding goes away.",
+   "On Linux update OpenSSL: the mechanism is supported since OpenSSL 1.0.1j."
+  ],
+  "note": "Before turning it off, check old clients: Windows 7 and Server 2008 R2 without updates, Android 4.x, old Java, 1C and embedded devices (printers, POS terminals) may stop connecting."
+ },
+ "testssl.openssl_bug": {
+  "title": "Vulnerable OpenSSL version",
+  "what": "The server behaves like an old OpenSSL with a known vulnerability (Heartbleed, CCS Injection, Ticketbleed and the like). The name and CVE are in the finding title.",
+  "risk": "Depending on the bug, server memory leaks (keys, passwords, sessions) or traffic can be intercepted.",
+  "steps": [
+   "Update OpenSSL (or the device firmware for a load balancer) and restart every service that uses TLS.",
+   "For Heartbleed: after the update reissue the certificate with a new key, revoke the old one and reset user passwords and sessions."
+  ]
+ },
+ "testssl.renego": {
+  "title": "Insecure TLS renegotiation",
+  "what": "The server allows insecure renegotiation or client-initiated renegotiation.",
+  "risk": "Insecure renegotiation lets an attacker inject data at the start of someone else's request. Client-initiated renegotiation is used for DoS: each one loads the server CPU again.",
+  "steps": [
+   "Update OpenSSL and the web server: current versions do not allow insecure renegotiation.",
+   "Turn off client-initiated renegotiation if the software allows it."
+  ]
+ },
+ "testssl.crime": {
+  "title": "TLS compression (CRIME)",
+  "what": "Compression is enabled at the TLS level.",
+  "risk": "The CRIME attack recovers secrets (such as the session cookie) from the size of compressed responses.",
+  "steps": [
+   "Turn off TLS compression (SSLCompression off in Apache) or update OpenSSL - it is off in current versions."
+  ]
+ },
+ "testssl.winshock": {
+  "title": "Winshock (MS14-066)",
+  "what": "Signs of CVE-2014-6321 in Windows SCHANNEL.",
+  "risk": "Remote code execution on the server without authentication.",
+  "steps": [
+   "Install the cumulative Windows updates. If the system is out of support, upgrade the OS."
+  ]
+ },
+ "testssl._generic": {
+  "title": "",
+  "what": "A finding from testssl.sh, the tool that checks TLS settings on this port. The check id is in the title, the tool's answer is in \"What was found\".",
+  "risk": "Usually a weak encryption setting: an outdated protocol, cipher or mechanism. The severity comes from testssl.",
+  "steps": [
+   "Bring TLS to the Mozilla Intermediate recommendation: TLS 1.2 and 1.3, AEAD ciphers with ECDHE only (examples below).",
+   "If the finding names a specific vulnerability (with a CVE), update the software that terminates TLS: OpenSSL, the web server, the load balancer firmware.",
+   "Re-check with the command below."
+  ]
+ },
+ "nuclei.crlf": {
+  "title": "CRLF injection",
+  "what": "The server puts part of the request address into response headers without stripping line breaks (%0D%0A). Nuclei requested an address like /%0D%0ASet-Cookie:... and got its own Set-Cookie header back - the address is in \"Where\".",
+  "risk": "An attacker sends the victim a link that sets their cookies in the browser (session fixation), injects headers and sometimes the response body (XSS, cache poisoning).",
+  "steps": [
+   "Repeat the check with the command below: if the response has \"Set-Cookie: kaskan=1\", the issue is confirmed. If not, mark it as a false positive.",
+   "Find what builds the header from the address. Most often it is an nginx redirect with $uri: replace it with $request_uri (example below). The same for rewrite and add_header.",
+   "If the application builds the header (Location on redirect, Set-Cookie), update the framework and escape header values.",
+   "On IIS check URL Rewrite rules that put part of the address into Location or headers."
+  ]
+ },
+ "nuclei.xss": {
+  "title": "Cross-site scripting (XSS)",
+  "what": "The page returns request data without escaping, so your own JavaScript can be injected into it. The address with the test payload is in \"Where\".",
+  "risk": "A link with a malicious script runs in the user's browser on behalf of your site: session theft, actions as the user, page tampering.",
+  "steps": [
+   "Open the address from \"Where\" and confirm the payload lands in the page unescaped.",
+   "Fix output in the application: escape data for its context (HTML, attribute, JavaScript, URL). Usually a template engine with auto-escaping.",
+   "If the bug is in a product (CMS, plugin), update it - the Nuclei template usually links the CVE or advisory.",
+   "Also add a Content-Security-Policy that forbids inline scripts."
+  ]
+ },
+ "nuclei.sqli": {
+  "title": "SQL injection",
+  "what": "A request parameter reaches an SQL query unescaped: Nuclei saw a database error or a changed response.",
+  "risk": "Reading and changing the whole database, login bypass, sometimes command execution on the server.",
+  "steps": [
+   "Verify the address from \"Where\" manually or with the developers.",
+   "Fix the code: parameterized queries or an ORM only, no SQL built from strings.",
+   "If it is a product, update it to a fixed version.",
+   "Check web server and database logs for past exploitation attempts."
+  ]
+ },
+ "nuclei.lfi": {
+  "title": "Server file read (path traversal)",
+  "what": "A parameter or path lets one read a file outside the web root (such as /etc/passwd or win.ini).",
+  "risk": "Configs with passwords, keys and source code leak. Sometimes leads to code execution.",
+  "steps": [
+   "Verify the address from \"Where\".",
+   "Update the vulnerable product or fix the code: no user input in file paths, normalize the path and check it stays inside the allowed directory.",
+   "Rotate passwords and keys that could have been read."
+  ]
+ },
+ "nuclei.ssrf": {
+  "title": "Server-side request forgery (SSRF)",
+  "what": "On an outside user's request, the server makes requests to addresses the user chooses.",
+  "risk": "Through the server one can reach the internal network and cloud metadata (which may hold access keys).",
+  "steps": [
+   "Restrict where the application may make outgoing requests: an allowlist of domains, no internal or special addresses.",
+   "Update the product if the bug is in it (link in \"Links\")."
+  ]
+ },
+ "nuclei.open_redirect": {
+  "title": "Open redirect",
+  "what": "The site redirects to any address from a request parameter, including other domains.",
+  "risk": "Phishing: the link looks like your domain but leads to a fake site. Sometimes helps steal OAuth tokens.",
+  "steps": [
+   "Redirect only to relative paths or domains from an allowlist.",
+   "Update the product if the bug is in it."
+  ]
+ },
+ "nuclei.takeover": {
+  "title": "Possible subdomain takeover",
+  "what": "A subdomain points (CNAME) to an external service (cloud storage, page hosting) where the resource has been deleted. Anyone can claim it.",
+  "risk": "An attacker claims the resource and publishes their content on your subdomain: phishing, theft of parent domain cookies.",
+  "steps": [
+   "Check the CNAME with the command below.",
+   "If the service is no longer used, delete the DNS record. If it is used, recreate the resource in your account."
+  ]
+ },
+ "nuclei.vcs": {
+  "title": "Version control directory is exposed",
+  "what": "The site's .git (or .svn, .hg) directory is reachable.",
+  "risk": "The whole source code with history can be rebuilt from it, often together with passwords, API keys and internal addresses.",
+  "steps": [
+   "Deny access to service directories in the web server (examples below), or better do not deploy them to the web root.",
+   "Treat secrets from the repository as compromised: rotate passwords, API keys, tokens."
+  ]
+ },
+ "nuclei.exposed_file": {
+  "title": "Service file is exposed",
+  "what": "The address in \"Where\" serves a file that must not be public: a config (.env, config), a backup, a database dump, a log.",
+  "risk": "Such files usually hold database passwords, API keys, personal data. A common cause of breaches and leaks.",
+  "steps": [
+   "Open the address and see what exactly is available.",
+   "Delete the file from the web directory or deny access to such files (examples below).",
+   "If the file had passwords or keys, rotate them."
+  ]
+ },
+ "nuclei.phpinfo": {
+  "title": "phpinfo() page is exposed",
+  "what": "A page with phpinfo() output is reachable: software versions, paths, environment variables.",
+  "risk": "Environment variables often hold passwords and keys. Versions make exploit matching easier.",
+  "steps": [
+   "Delete the phpinfo() file (search command below).",
+   "If the output showed secrets from the environment, rotate them."
+  ]
+ },
+ "nuclei.panel": {
+  "title": "Admin panel is reachable from the internet",
+  "what": "Nuclei found a login page of an admin panel or service interface (CMS, application server, database, monitoring). The product is in the title.",
+  "risk": "A login page is not a vulnerability by itself, but it is constantly attacked with password guessing and exploits for known product vulnerabilities.",
+  "steps": [
+   "Decide whether the panel must be reachable from the internet.",
+   "If not, restrict it to office or VPN addresses (examples below).",
+   "If yes, enable two-factor login, remove default accounts and keep the product updated."
+  ]
+ },
+ "nuclei.api_docs": {
+  "title": "API documentation is exposed",
+  "what": "A Swagger/OpenAPI page or an interactive GraphQL console is reachable.",
+  "risk": "It shows every API method, including internal ones, and makes finding weak spots easier. The console sometimes runs queries without authorization.",
+  "steps": [
+   "Turn the documentation off in production or restrict it to developer addresses (example below).",
+   "Check that every API method requires authorization."
+  ]
+ },
+ "nuclei.cors": {
+  "title": "Insecure CORS configuration",
+  "what": "The server allows requests from any origin (or reflects the Origin header), sometimes with cookies.",
+  "risk": "Another site can read your API responses on behalf of a logged-in user.",
+  "steps": [
+   "Allow only your own front-end origins by an explicit list (example below).",
+   "Never combine a reflected Origin with Access-Control-Allow-Credentials: true."
+  ]
+ },
+ "nuclei.headers": {
+  "title": "Security headers are missing",
+  "what": "The response lacks recommended security headers, or cookies are set without Secure / HttpOnly / SameSite. Details are in the title.",
+  "risk": "Low by itself, but these headers close whole classes of attacks (clickjacking, content type confusion, cookie theft via XSS).",
+  "steps": [
+   "Add the missing headers in the web server (example below).",
+   "Cookie flags are set in the application: Secure, HttpOnly and SameSite=Lax for session cookies."
+  ]
+ },
+ "nuclei.tls": {
+  "title": "Weak TLS configuration",
+  "what": "Nuclei found a weak TLS setting: an outdated protocol, cipher or certificate issue. Details are in the title.",
+  "risk": "Depends on the setting. Usually low or medium.",
+  "steps": [
+   "Bring TLS to the Mozilla Intermediate recommendation (examples below).",
+   "Check the cipher list with the command below."
+  ]
+ },
+ "nuclei.dns": {
+  "title": "DNS configuration issue",
+  "what": "Nuclei found a problem in the domain's DNS records (such as missing SPF/DMARC, an open zone transfer or a dangling record).",
+  "risk": "Depends on the record: from mail forgery to disclosure of the whole zone.",
+  "steps": [
+   "Read the title and description, check the records with the command below.",
+   "Fix the record at your DNS provider."
+  ]
+ },
+ "nuclei.service": {
+  "title": "Insecure network service",
+  "what": "Nuclei found a network service with an insecure setting (anonymous login, open access without a password, an unencrypted protocol).",
+  "risk": "Depends on the service: from data leaks to server takeover.",
+  "steps": [
+   "Close the port with a firewall or allow only trusted addresses (example below).",
+   "Enable authentication and encryption in the service settings."
+  ]
+ },
+ "nuclei.cve": {
+  "title": "",
+  "what": "Nuclei confirmed a known vulnerability (CVE) in the software that answers at this address. The product is in the title, the tool's description and advisory links are below.",
+  "risk": "CVSS and EPSS are shown at the top of the card: the higher EPSS, the more likely attacks in the next 30 days. KEV \"yes\" means it is already exploited in the wild.",
+  "steps": [
+   "Find the vendor advisory and the fixed version in \"Links\".",
+   "Update the product. If you cannot update right away, apply the workarounds from the advisory or close access to the service from the internet.",
+   "If KEV is \"yes\" or EPSS is high, check logs for signs of exploitation.",
+   "After the update run the check again: the finding closes by itself."
+  ]
+ },
+ "nuclei.detect": {
+  "title": "",
+  "what": "Nuclei identified a product or its version from the server's response. This is an informational finding.",
+  "risk": "Not a vulnerability by itself. Useful to know what is exposed and to follow updates for this product.",
+  "steps": [
+   "Check whether the product must be reachable from the internet.",
+   "Make sure the current version is installed. If the finding is not useful, mark it \"Accept risk\"."
+  ]
+ },
+ "nuclei._generic": {
+  "title": "",
+  "what": "A finding from Nuclei, a scanner that checks services against a library of vulnerability and misconfiguration templates. The template name is in the title, the checked address in \"Where\", the tool's description below.",
+  "risk": "The severity is set by the template author. The higher it is, the sooner it is worth a look.",
+  "steps": [
+   "Read the description and open the links in \"Links\" - they usually explain the issue and the fix.",
+   "Open the address from \"Where\" and confirm the problem reproduces.",
+   "Update the product or fix the setting as recommended. If it does not reproduce, mark it \"False positive\"."
+  ]
+ },
+ "host.reboot_required": {
+  "title": "Reboot required: updates are not applied",
+  "what": "Kernel or system library updates are installed (the list is in \"What was found\"), but the system still runs the old versions loaded in memory.",
+  "risk": "Vulnerabilities fixed by the update stay exploitable until the reboot: the old kernel and old copies of glibc, OpenSSL and other libraries in running services.",
+  "steps": [
+   "Pick a maintenance window and reboot the server (commands below).",
+   "If you cannot reboot now, at least restart the services that use the updated libraries (needrestart or needs-restarting shows which). The kernel cannot be updated this way.",
+   "After the reboot run the server collection again: the finding closes by itself."
+  ]
+ },
+ "host.os_eol": {
+  "title": "Operating system is end-of-life",
+  "what": "The operating system release is no longer supported by its vendor. The end-of-support date is in \"What was found\".",
+  "risk": "Security updates no longer come out: new vulnerabilities in the kernel, OpenSSL, sudo and other packages stay open forever. Vulnerability databases stop tracking such a release, so the panel may show fewer package vulnerabilities than really exist.",
+  "steps": [
+   "Take a snapshot or backup of the server.",
+   "Check the applications against the new release (PHP, Python, database versions).",
+   "Upgrade the release in place (examples below) or move the services to a new server with a supported OS.",
+   "If you cannot move quickly, get extended support for now (Ubuntu Pro ESM, RHEL ELS and similar)."
+  ]
+ },
+ "host.os_eol_soon": {
+  "title": "Operating system support ends soon",
+  "what": "The OS release reaches end of support soon (the date is in \"What was found\").",
+  "risk": "No threat yet, but after that date security updates stop.",
+  "steps": [
+   "Plan the move to a supported release ahead: in-place upgrade or a new server (examples below).",
+   "Check application compatibility on a test copy."
+  ]
+ },
+ "host.ssh_empty_passwords": {
+  "title": "SSH allows empty passwords",
+  "what": "PermitEmptyPasswords yes is set: an account with an empty password can log in over SSH with no password at all.",
+  "risk": "If the server has even one account without a password, anyone can log into it.",
+  "steps": [
+   "Set PermitEmptyPasswords no (example below) and apply it.",
+   "Check for accounts with an empty password and lock them (see the \"Accounts with an empty password\" finding)."
+  ],
+  "note": "When changing SSH settings, keep your current session open: test login in a second one and only then leave the first."
+ },
+ "host.ssh_root_password": {
+  "title": "SSH allows root login with a password",
+  "what": "root may log in over SSH with a password.",
+  "risk": "Bots guess root passwords on every server on the internet all the time. A successful guess is a full takeover, with no trace of a regular user login.",
+  "steps": [
+   "Create a regular user with sudo and key login (example below) and check that it can log in.",
+   "Set PermitRootLogin prohibit-password (root by key only) or no.",
+   "Check the files in /etc/ssh/sshd_config.d/: sshd uses the first value it finds."
+  ],
+  "note": "When changing SSH settings, keep your current session open: test login in a second one and only then leave the first."
+ },
+ "host.ssh_root_login": {
+  "title": "SSH allows root login",
+  "what": "root may log in over SSH (with a key). Not a direct vulnerability, a hardening recommendation.",
+  "risk": "Under root you cannot tell which administrator did what. One leaked root key gives full access at once.",
+  "steps": [
+   "Give every administrator their own account with a key and sudo.",
+   "After checking, set PermitRootLogin no (example below)."
+  ],
+  "note": "When changing SSH settings, keep your current session open: test login in a second one and only then leave the first."
+ },
+ "host.ssh_password_auth": {
+  "title": "SSH accepts passwords",
+  "what": "The SSH server allows password login, not only keys.",
+  "risk": "Passwords are guessed by bots, leak and are reused across services. Key-only login rules out guessing completely.",
+  "steps": [
+   "Make sure everyone who needs access has working keys (ssh-copy-id, example below).",
+   "Turn passwords off: PasswordAuthentication no and KbdInteractiveAuthentication no.",
+   "Cloud images often enable passwords in /etc/ssh/sshd_config.d/50-cloud-init.conf. sshd uses the first value it finds, so name your file 00-..., as in the example.",
+   "Apply the setting and test login in a new session."
+  ],
+  "note": "When changing SSH settings, keep your current session open: test login in a second one and only then leave the first."
+ },
+ "host.uid0_extra": {
+  "title": "Extra accounts with UID 0",
+  "what": "Besides root there are other accounts with UID 0, that is with full root rights. The names are in \"What was found\".",
+  "risk": "A classic way to leave a hidden way back in after a break-in. Even if created on purpose, the account bypasses all restrictions and is hard to see in logs.",
+  "steps": [
+   "Find out where the account came from: who created it and when, whether it was used (commands below).",
+   "If its origin is unknown, treat the server as compromised: check authorized_keys, cron, services, login logs and reinstall the system.",
+   "If it is a known service account, give it its own UID (usermod -u) and grant rights through sudo."
+  ]
+ },
+ "host.empty_password": {
+  "title": "Accounts with an empty password",
+  "what": "Some accounts have an empty password field in /etc/shadow: they can be entered without a password wherever that is allowed (console, su, sometimes SSH).",
+  "risk": "Any local user or service can switch into this account, and with PermitEmptyPasswords yes log in over SSH.",
+  "steps": [
+   "Find such accounts (command below).",
+   "Lock them (passwd -l) or set a password. Service accounts need no password - locking is enough."
+  ]
+ },
+ "host.sudo_nopasswd": {
+  "title": "sudo without a password",
+  "what": "There is a sudo rule with NOPASSWD: the user gets root rights without typing a password. The file and rule are in \"Where\".",
+  "risk": "If this account is compromised (a leaked key, a bug in its application), the attacker becomes root right away. A NOPASSWD: ALL rule is especially dangerous.",
+  "steps": [
+   "Check whether the rule is needed. For people, sudo with a password is usually better.",
+   "For automation (deploy, monitoring) limit the rule to exact commands with arguments instead of ALL (example below).",
+   "Edit sudoers only with visudo so that a mistake does not lock you out of sudo."
+  ],
+  "note": "Do not allow passwordless commands that can drop to a shell: editors (vi, nano), less, find, tar, docker, python and similar."
+ },
+ "host.docker_group": {
+  "title": "Users in the docker group (root equivalent)",
+  "what": "Members of the docker group control the Docker daemon and so can start a container with access to the whole host.",
+  "risk": "A docker group member becomes root with one command: docker run -v /:/host ... It never shows up in the sudo log.",
+  "steps": [
+   "Look at the group members (command below) and keep only those who really need it.",
+   "Give the rest access through sudo docker ... (it is logged) or use rootless Docker."
+  ]
+ },
+ "host.firewall_inactive": {
+  "title": "No host firewall in front of exposed services",
+  "what": "The server has no firewall rules denying incoming connections (input policy accept), while services listen on all interfaces. The ports are in \"What was found\".",
+  "risk": "Any service started by mistake or with default settings (a database, a panel, a debug port) is reachable from the internet right away.",
+  "steps": [
+   "List the ports that must be reachable from outside (usually SSH, 80/443, VPN).",
+   "Enable a firewall with \"deny all incoming\" and allow only these ports (examples below). Allow SSH BEFORE enabling it, or you lose access.",
+   "Docker container ports bypass ufw and firewalld - see the \"Published container port bypasses the host firewall\" finding for them."
+  ],
+  "note": "If the provider gives you a console (VNC, KVM), keep it at hand in case of a mistake in the rules."
+ },
+ "host.cpu_vulnerable": {
+  "title": "CPU vulnerabilities without mitigation",
+  "what": "The kernel reports that protection against CPU hardware vulnerabilities (Spectre, Retbleed, Inception and similar) is off or incomplete. Which one is in \"What was found\".",
+  "risk": "A program on this server (or a neighbouring VM) can read other memory: keys, passwords. Low for a single server running only your code, higher for shared and cloud hosts.",
+  "steps": [
+   "Install the CPU microcode package and update the kernel, then reboot (examples below).",
+   "In a virtual machine the hosting provider updates the microcode: if after a kernel update it still says \"no microcode\", contact the provider.",
+   "Check that the kernel command line has no mitigations=off."
+  ]
+ },
+ "host.aslr_weak": {
+  "title": "ASLR is weakened",
+  "what": "Address space layout randomization (ASLR) is off or weakened: kernel.randomize_va_space is not 2.",
+  "risk": "Exploits for service vulnerabilities work more reliably: memory addresses are predictable.",
+  "steps": [
+   "Set kernel.randomize_va_space = 2 (example below) and apply with sysctl --system.",
+   "Find where the value was changed (files in /etc/sysctl.d/) and remove the old line."
+  ]
+ },
+ "host.auto_updates_off": {
+  "title": "Automatic security updates are off",
+  "what": "Security updates are not installed automatically.",
+  "risk": "Weeks pass between a fix and its manual installation. Mass attacks start days after a vulnerability is published.",
+  "steps": [
+   "Enable automatic installation of security updates (examples below). By default only security updates are installed.",
+   "If automatic updates are not acceptable, set a regular maintenance window (weekly, for example) and watch the \"Reboot required\" finding."
+  ]
+ },
+ "docker.tcp_api": {
+  "title": "Docker API listens on TCP without TLS",
+  "what": "The Docker daemon accepts commands over the network (TCP) without client certificates.",
+  "risk": "Anyone who reaches the port gets root on the server by starting their own container.",
+  "steps": [
+   "Remove -H tcp:// from the daemon start options (example below) and restart Docker.",
+   "If remote management is needed, use SSH (DOCKER_HOST=ssh://) or TLS with client certificates.",
+   "If the port was reachable from the network, check the server for signs of compromise: unknown containers, images, cron."
+  ]
+ },
+ "docker.insecure_registry": {
+  "title": "Docker trusts registries without TLS",
+  "what": "daemon.json lists insecure-registries: images from them are pulled without a certificate check.",
+  "risk": "An attacker on the network can swap an image while it is pulled and run their code on the server.",
+  "steps": [
+   "Give the registry a proper certificate or put its CA into /etc/docker/certs.d/.",
+   "Remove insecure-registries from daemon.json and restart Docker."
+  ]
+ },
+ "docker.privileged": {
+  "title": "Privileged container",
+  "what": "Container {container} runs with --privileged: it has all capabilities, access to every host device, and isolation is turned off.",
+  "risk": "Escaping a privileged container to the host takes a few commands. A break-in into the app in the container becomes a break-in into the server.",
+  "steps": [
+   "Find out what the container really needs. A VPN (WireGuard, AmneziaWG), for example, usually needs only NET_ADMIN and the /dev/net/tun device.",
+   "Replace privileged with an explicit list: cap_drop: ALL and cap_add only what is needed (example below).",
+   "If the container loads a kernel module (SYS_MODULE), load the module on the host beforehand.",
+   "Recreate the container and check that the service works."
+  ],
+  "note": "This may be a third-party product that creates containers this way itself (a VPN panel and the like). A manual change is then lost on update: contact the developer or accept the risk consciously."
+ },
+ "docker.socket_mount": {
+  "title": "Container has the Docker socket mounted",
+  "what": "/var/run/docker.sock is mounted into container {container}.",
+  "risk": "Through the socket the container controls the Docker daemon and gets root on the host. Mounting it read-only does not help - the whole API is still available.",
+  "steps": [
+   "Remove the mount if it is not needed.",
+   "If it is needed (Traefik, Portainer, Watchtower, monitoring), give access through a socket proxy with an allowlist of methods (example below)."
+  ],
+  "note": "When the container is a socket-proxy (wollomatic, tecnativa, linuxserver) with a read-only filter, no published ports and no extra privileges, the severity drops to low: that is the recommended protection. When the proxy allows writes or is published outside, it is high."
+ },
+ "docker.sensitive_mount": {
+  "title": "Container mounts a sensitive host directory",
+  "what": "A system directory of the host (root, /etc, /root, /var/lib/docker and so on) is mounted into container {container}. Which one is in \"What was found\".",
+  "risk": "Through it the container reads host secrets or changes system files (cron, SSH keys, passwords) and gains access to the server.",
+  "steps": [
+   "Mount only the specific subdirectories the application needs.",
+   "Where possible mount read-only (:ro) - example below."
+  ]
+ },
+ "docker.host_pid": {
+  "title": "Container shares the host PID namespace",
+  "what": "Container {container} runs with pid: host and sees every process on the server.",
+  "risk": "The container can read environment variables and memory of other processes (passwords live there sometimes) and, with capabilities, interfere with them.",
+  "steps": [
+   "Remove pid: host (example below) unless it is a monitoring agent that really needs it."
+  ]
+ },
+ "docker.host_network": {
+  "title": "Container uses the host network",
+  "what": "Container {container} uses the host network (network_mode: host): it has no network isolation of its own.",
+  "risk": "Every port the application listens on is open on all server interfaces at once. The container sees the host's local services (127.0.0.1).",
+  "steps": [
+   "Unless it is a VPN or a network agent, move the container to a regular network and publish only the needed ports (example below).",
+   "If the host network is needed, close the extra ports with the host firewall."
+  ]
+ },
+ "docker.dangerous_caps": {
+  "title": "Container has dangerous capabilities",
+  "what": "Container {container} has dangerous kernel capabilities (SYS_ADMIN, SYS_MODULE, SYS_PTRACE and similar). Which ones is in \"What was found\".",
+  "risk": "SYS_MODULE loads a module into the kernel, SYS_ADMIN mounts the host file system, SYS_PTRACE interferes with processes. Each one is a way out to the host.",
+  "steps": [
+   "Start with cap_drop: ALL and add only the capabilities you need (example below).",
+   "Instead of SYS_MODULE load the kernel module on the host beforehand (modules-load.d).",
+   "Recreate the container and check that the service works."
+  ]
+ },
+ "docker.net_caps": {
+  "title": "Container can reconfigure networking",
+  "what": "Container {container} has NET_ADMIN or NET_RAW: it can change routes, firewall rules and interfaces in its network.",
+  "risk": "Low in its own network. With the host network it can change the network settings of the server itself. Normal for VPNs and routers.",
+  "steps": [
+   "If it is a VPN, router or network monitoring - keep it and mark \"Accept risk\".",
+   "Otherwise remove these capabilities (example below)."
+  ]
+ },
+ "docker.unconfined": {
+  "title": "Container runs without AppArmor or seccomp",
+  "what": "Container {container} runs with apparmor=unconfined or seccomp=unconfined: the filters that forbid dangerous system calls are off.",
+  "risk": "A kernel bug or an application flaw turns into a container escape more easily.",
+  "steps": [
+   "Remove unconfined from security_opt and use the default profiles (example below).",
+   "If the application does not work with the default profile, write a seccomp profile with the calls it needs rather than turning the filter off."
+  ]
+ },
+ "docker.devices": {
+  "title": "Host devices are passed into a container",
+  "what": "Host devices are passed into container {container}. Which ones is in \"What was found\".",
+  "risk": "Depends on the device: /dev/net/tun for a VPN is normal. Disks (/dev/sda), /dev/mem and similar give direct access to server data and memory.",
+  "steps": [
+   "Check the device list. /dev/net/tun in a VPN container - mark \"Accept risk\".",
+   "Remove disks and system devices (example below)."
+  ]
+ },
+ "docker.port_bypass_firewall": {
+  "title": "Published container port bypasses the host firewall",
+  "what": "Docker published a container port on all interfaces. Docker writes its iptables rules before ufw and firewalld, so the host firewall does not close this port.",
+  "risk": "You think the port is closed by the firewall, while it is reachable from the internet. A common cause of database and panel leaks from containers.",
+  "steps": [
+   "If the port is needed only locally (behind a reverse proxy), publish it on 127.0.0.1 (example below).",
+   "If access is needed from specific addresses, filter in the DOCKER-USER chain - Docker does not overwrite it.",
+   "Check every container with ports on 0.0.0.0 (command below)."
+  ]
+ },
+ "docker.image_os_eol": {
+  "title": "Container image is based on an end-of-life OS",
+  "what": "Image {image} is built on a base OS that is out of support (the version and date are in \"What was found\").",
+  "risk": "Packages inside the image are no longer fixed, and vulnerability scanners stop tracking that release, so there may be more real vulnerabilities than shown.",
+  "steps": [
+   "Your own image: change the FROM line to a supported version and rebuild (example below).",
+   "Third-party image: update to a newer version from the vendor or contact the vendor.",
+   "Restart the containers on the new image."
+  ]
+ },
+ "k8s.privileged": {
+  "title": "Privileged container in a pod",
+  "what": "A container in pod {pod} (namespace {namespace}) runs with privileged: true.",
+  "risk": "A privileged container can escape to the node, and from the node reach other pods' secrets.",
+  "steps": [
+   "Remove privileged and grant only the needed capabilities (example below).",
+   "Enable Pod Security Admission at baseline or restricted for the namespace so such pods are no longer created.",
+   "Keep exceptions (CNI, CSI, monitoring agents) in a separate namespace."
+  ]
+ },
+ "k8s.dangerous_caps": {
+  "title": "Container adds dangerous capabilities",
+  "what": "A container in pod {pod} adds dangerous kernel capabilities (SYS_ADMIN, SYS_MODULE, SYS_PTRACE and similar).",
+  "risk": "Each one is a way out of the container to the node.",
+  "steps": [
+   "Set capabilities.drop: [ALL] and add only what is needed (example below).",
+   "Enable Pod Security Admission baseline for the namespace."
+  ]
+ },
+ "k8s.hostpath": {
+  "title": "Pod mounts a hostPath volume",
+  "what": "Pod {pod} mounts a directory of the node file system (hostPath).",
+  "risk": "The pod reads or changes node files: logs, kubelet configs, container runtime sockets. Writing to system directories means escaping to the node.",
+  "steps": [
+   "Replace hostPath with a PersistentVolumeClaim or emptyDir (example below).",
+   "If hostPath is unavoidable (a log agent), mount a narrow path read-only (readOnly: true)."
+  ]
+ },
+ "k8s.host_namespaces": {
+  "title": "Pod shares host namespaces",
+  "what": "Pod {pod} runs with hostNetwork, hostPID or hostIPC: it shares the network, processes or shared memory with the node.",
+  "risk": "The pod sees the node's network services and processes, can sniff traffic and interfere with other pods on the node.",
+  "steps": [
+   "Remove hostNetwork, hostPID and hostIPC (example below) unless it is a node agent.",
+   "Keep node agents in a separate namespace with an explicit Pod Security exception."
+  ]
+ },
+ "k8s.image_latest": {
+  "title": "Pod runs images without a fixed version",
+  "what": "Pod {pod} runs an image tagged latest or with no tag.",
+  "risk": "You do not know what exactly runs: a restart pulls another version, possibly a vulnerable or tampered one. Rolling back is impossible too.",
+  "steps": [
+   "Use an exact version, or better an image digest @sha256:... (example below).",
+   "Update versions explicitly via CI or Renovate/Dependabot."
+  ]
+ },
+ "k8s.no_network_policy": {
+  "title": "Namespace has no NetworkPolicy",
+  "what": "Namespace {namespace} has no NetworkPolicy: any pod can connect to any other pod in the cluster.",
+  "risk": "A break-in into one application opens the databases and internal services of all others.",
+  "steps": [
+   "Add a default-deny policy and a DNS allowance (example below).",
+   "Then add policies that allow the real connections between applications.",
+   "Check that the cluster network plugin supports NetworkPolicy (Calico, Cilium - yes, plain flannel - no)."
+  ]
+ },
+ "k8s.anonymous_access": {
+  "title": "Cluster role granted to anonymous users",
+  "what": "A role binding grants rights to system:anonymous or system:unauthenticated - that is to anyone calling the API without credentials.",
+  "risk": "The role's rights are open to the whole internet if the API server is reachable.",
+  "steps": [
+   "Find and delete such bindings (commands below).",
+   "If possible, refuse anonymous requests on the API server (--anonymous-auth=false)."
+  ]
+ },
+ "k8s.cluster_admin": {
+  "title": "cluster-admin granted to an account",
+  "what": "A user, group or service account has the cluster-admin role - full access to the whole cluster.",
+  "risk": "A leaked token of this account (from CI, for example) is a full takeover of the cluster and all its secrets.",
+  "steps": [
+   "Find out what the account really needs to do.",
+   "Replace cluster-admin with a role that has only the needed rights in the needed namespace (example below).",
+   "Leave the platform's own accounts (kubeadm, the cloud provider) alone - the panel marks those as low severity."
+  ]
+ },
+ "k8s.wildcard_role": {
+  "title": "Role allows every verb on every resource",
+  "what": "The role has \"*\" for verbs and resources: in effect, administrator rights within its scope.",
+  "risk": "An account with this role can read secrets and create privileged pods, that is extend its rights to the node.",
+  "steps": [
+   "List specific resources and verbs in the role (example below).",
+   "Check separately whether access to secrets and pods/exec is needed."
+  ]
+ },
+ "k8s.version_eol": {
+  "title": "Kubernetes version is end-of-life",
+  "what": "The cluster runs a Kubernetes version that is out of support.",
+  "risk": "Security fixes for this version, including the API server and kubelet, no longer come out.",
+  "steps": [
+   "Upgrade one minor version at a time (example below), checking manifests for deprecated APIs.",
+   "In managed clusters (EKS, GKE, AKS, Yandex) start the upgrade from the provider console."
+  ]
+ },
+ "exposure.mgmt_service": {
+  "title": "Management service is reachable from the internet",
+  "what": "An infrastructure management service answers on the port: Puppet Server, Salt, Consul, Nomad, Vault, etcd, the Docker API, the Kubernetes API, Zabbix, Prometheus, Jenkins and the like. The service was recognized by its answer (header, banner, certificate), not by the port number.",
+  "risk": "These services control all servers at once. A vulnerability or a weak setting (certificate autosigning, anonymous access) means losing the whole fleet, not one server. Attackers' scanners look for them.",
+  "steps": [
+   "Allow the port only from the admin network, VPN or the agents' addresses (example below).",
+   "If the service is no longer needed on this server, stop it.",
+   "Check the service version and upgrade it: see the vulnerable service version findings on this port."
+  ]
+ },
+ "svc.update": {
+  "title": "Vulnerable version of an internet-facing service",
+  "what": "The external scan identified the product and version of the service (header, banner or API answer), and this version has known vulnerabilities (NVD by CPE via Grype, or a CNA record for recent CVEs).",
+  "risk": "Vulnerable versions of exposed services are found and attacked automatically, often within days of publication. CVEs in the CISA KEV catalog are already used in attacks.",
+  "steps": [
+   "Upgrade the service to the version from the finding (fixed in) or later.",
+   "If the version is a distribution build (Ubuntu, Debian, RHEL), the fix may have come as a package update without a version change: check the distribution advisory and the package version on the server.",
+   "Until the upgrade is installed, limit access to the port."
+  ],
+  "note": "The version comes from the service answer. If it is spoofed or hidden behind a proxy, the match may be inaccurate: such findings are marked for review."
+ },
+ "svc.likely": {
+  "title": "Version hidden, but the service is likely affected by a recent CVE",
+  "what": "The product is known (Server header without a number, error page, certificate), but the service does not report its version. A critical vulnerability or one from the CISA KEV catalog was recently published for the product.",
+  "risk": "Hiding the version does not protect: an attacker simply tries the exploit. If the installed version is in the affected range, the service is vulnerable.",
+  "steps": [
+   "Check the version on the server (for example nginx -v, apache2 -v, puppetserver --version).",
+   "Compare it with the affected versions in the CVE description and upgrade if needed.",
+   "If the version is not affected, mark the finding as a false positive with a note."
+  ]
+ },
+ "weblib.update": {
+  "title": "Outdated JavaScript library with a known vulnerability",
+  "what": "The site's main page loads a JavaScript library (jQuery, jQuery UI, Bootstrap, AngularJS, lodash, moment, Vue, handlebars, DOMPurify and others), and its version has known vulnerabilities (GitHub Advisory and CVE via Grype). The scan takes the version from the file address (CDN path, file name, ver parameter) or from the banner at the start of the site's own file.",
+  "risk": "Old frontend libraries are the first thing scanners and bots find from outside. Their vulnerabilities are usually XSS and prototype pollution: a foreign script in the visitor's browser steals the session or alters the page.",
+  "steps": [
+   "Upgrade the library to the version from the finding (fixed in) or later - in the project package.json (npm, yarn) or in the CDN link of the page template.",
+   "Rebuild and deploy the site, then check in the page source that the old file is no longer loaded.",
+   "If the library comes with WordPress, a plugin or a theme, update them; if it is not needed, remove it from the page."
+  ],
+  "note": "A version from the address parameter (?ver=) of WordPress plugins may be the plugin version rather than the library's: such findings are marked for review when the file banner could not be read."
+ },
+ "tech.update": {
+  "title": "CMS, WordPress plugin or web application with a vulnerable version",
+  "what": "The scan recognized a product and its version on the site by stock paths and responses (Nuclei templates for WordPress, Drupal, Joomla, Jira, Confluence, Tomcat and others, about 240 products; WordPress plugins by the plugin readme.txt), and Grype found CVEs for this version in the NVD data.",
+  "risk": "Bots search the whole internet for vulnerable CMS and plugin versions: attacks start within days of an exploit being published. Most often this is an authentication bypass, file upload or code execution on the site's server.",
+  "steps": [
+   "Back up the site and its database.",
+   "Upgrade the product to the version from the finding (fixed in) or later. WordPress - wp plugin update <plugin>, wp core update (lines below) or the Updates page in the admin; anything else - from the vendor package or release.",
+   "If the plugin is not needed, delete it rather than just deactivating it: the files of a deactivated plugin are still reachable from outside.",
+   "Run the check again: the finding closes once the scan sees the new version."
+  ],
+  "note": "A WordPress plugin match without a CVE link to that plugin's page is marked for review: NVD has plugins with the same name by different authors. The scan takes the plugin version from the Stable tag line of readme.txt - if the readme is left over from an old version, check the version in the admin."
+ },
+ "http.csp_missing": {
+  "title": "Content-Security-Policy header is missing",
+  "what": "The HTML page is served without a Content-Security-Policy: the browser runs scripts from any source.",
+  "risk": "If the site has an XSS bug, without CSP the injected script runs and can steal the session or data. CSP narrows the impact of such bugs.",
+  "steps": [
+   "Start in report mode: Content-Security-Policy-Report-Only with default-src 'self', and see what breaks.",
+   "Add the needed script and style sources, then switch to Content-Security-Policy (example below)."
+  ]
+ },
+ "http.csp_report_only": {
+  "title": "Content-Security-Policy is in report-only mode",
+  "what": "The site sends Content-Security-Policy-Report-Only but no Content-Security-Policy. In this mode the browser only reports policy violations (to the console and the report-uri) and blocks nothing. The policy itself, and a note when it allows inline scripts with 'unsafe-inline', are in the \"What was found\" block.",
+  "risk": "If the site has an XSS bug, the injected script runs just as it would without CSP: it steals the session or changes the page. Report mode is for tuning the policy, only Content-Security-Policy protects.",
+  "steps": [
+   "Look at the violation reports (the browser console or the report-uri address) and add the needed script and style sources to the policy.",
+   "Send the same policy as Content-Security-Policy (example below). Report-Only may stay next to it to try a stricter policy.",
+   "If the policy allows 'unsafe-inline' in script-src or default-src, it does not stop injected inline scripts: allow your own scripts with a nonce or hash."
+  ],
+  "note": "A Report-Only header that Cloudflare adds itself to monitor scripts (report-uri .../cdn-cgi/script_monitor/) is not counted as the site's policy: such a site gets the \"Content-Security-Policy header is missing\" finding. A CSP from <meta http-equiv=\"Content-Security-Policy\"> in <head> counts as enforced."
+ },
+ "tls.no_tls13": {
+  "title": "TLS 1.3 is not supported",
+  "what": "The server negotiated TLS 1.2 (or older) with a client that supports TLS 1.3.",
+  "risk": "Not a vulnerability by itself, but often a sign of an old TLS library (Java 8, OpenSSL 1.0.x) or a deliberately cut protocol list. TLS 1.3 is faster and drops obsolete modes.",
+  "steps": [
+   "Add TLSv1.3 to the protocol list (example below).",
+   "If the server cannot do TLS 1.3, upgrade the web server, OpenSSL or Java."
+  ]
+ },
+ "tls.cert_internal_names": {
+  "title": "Certificate discloses internal host names",
+  "what": "The certificate name or SAN list contains internal zone names (.local, .lan, .corp, .hq, .internal...) or names without a domain.",
+  "risk": "An attacker learns internal server names and how the network is built, which helps phishing and the next step of an attack from inside.",
+  "steps": [
+   "Issue a separate certificate for the public name without internal names.",
+   "Keep internal names on a certificate from an internal CA that is not visible from outside."
+  ]
+ },
+ "http.nosniff_missing": {
+  "title": "X-Content-Type-Options header is missing",
+  "what": "The site does not send X-Content-Type-Options: nosniff. Without it the browser guesses the file type from the content rather than from the Content-Type header.",
+  "risk": "If users can upload files (avatars, attachments), the browser may treat an uploaded file as a script or HTML and run it on your site.",
+  "steps": [
+   "Add the X-Content-Type-Options: nosniff header to all site responses (examples below).",
+   "Make sure scripts and styles are served with the right Content-Type: with nosniff the browser will not run a script sent as text/plain."
+  ]
+ },
+ "http.referrer_policy_missing": {
+  "title": "Referrer-Policy header is missing",
+  "what": "The site does not set Referrer-Policy, so the browser decides on its own which page address to send in the Referer header when following a link or loading third-party resources.",
+  "risk": "The full page address with its parameters (password reset tokens, identifiers, search queries) may go to other sites, counters and CDNs.",
+  "steps": [
+   "Add the Referrer-Policy: strict-origin-when-cross-origin header or a stricter one such as no-referrer (examples below).",
+   "Do not put secrets in page addresses: keep tokens in the request body or cookies."
+  ]
+ },
+ "http.cookie_flags": {
+  "title": "Cookies without the Secure, HttpOnly or SameSite flags",
+  "what": "The site sets cookies without some of the protection flags. Which cookies and which flags are missing is in the \"What was found\" block (the panel does not store cookie values).",
+  "risk": "Without Secure a cookie may travel over HTTP and be intercepted, without HttpOnly a foreign script reads it through XSS, without SameSite the browser sends it with requests from other sites (CSRF).",
+  "steps": [
+   "For session and login cookies turn on Secure (the site is on HTTPS), HttpOnly and SameSite=Lax (or Strict) in the application or framework settings.",
+   "If the application cannot be changed, add the flags in the reverse proxy (examples below).",
+   "Cookies that page scripts must read (such as the interface language) may stay without HttpOnly, but they still need Secure and SameSite."
+  ]
+ },
+ "http.trace_enabled": {
+  "title": "The TRACE method is enabled",
+  "what": "The server answers a TRACE request and echoes it back with its headers.",
+  "risk": "The site does not need TRACE. Together with another bug it helps steal cookies (Cross-Site Tracing) and shows headers that proxies add on the way.",
+  "steps": [
+   "Turn TRACE off in the web server (Apache - TraceEnable off, IIS - deny the TRACE verb, examples below).",
+   "nginx itself answers TRACE with 405. If the answer is 200, the port is not served by nginx or another proxy or load balancer sits in front of it: turn TRACE off there."
+  ]
+ },
+ "dns.caa_missing": {
+  "title": "CAA record is missing",
+  "what": "DNS has no CAA record telling certificate authorities who may issue certificates for the domain.",
+  "risk": "Any of a hundred public CAs may issue a certificate for your domain: a validation mistake or fraud at one of them gives someone else a working certificate for your site.",
+  "steps": [
+   "Find out which CAs issue your certificates (Let's Encrypt, a commercial CA, a cloud load balancer).",
+   "Publish a CAA issue record for each of them and an iodef record with an address for notifications (example below)."
+  ]
+ },
+ "dns.dnssec_missing": {
+  "title": "The zone is not signed with DNSSEC",
+  "what": "The domain zone is not signed with DNSSEC: resolvers cannot check that an answer came from your DNS servers and was not changed.",
+  "risk": "A DNS answer can be spoofed (cache poisoning, interception on the network), sending users or mail to someone else's server.",
+  "steps": [
+   "Enable DNSSEC in the DNS provider's control panel: it signs the zone and shows the DS record.",
+   "Publish the DS record at the domain registrar (many providers do it automatically).",
+   "Check with the command below that the DS record is visible."
+  ]
+ },
+ "dns.axfr_open": {
+  "title": "DNS server allows zone transfer (AXFR)",
+  "what": "One of the domain's NS servers answers a zone transfer (AXFR) request from any address. Which server and how many records it returned is in the \"What was found\" block (the panel does not store the zone contents).",
+  "risk": "Anyone can download every name and address of the zone, including internal, test and forgotten servers: a ready-made map for an attack.",
+  "steps": [
+   "Allow zone transfers only to your own secondary DNS servers - by address or, better, by a TSIG key (examples below).",
+   "If you have no secondary servers, deny transfers completely (allow-transfer { none; }).",
+   "Check every NS with the command below: the transfer must end with Transfer failed.",
+   "Look at which internal names were already visible and remove from the public zone what does not belong there."
+  ]
+ },
+ "dns.takeover": {
+  "title": "Subdomain can be taken over (dangling CNAME)",
+  "what": "A subdomain points with a CNAME record to a cloud service resource (Azure, Elastic Beanstalk and the like) that no longer exists: the target name does not exist (NXDOMAIN). The record and its target are in the \"What was found\" block.",
+  "risk": "Anyone can claim a resource name in such a service. By creating a resource with the same name in their own account, someone else serves their pages on your subdomain: phishing in your name, theft of domain cookies, bypass of CORS and CSP, a certificate for the subdomain.",
+  "steps": [
+   "If the subdomain is not needed, delete the CNAME record at the DNS provider.",
+   "If it is needed, create the resource with the same name in your own account of the service again, then check that the subdomain opens your site.",
+   "Delete DNS records together with the resources they point to, and check the other subdomains for the same kind of records."
+  ]
+ },
+ "http.security_txt_missing": {
+  "title": "No valid security.txt file",
+  "what": "The site does not serve /.well-known/security.txt (RFC 9116), or the date in its Expires field has passed. The site's answer or the date is in the \"What was found\" block.",
+  "risk": "A researcher who finds a vulnerability does not know where to report it: the message goes to a general mailbox or is never sent, and the vulnerability stays open. An expired file is considered invalid.",
+  "steps": [
+   "Set up an address or a form for vulnerability reports that someone actually reads.",
+   "Publish /.well-known/security.txt with the Contact and Expires fields (no more than a year ahead) as text over HTTPS (example below).",
+   "Set a reminder to renew Expires before it runs out."
+  ]
+ },
+ "dns.spf_permissive": {
+  "title": "SPF allows anyone to send (+all or ?all)",
+  "what": "The SPF record ends with +all or ?all. The record itself is in the \"What was found\" block.",
+  "risk": "+all allows any server to send mail on behalf of the domain and ?all forbids no one: SPF does not protect against forged mail, and mail systems trust such a domain less.",
+  "steps": [
+   "List in the record every server that sends mail for the domain: your own server, the mail service, newsletters, CRM.",
+   "Replace +all or ?all at the end with -all, or with ~all during the transition (example below).",
+   "Check in the DMARC reports that legitimate mail passes SPF."
+  ]
+ },
+ "web.api": {
+  "title": "API documentation is publicly available",
+  "what": "The address in the \"Where\" field serves an API description or documentation: Swagger UI, OpenAPI (swagger.json, openapi.yaml), ReDoc, WADL or WSDL, an ASMX service, AsyncAPI. Which Nuclei template matched is in the \"What was found\" list.",
+  "risk": "The description lists every API method with its parameters, including internal and forgotten ones. It makes methods without access checks easy to find, and the Swagger console lets anyone send requests right away.",
+  "steps": [
+   "Decide whether the docs are needed from outside. Usually they are not in production.",
+   "Turn them off in the application or allow them only from the developer network (examples below).",
+   "Check that every API method in the description requires authorization and checks permissions."
+  ]
+ },
+ "web.config": {
+  "title": "Service and configuration files are reachable from the internet",
+  "what": "The web root has files that should not be reachable from outside: web server configuration, .npmrc, composer.json, yarn.lock, IDE files (.idea), a database schema, DBeaver connections and similar. The list of files is in the \"What was found\" block.",
+  "risk": "Such files reveal how the site is built, its paths and dependency versions, and sometimes contain passwords and tokens (a registry token in .npmrc or a password in a database connection).",
+  "steps": [
+   "Open the addresses from the list and see what exactly is reachable.",
+   "Publish only the build directory (public/, dist/), not the whole project.",
+   "Deny hidden and service files in the web server (examples below).",
+   "If the files had passwords, tokens or keys, change them."
+  ]
+ },
+ "web.log": {
+  "title": "Logs and debug pages are reachable from the internet",
+  "what": "Application logs (such as production.log) or debug and exception pages are reachable from outside: Rails, Twig, Mako, Bottle, PHP stack traces, Xdebug. The addresses are in the \"What was found\" block.",
+  "risk": "Logs and error pages show stack traces, server paths and database queries, and often user data, sessions and tokens from requests.",
+  "steps": [
+   "Turn off debug mode and detailed error pages in production (examples below).",
+   "Move the logs out of the web root to /var/log or another directory outside the site.",
+   "Deny .log files in the web server.",
+   "If the logs had sessions, tokens or passwords, end the sessions and change the secrets."
+  ]
+ },
+ "web.metrics": {
+  "title": "Service endpoints are reachable from the internet",
+  "what": "Service addresses answer from outside: Spring Boot Actuator, Prometheus configuration and targets, metric exporters, Kong, Envoy or JBoss status. The addresses are in the \"What was found\" block.",
+  "risk": "They give out settings, environment variables, internal addresses and versions. An Actuator with env or heapdump open gives out passwords and keys from the application memory.",
+  "steps": [
+   "Allow service addresses only from the monitoring network (examples below).",
+   "In Spring Boot expose only health over the web and move management to a separate port.",
+   "Make the Prometheus, Kong and Envoy admin ports listen only on 127.0.0.1 or the internal network.",
+   "If env or heapdump was open, change the application passwords and keys."
+  ]
+ },
+ "web.graphql": {
+  "title": "Insecure GraphQL settings",
+  "what": "The GraphQL server accepts GET requests, batched queries or suggests field names in errors (\"Did you mean ...\"). What exactly was found is in the \"What was found\" block.",
+  "risk": "GET requests open the way to CSRF. Batched queries let someone guess passwords and codes by the thousand in one request around rate limits. Field suggestions reveal the schema even with introspection off.",
+  "steps": [
+   "Accept requests only by POST with Content-Type: application/json (examples below).",
+   "Turn batched queries off if the front-end does not use them.",
+   "Turn off field suggestions and introspection in production.",
+   "Limit query depth and cost."
+  ]
+ },
+ "web.wordpress": {
+  "title": "WordPress discloses users, files or service endpoints",
+  "what": "The WordPress site serves things that help an attack: the user list (?author=, /wp-json/wp/v2/users), xmlrpc.php, plugin directory listings, installer logs, backup keys. The list is in the \"What was found\" block.",
+  "risk": "User logins are half of a password guess, and xmlrpc.php allows trying hundreds of passwords in one request. Listings, logs and backups reveal plugin versions and site data.",
+  "steps": [
+   "Close xmlrpc.php if nothing uses it (Jetpack and the mobile app do).",
+   "Close author enumeration and the REST API user list for anonymous requests (examples below).",
+   "Turn off directory listings and delete logs and backups from the web root.",
+   "Turn on two-factor login for administrators."
+  ],
+  "note": "The block editor reads /wp-json/wp/v2/users on behalf of the logged-in user. If the editor breaks after the web server rule, hide users from anonymous requests with a security plugin instead."
+ },
+ "web.app": {
+  "title": "The application serves data without login",
+  "what": "The application serves data to anonymous visitors: Jira (issues, users, filters), GitLab (public repositories, snippets, open sign-up), AEM QueryBuilder, SharePoint, the ASP.NET Core developer page. What exactly is in the \"What was found\" block.",
+  "risk": "It is a direct leak of internal data: issues, code, documents, and a list of logins for password guessing. Open sign-up gives an outsider an account inside.",
+  "steps": [
+   "Turn off anonymous access and open sign-up in the application settings (examples below).",
+   "Switch ASP.NET Core to the Production environment.",
+   "If the application is not needed on the internet, allow it only over VPN.",
+   "Check which data was already reachable and decide whether anyone has to be told."
+  ]
+ },
+ "web.installer": {
+  "title": "Setup wizard is reachable from the internet",
+  "what": "An application setup or first-run wizard is open from outside: the installation is not finished or the installer was not deleted. The address is in the \"What was found\" block.",
+  "risk": "Anyone can finish the installation with their own settings: create their own administrator or connect their own database and take full control of the application, often with code execution on the server. Bots look for such pages.",
+  "steps": [
+   "Close the installer address to the internet right away (example below).",
+   "Finish the setup from the admin network and delete the installer directory.",
+   "Check the administrators and the application settings for unknown accounts."
+  ]
+ },
+ "web.secret": {
+  "title": "Key or token in the page code",
+  "what": "The site crawl found a key or token of an external service (AWS, GitHub, Stripe, Slack, Google, a private key and others) in the page code or a JS file. The key type and the file address are in the \"What was found\" block. The panel keeps the key only masked: the first 4 characters and the length.",
+  "risk": "The key is already public: any visitor sees it and bots collect such keys automatically. Removing it from the code is not enough - the old key keeps working until it is revoked: it is used to read data, spend money on cloud resources or send mail on your behalf.",
+  "steps": [
+   "First revoke the key at the provider and issue a new one (order below). Removing the key from the code is not enough.",
+   "Check the provider log for use of the old key by someone else.",
+   "Remove the key from the front-end and the build: keep it on the server (environment variable, secret store) and call the service through your back-end.",
+   "A key that has to stay in the browser (Google Maps, the Stripe publishable key) - restrict it by site and API set in the provider console.",
+   "Find the key in the repository and its history and remove it from there."
+  ],
+  "note": "Keys that are public by design (such as the Stripe publishable key) can also show up when a template matches them. Such a key does not need revoking - make sure it is that key and hide the finding with a reason."
+ },
+ "web.sourcemap": {
+  "title": "Source maps are publicly available",
+  "what": "The site JS files have reachable .map files. How many maps, their addresses and sample source paths are in the \"What was found\" block. If a map has sourcesContent, the whole source code can be rebuilt from it.",
+  "risk": "Source maps rebuild the front-end source code with comments, internal API addresses and sometimes keys: they make it easier to look for vulnerabilities and hidden methods.",
+  "steps": [
+   "Turn source maps off in the production build or delete .map files after the build (examples below).",
+   "If the maps are needed for error reports (Sentry and similar), upload them there and do not publish them on the site.",
+   "Deny .map files in the web server for versions already published.",
+   "If the maps have sources, check them for keys and passwords."
+  ]
+ },
+ "bitrix.scripts": {
+  "title": "1C-Bitrix service scripts are reachable from the internet",
+  "what": "restore.php (restore from a backup) or bitrixsetup.php (distribution loader) is left in the root of a 1C-Bitrix site. Both work without login. The addresses are in the \"What was found\" block.",
+  "risk": "Through these scripts anyone uploads their own archive or installs the product over the site, overwrites the files and database settings and takes full control of the site. Bots look for these files all the time.",
+  "steps": [
+   "Delete restore.php and bitrixsetup.php from the site root right away (example below).",
+   "Check the administrators, the agents and recently changed PHP files of the site.",
+   "Run the file integrity check of the Proactive protection module."
+  ]
+ },
+ "bitrix.files": {
+  "title": "1C-Bitrix files are reachable from the internet (settings, backups, logs)",
+  "what": "The site serves 1C-Bitrix service files: the source of the database connection settings (dbconn.php, .settings.php or their .bak and ~ copies), a listing of the /bitrix/backup/ or /upload/ directory, logs. The scanner does not download their content: the database password and archive names are hidden in the finding.",
+  "risk": "The settings source holds the database login and password, a backup holds the whole site with its database (users, orders, password hashes), logs reveal server paths and database queries.",
+  "steps": [
+   "Delete copies of the settings (.bak, ~) and logs from the site directory.",
+   "Move backups out of /bitrix/backup/ to the 1C-Bitrix cloud or outside the site.",
+   "Turn off directory listing and deny the service paths in the web server (example below).",
+   "If the dbconn.php or .settings.php source was reachable, change the database password."
+  ]
+ },
+ "bitrix.admin": {
+  "title": "1C-Bitrix admin area is reachable from the internet",
+  "what": "The login page of the /bitrix/admin/ admin area opens from the internet.",
+  "risk": "Bots look for /bitrix/admin/ across the whole internet and guess passwords, and an administrator login controls the whole site, up to running PHP code from the admin area.",
+  "steps": [
+   "Allow /bitrix/admin/ only from the admin network or over VPN (example below).",
+   "If 1C exchanges data with the site via /bitrix/admin/1c_exchange.php, add the address of the 1C server.",
+   "Turn on two-step authentication for administrators in the Proactive protection module."
+  ]
+ },
+ "bitrix.modules": {
+  "title": "1C-Bitrix module scripts with known vulnerabilities are reachable",
+  "what": "Module scripts answer a plain GET: /bitrix/tools/vote/uf.php (the vote polls module) or /bitrix/tools/html_editor_action.php (the fileman visual editor). The scanner does not exploit the flaws and does not see the module version: this finding needs review.",
+  "risk": "In vote versions before 21.0.100 uf.php runs code on the server without login (CVE-2022-27228); the exploit is public and was used against 1C-Bitrix sites on a mass scale. Old fileman versions had server-side request forgery (SSRF) and file upload flaws in html_editor_action.php.",
+  "steps": [
+   "Make a backup and install kernel and module updates via Platform update (/bitrix/admin/update_system.php).",
+   "Check the versions in the module list: vote 21.0.100 or newer.",
+   "Remove modules you do not use or deny their scripts in the web server (example below).",
+   "If a vulnerable vote version was in use, check the agents, administrators and PHP files of the site."
+  ]
+ },
+ "onec.publication": {
+  "title": "1C:Enterprise publication is reachable from the internet",
+  "what": "A 1C infobase is published on the web server and its web client opens from the internet. \"What was found\" shows the publication address and the platform version if it is visible, and whether the publication serves the user list for login (/e1cib/users) and asks for a password over HTTP without TLS. The scanner does not keep the user names.",
+  "risk": "Bots look for published bases by typical names (buh, zup, ut...). The user list gives ready logins for password guessing, old platform versions have flaws reachable before login, and a password over HTTP is intercepted on the network.",
+  "steps": [
+   "Allow the publication only from the company network or over VPN (examples below for nginx, Apache and IIS).",
+   "Move the publication to HTTPS and keep HTTP only as a redirect to HTTPS.",
+   "In the base user list clear \"Show in the choice list\" for every user and make sure all of them have strong passwords.",
+   "Update the platform on the web server and the 1C server: versions before 8.3.17.1851 pass credentials in the address (CVE-2021-3131)."
+  ]
+ },
+ "onec.interfaces": {
+  "title": "1C:Enterprise OData and services are reachable from the internet",
+  "what": "The standard OData interface (/odata/standard.odata/) or the web and HTTP services of the base (/ws/, /hs/) answer from the internet. \"What was found\" shows whether they answer without a password and how many base objects the OData service document lists (only the number, object names are not kept).",
+  "risk": "OData reads and changes catalogs, documents and registers: without a password it leaks the whole base (counterparties, prices, documents, employees). With a password it is a target for guessing, and a Basic password without TLS travels in clear text.",
+  "steps": [
+   "If OData or a service answers without a password, remove Usr and Pwd from the connection string in default.vrd right away and publish the base again.",
+   "Publish only the needed objects and turn off OData and web services that are not used (example below).",
+   "Allow /odata/, /ws/ and /hs/ only for the servers that use them, by address or over VPN.",
+   "Create a dedicated integration user with rights to the needed objects only."
+  ]
+ },
+ "onec.vrd": {
+  "title": "1C:Enterprise publication file default.vrd is reachable from the internet",
+  "what": "The web server serves the publication descriptor default.vrd as a plain file. \"What was found\" shows which keys the connection string has (Srvr, Ref, File, Usr, Pwd): the values are hidden, the password only by its length.",
+  "risk": "The connection string reveals the 1C server and the base name or the file base path, and if it has a user and password for automatic login, the base opens without guessing.",
+  "steps": [
+   "Deny .vrd files in the web server (examples below).",
+   "Keep the publication directory outside the site root if the site and the publication share a server.",
+   "If the connection string had Usr and Pwd, remove them and change the password of that user in 1C."
+  ]
+ },
+ "onec.cluster": {
+  "title": "1C:Enterprise server cluster ports are reachable from the internet",
+  "what": "The address accepts connections on ports typical for a 1C server cluster: the agent 1540, the cluster manager 1541, the RAS administration server 1545, worker processes from 1560. The scanner does not connect to the cluster or send it commands: the finding is based on the set of open ports that did not answer as another service.",
+  "risk": "Clients and administration tools connect through these ports. If no cluster administrator is set, anyone from the internet sees and changes the base list, sessions and cluster settings, and client connections are a target for password guessing.",
+  "steps": [
+   "Close ports 1540, 1541, 1545 and 1560-1591 with a firewall and allow them only to the application servers and client networks or VPN (examples below).",
+   "Set a cluster administrator and a central server administrator.",
+   "If the ports are not open for 1C, check which service listens on them."
+  ]
+ },
+ "dns.spf_multiple": {
+  "title": "Several SPF records",
+  "what": "The domain {host} has more than one v=spf1 TXT record (the records are in \"What was found\").",
+  "risk": "Receivers treat SPF as a permanent error (permerror): your mail fails SPF and lands in spam more often, and forgeries are not rejected.",
+  "steps": [
+   "Collect the mechanisms of all v=spf1 records into one record.",
+   "Delete the other v=spf1 records (example below)."
+  ]
+ },
+ "dns.spf_lookups": {
+  "title": "SPF needs more than 10 DNS lookups",
+  "what": "To check the domain's SPF a receiver needs more than 10 DNS lookups: every include, a, mx, ptr, exists and redirect, nested records included, is one lookup.",
+  "risk": "Under RFC 7208 the check fails after 10 lookups (permerror): mail from legitimate senders fails SPF, and with DMARC p=reject and no DKIM it is rejected.",
+  "steps": [
+   "Drop senders you no longer use from the record.",
+   "Replace a and mx with the ip4/ip6 ranges of your servers.",
+   "If a service asks for several includes, ask it for one combined include or its address ranges."
+  ]
+ },
+ "dns.spf_include_missing": {
+  "title": "SPF includes a domain without an SPF record",
+  "what": "The SPF record includes (or redirects to) a domain that has no single v=spf1 record: the domain does not exist, has no record or has several. Which one is in \"What was found\".",
+  "risk": "Receivers treat SPF as a permanent error. If the domain does not exist, anyone can register it and publish SPF with their own servers: that mail passes your SPF.",
+  "steps": [
+   "Check the name in the include: a typo or a service you no longer use is the usual cause.",
+   "Remove the include or fix the name (example below)."
+  ]
+ },
+ "dns.spf_ptr": {
+  "title": "SPF uses the ptr mechanism",
+  "what": "The SPF record uses the ptr mechanism: the receiver looks up the reverse DNS of the sender address and matches it with the domain.",
+  "risk": "ptr is slow and unreliable, RFC 7208 says not to use it and some receivers skip it. The risk is low, but mail from such addresses may fail SPF.",
+  "steps": [
+   "Replace ptr with the ip4/ip6 ranges of your servers or the include of your mail service."
+  ]
+ },
+ "dns.dmarc_sp_none": {
+  "title": "DMARC does not protect subdomains (sp=none)",
+  "what": "The domain has a strict DMARC policy, but sp=none turns it off for subdomains.",
+  "risk": "Forged mail from any subdomain (for example billing.<domain>) is delivered although the main domain is protected.",
+  "steps": [
+   "Remove sp=none, then subdomains follow the p policy (example below).",
+   "If a subdomain sends mail without SPF and DKIM, set them up for it or give it its own _dmarc record."
+  ]
+ },
+ "dns.dmarc_pct": {
+  "title": "DMARC policy applies only to part of the mail (pct<100)",
+  "what": "pct is below 100: the strict policy (quarantine or reject) applies only to that share of the messages that fail the check.",
+  "risk": "The rest of the forged mail is delivered as with p=none.",
+  "steps": [
+   "Check in the DMARC reports that legitimate mail passes SPF or DKIM.",
+   "Raise pct to 100 or remove it (example below)."
+  ]
+ },
+ "dns.dkim_weak_key": {
+  "title": "DKIM key is too short",
+  "what": "The DKIM key at {host} is a 1024-bit or shorter RSA key (the length is in \"What was found\").",
+  "risk": "A 512-bit key can be factored in hours on rented servers, and with it forged mail passes DKIM and DMARC. 1024 bits still holds but is below the recommended 2048, and RFC 8301 tells receivers to reject keys shorter than 1024.",
+  "steps": [
+   "Generate a new 2048-bit RSA key under a new selector - in your mail service or with opendkim-genkey (example below).",
+   "Publish its record and switch signing to the new selector.",
+   "Delete the old record a couple of days later."
+  ]
+ },
+ "dns.dkim_testing": {
+  "title": "DKIM key is in test mode (t=y)",
+  "what": "The DKIM record at {host} has the t=y flag: the domain is testing DKIM.",
+  "risk": "Receivers treat a bad signature as no signature: DKIM does not protect against forgery.",
+  "steps": [
+   "Check that mail is signed and passes DKIM (the Authentication-Results header of a received message).",
+   "Remove t=y from the record."
+  ]
+ },
+ "dns.dkim_invalid": {
+  "title": "DKIM record is invalid",
+  "what": "The DKIM record at {host} cannot be parsed: no p= key, the key is not base64 or not an RSA or Ed25519 key (the reason is in \"What was found\").",
+  "risk": "Signatures with this selector fail: mail loses DKIM, and with DMARC p=reject and no SPF it is rejected.",
+  "steps": [
+   "Copy the record from the mail service again, without extra quotes and spaces.",
+   "Split a long record into 255-character strings inside one TXT record, not into several records."
+  ]
+ },
+ "dns.mta_sts_missing": {
+  "title": "MTA-STS is not configured",
+  "what": "The domain has MX records but no _mta-sts record: senders do not know that your mail is accepted only over TLS.",
+  "risk": "Without MTA-STS a sender delivers mail unencrypted if someone on the path strips STARTTLS, and does not check the MX certificate: mail can be intercepted.",
+  "steps": [
+   "Check that every MX has a valid certificate for its name.",
+   "Publish the policy at https://mta-sts.<domain>/.well-known/mta-sts.txt in testing mode and the _mta-sts and _smtp._tls records (example below).",
+   "After 2-4 weeks without errors in the TLS-RPT reports, switch the policy to enforce."
+  ]
+ },
+ "dns.mta_sts_invalid": {
+  "title": "MTA-STS record or policy is invalid",
+  "what": "The _mta-sts record or the policy file does not follow RFC 8461 (the reason is in \"What was found\").",
+  "risk": "Senders do not apply such a policy: there is no MTA-STS protection although it looks configured.",
+  "steps": [
+   "Keep one v=STSv1; id=<new id> record.",
+   "The policy file needs version: STSv1, mode, an mx line per MX and max_age in seconds (example below)."
+  ]
+ },
+ "dns.mta_sts_unavailable": {
+  "title": "MTA-STS policy is not available",
+  "what": "The _mta-sts record is published, but the policy cannot be fetched from {location} (the reason is in \"What was found\").",
+  "risk": "New senders do not get the policy and deliver mail without MTA-STS protection.",
+  "steps": [
+   "Point the name mta-sts.<domain> to a web server and issue a certificate for it.",
+   "Serve the file with status 200 and no redirect (example below)."
+  ],
+  "note": "The scanner requests only the policy file on this host and checks nothing else there."
+ },
+ "dns.mta_sts_not_enforced": {
+  "title": "MTA-STS policy is not enforced (testing or none)",
+  "what": "The MTA-STS policy is published in testing or none mode.",
+  "risk": "In testing mode senders only send reports and still deliver without TLS: there is no protection against interception.",
+  "steps": [
+   "Check in the TLS-RPT reports that TLS delivery works without errors.",
+   "Switch mode to enforce and change the id in the _mta-sts record."
+  ]
+ },
+ "dns.mta_sts_mx_mismatch": {
+  "title": "MTA-STS policy does not cover all MX servers",
+  "what": "Some MX hosts of the domain are not in the mx lines of the policy (the list is in \"What was found\").",
+  "risk": "In enforce mode senders do not deliver to such MX hosts: mail is delayed and lost. In testing mode there are only errors in the reports.",
+  "steps": [
+   "Add every MX as an mx line or a *.domain pattern (it covers one label on the left).",
+   "Change the id in the _mta-sts record so that senders fetch the policy again."
+  ]
+ },
+ "dns.mta_sts_max_age": {
+  "title": "MTA-STS policy max_age is too short",
+  "what": "Senders keep the enforce policy for less than a day.",
+  "risk": "The protection lasts only until the policy expires: on the next connection interception is possible again until the policy is fetched anew.",
+  "steps": [
+   "Set max_age to 604800 (a week) or more, better 31557600 (a year)."
+  ]
+ },
+ "dns.tlsrpt_missing": {
+  "title": "TLS-RPT record is missing",
+  "what": "MTA-STS is configured, but there is no _smtp._tls record telling senders where to send reports about TLS failures.",
+  "risk": "You will not know that senders cannot deliver over TLS (an expired MX certificate, a policy error) until mail starts getting lost.",
+  "steps": [
+   "Publish _smtp._tls TXT v=TLSRPTv1; rua=mailto:<address> (example below)."
+  ]
+ },
+ "dns.nomail_spoofable": {
+  "title": "Domain without mail can be used to send forged mail",
+  "what": "{host} has no MX (the domain receives no mail), but nothing forbids sending either: no SPF v=spf1 -all and no DMARC with p=quarantine or reject (its own or the parent domain's).",
+  "risk": "Receivers check SPF and DMARC for domains without mail too: anyone can send phishing in the name of the domain (for example the site) and it passes the checks.",
+  "steps": [
+   "Publish v=spf1 -all and _dmarc v=DMARC1; p=reject (example below).",
+   "Optionally add a null MX (MX 0 .) so that senders see at once that the domain receives no mail."
+  ]
+ },
+ "edge.admin": {
+  "title": "Device management interface is reachable from the internet",
+  "what": "The login to the management of a firewall, VPN gateway, router or virtualization host opens from the internet (FortiGate, PAN-OS, Cisco ASDM, SonicWall, Check Point Gaia, UserGate, MikroTik WebFig, VMware ESXi and vCenter, the Zimbra admin console, the Ivanti admin sign-in). \"What was found\" shows the device, its version if it is visible, and the signs it was recognized by. The scanner does not log in or guess passwords: it only opens stock pages.",
+  "risk": "Edge devices are the main target of mass attacks: management interface flaws (FortiOS CVE-2022-40684, PAN-OS CVE-2024-0012, ESXi and others) work before login and are exploited in the first days after disclosure. A management login on the internet is also a target for password guessing. A VPN portal and mail for users on the internet are normal, management is not.",
+  "steps": [
+   "Turn off management (HTTPS, SSH, Winbox) on the external interface of the device or allow it only from the admin addresses (examples below).",
+   "Manage the device from the admin network or over VPN, and ESXi and vCenter through a separate segment or a jump host.",
+   "Update the firmware to the latest release of its branch and check the admin login log and the account list for changes you did not make."
+  ]
+ },
+ "edge.eol": {
+  "title": "Mail server is out of vendor support",
+  "what": "A Microsoft Exchange server answers from the internet, and its build (from the X-OWA-Version header or the Outlook Web App static path) belongs to a version Microsoft no longer releases security updates for. Only Exchange Server SE is supported (build 15.2.2562 and newer); Exchange 2016 and 2019 are out of support since 14.10.2025.",
+  "risk": "Exchange servers on the internet are attacked massively (ProxyLogon, ProxyShell, ProxyNotShell). An end-of-life version no longer gets fixes, and new flaws stay open.",
+  "steps": [
+   "Move the mailboxes to Exchange Server SE (an in-place upgrade from Exchange 2019 CU14/CU15) or to Exchange Online and decommission the old server.",
+   "Until then publish OWA, ECP and EWS only over VPN or a reverse proxy with pre-authentication.",
+   "Check the server for signs of compromise (web shells in the OWA and ECP directories, unknown forwarding rules and mailboxes)."
+  ]
+ },
+ "edge.winbox": {
+  "title": "MikroTik management ports (Winbox, API) are reachable from the internet",
+  "what": "The address accepts connections on the Winbox port (8291) and there is a second MikroTik sign: the API (8728, 8729) or RouterOS on a web port of the same address. The scanner does not use the Winbox protocol: the finding is based on the open ports.",
+  "risk": "Winbox and the API give full control of the router. Old RouterOS versions gave out the user database without login (CVE-2018-14847), and such routers were taken over into botnets en masse; an open Winbox is also a target for password guessing.",
+  "steps": [
+   "Allow Winbox only from the admin network (/ip service set winbox address=...), turn off the API if it is not needed.",
+   "Drop ports 8291, 8728 and 8729 on the external interface with an /ip firewall filter rule (example below).",
+   "Update RouterOS and change the passwords of all router users."
+  ]
+ },
+ "edge.os_eol": {
+  "title": "Windows is out of vendor support",
+  "what": "The Windows version of the server is read from the network and belongs to a release Microsoft no longer releases security updates for: Windows Server 2003, 2008, 2008 R2, 2012 or 2012 R2 (over the network they cannot be told apart from the client Windows of the same version - XP, Vista, 7, 8, 8.1). The main source is the RDP handshake: the scanner starts the NLA sign-in, takes only the version and build number from the NTLM CHALLENGE answer and closes the connection without logging in or sending credentials (like nmap rdp-ntlm-info). If RDP does not give the version, the IIS version from the Server header or an error page is used - it ships with one Windows release only, but the header may come from a server behind a proxy or NAT, so such a finding is marked as likely. Windows 10/11 and Server 2016 and newer (version 10.0) give no finding.",
+  "risk": "An out-of-support release gets no more fixes: Server 2003 since 14.07.2015, 2008 and 2008 R2 since 14.01.2020 (paid ESU until 10.01.2023, on Azure until 09.01.2024), 2012 and 2012 R2 since 10.10.2023 (ESU until 13.10.2026). New flaws in RDP, SMB, the TCP/IP stack and IIS stay open, and old Windows servers on the internet are attacked massively (BlueKeep, CVE-2019-0708, in RDP of Windows 7, Server 2008 R2 and older).",
+  "steps": [
+   "Check the release on the server itself (command below) and move the services to a supported Windows Server - 2019, 2022 or 2025 (2016 is supported until 12.01.2027).",
+   "Until then take the server off the internet: close RDP and the other ports from outside and allow access only over VPN or an RD Gateway on a supported system.",
+   "Decommission the old server and check that the address no longer answers over RDP."
+  ]
+ },
+ "tls.ct_caa_mismatch": {
+  "title": "Certificate issued by a CA that the CAA record does not allow",
+  "what": "The name has a CAA record, and the Certificate Transparency logs have a valid certificate from a certificate authority that is not in it. Which CA, the certificate number on crt.sh and what CAA allows are in the \"What was found\" block. The data comes from the CT logs (crt.sh), the panel does not connect to the names themselves.",
+  "risk": "A CA must check CAA before it issues a certificate. So either the certificate was issued around your policy - it can be used to impersonate your site - or CAA changed later, and renewal at that CA fails: the service is left without a certificate.",
+  "steps": [
+   "Open the certificate on crt.sh by the number from \"What was found\" and find out who ordered it: hosting, CDN, a contractor, another department.",
+   "If the certificate is yours and you need this CA, add it to CAA (issue, issuewild for wildcard certificates), otherwise the next renewal fails.",
+   "If nobody ordered the certificate, ask the CA to revoke it (every CA has a form to report a problem certificate) and check how domain control could have been proven: DNS records, files on the site, the admin@ and hostmaster@ mailboxes.",
+   "If the certificate is left over from a previous CA and is no longer used, nothing needs to be done: the finding closes when it expires."
+  ],
+  "note": "The CA is identified by the organization of the certificate issuer. crt.sh does not show revocation: a revoked certificate stays in the finding until it expires."
+ },
+ "dns.mx_dangling": {
+  "title": "MX points to a domain that anyone can register",
+  "what": "An MX record of the domain points to a mail server in a domain that does not exist in DNS (NXDOMAIN): it is not registered, has expired or is not delegated. The record and the domain are in the \"What was found\" block.",
+  "risk": "Anyone can register that domain, run a mail server there and receive mail sent to your addresses: password resets, invoices, correspondence. A backup MX gets the mail when the main one is unavailable, the main one gets it right away.",
+  "steps": [
+   "Check the domain from \"What was found\" at the registrar (whois): whether it is free or on hold (clientHold).",
+   "Delete the MX record of that server or replace it with a working mail server.",
+   "If you still need the name, register its domain yourself first.",
+   "Check with the command below that every MX host has an address."
+  ]
+ },
+ "dns.mx_unresolvable": {
+  "title": "MX points to a name without an address",
+  "what": "An MX record points to a name that does not exist in DNS (NXDOMAIN) or has no A or AAAA record. The domain of that name exists, so nobody can take it, but mail cannot be delivered to such an MX. The record is in the \"What was found\" block.",
+  "risk": "Senders cannot deliver mail to this MX: delivery is delayed, and if no MX works at all, mail for the domain does not arrive. A name of an internal zone (.local, .lan) in MX is visible to the whole internet.",
+  "steps": [
+   "Point the MX record to an existing mail server name with an A or AAAA record.",
+   "If the server no longer accepts mail, delete the record; a domain without mail - null MX (MX 0 .).",
+   "Check with the command below that every MX host has an address."
+  ]
+ },
+ "dns.ns_dangling": {
+  "title": "NS points to a domain that anyone can register",
+  "what": "One of the NS servers of the zone is in a domain that does not exist in DNS (NXDOMAIN): it is not registered, has expired or is not delegated. The server and the domain are in the \"What was found\" block.",
+  "risk": "Anyone can register that domain, run a DNS server with that name and answer for your zone: change the addresses of the site and mail, prove control of the domain and get a certificate for it. Resolvers ask the NS servers in turn, so part of your users get those answers.",
+  "steps": [
+   "Remove the server from the NS records at the domain registrar (the delegation) and in the zone itself right away.",
+   "If you still need the name, register its domain yourself first.",
+   "Check with the command below that only your servers are left and each has an address."
+  ],
+  "note": "The panel sees the NS records the zone itself returns. The delegation at the registrar may differ - compare it in whois."
+ },
+ "dns.ns_unresolvable": {
+  "title": "NS points to a name without an address",
+  "what": "One of the NS servers of the zone is a name that does not exist in DNS (NXDOMAIN) or has no A or AAAA record. The name is in the \"What was found\" block.",
+  "risk": "Resolvers waste time on a server that does not exist: answers for the zone come slower, and when the other NS servers fail the zone is unavailable. If the name is in someone else's domain, its owner can create the name and answer for your zone.",
+  "steps": [
+   "Remove the server from the NS records at the registrar and in the zone, or fix its name.",
+   "Check with the command below that every NS host has an address."
+  ]
+ },
+ "dns.ns_lame": {
+  "title": "DNS server does not answer for the zone (lame delegation)",
+  "what": "A server from the NS records of the zone gives no authoritative answer to a query for the zone SOA: it is silent after three attempts, refuses (REFUSED, SERVFAIL) or answers without the authoritative flag. The server, its address and the answer are in the \"What was found\" block.",
+  "risk": "Resolvers ask this server too: answers for the zone take longer, some queries fail, and when the other NS servers fail the zone is unavailable. If someone else can create the zone on this server (cloud DNS hosting), they can answer for your domain.",
+  "steps": [
+   "Find out whether the server is needed: often it is the DNS of a previous hosting provider left in the delegation.",
+   "If it is not needed, remove it from the NS records at the registrar and in the zone.",
+   "If it is needed, configure the zone on it (a secondary server with zone transfers from the primary).",
+   "Check with the command below that every NS returns the zone SOA."
+  ],
+  "note": "The scanner asks the NS servers over IPv4 only and from its own network, and reports a server only when another NS of the zone answered. If the server answers everyone but the scanner (geo filter, rate limit), mark the finding as a false positive."
+ },
+ "storage.listing": {
+  "title": "Cloud storage bucket lists its files to anyone",
+  "what": "The site links to cloud storage (an S3 bucket, Yandex Object Storage, VK Cloud, Selectel, Timeweb, Google Cloud Storage, Azure, DigitalOcean Spaces or S3-compatible storage on the server itself), and it gives the list of its files to anyone without a key. The bucket address, how many names are on the first page, up to five names and the page with the link are in \"What was found\". The panel made one GET of the list and did not download any file.",
+  "risk": "The list shows every file of the bucket, including files the site never links: backups, exports, documents. Bots search for such buckets, and the listed files download without a key. The level is critical when the names show database dumps, backup archives, exports, .env or keys.",
+  "steps": [
+   "Deny the anonymous list: remove s3:ListBucket for everyone from the bucket policy and the public-read ACL, for Google Cloud Storage replace the allUsers objectViewer role with legacyObjectReader, for Azure set the container access level to blob or private.",
+   "If the site needs files by direct links, keep only file reads (s3:GetObject).",
+   "Move backups, dumps and exports out of the bucket; if they were already in the list, treat them as leaked and change the passwords and keys they contain.",
+   "Check with the command below that AccessDenied comes instead of the list."
+  ],
+  "note": "The file names in \"What was found\" come from the storage response: the panel did not open them. Buckets on other servers are only linked by the site: fix them in the cloud account where they live."
+ },
+ "storage.takeover": {
+  "title": "Site links to a cloud storage bucket that anyone can claim",
+  "what": "A page or a JavaScript file of the site links to a cloud storage bucket that does not exist: the provider answers NoSuchBucket, for Azure the account name is not in DNS. Bucket names are shared by all customers of the provider, and this name is free. The bucket address and where the link is are in \"What was found\".",
+  "risk": "Anyone can create a bucket with this name and serve their own files to visitors of the site. The level is high when the link loads a script or styles: foreign code runs on the site's pages (stolen sessions and passwords, changed content). Links to images and files are medium: changed content and downloads.",
+  "steps": [
+   "Find the link in the site code by the bucket name (templates, the front-end build, CMS settings).",
+   "If the bucket is no longer needed, remove the link and rebuild the site.",
+   "If it is needed, create the bucket with this name in your own account at the same provider right away and keep it.",
+   "Check with the command below that the provider no longer answers 404 NoSuchBucket."
+  ],
+  "note": "Names nobody can claim (reserved, and for Google Cloud Storage names with dots or the word google) are not reported."
+ },
+ "apidocs.docs": {
+  "title": "API documentation is reachable from the internet",
+  "what": "The API description (OpenAPI or Swagger) or its Swagger UI or ReDoc page opens without login. \"What was found\" shows where the specification is, how many paths and operations it has, how many operations change data and how many of them need no authorization according to the description, and internal server addresses from the description. The scanner only reads the document: API operations are not called, $ref links are not resolved.",
+  "risk": "A specification is a ready map of the API: an attacker does not have to guess addresses and goes straight for operations without authorization, admin methods and internal addresses. If the server really accepts such operations without login, data can be changed on behalf of others.",
+  "steps": [
+   "Turn off the documentation on the production server or close its paths on the proxy (examples below); give it to developers inside the network or after login.",
+   "For every operation without authorization check in the API itself that it answers 401 or 403 without login, and describe the security scheme in the document (securitySchemes and security).",
+   "Remove internal addresses and test stand names from servers."
+  ],
+  "note": "Documentation of a public API (for partners or customers) does not have to be closed: then mark the finding about the documentation itself as an accepted risk, but still check the operations without authorization."
+ },
+ "apidocs.graphql": {
+  "title": "GraphQL introspection is open",
+  "what": "The GraphQL server gives out its schema for an introspection query (__schema) without login. \"What was found\" shows the number of types, queries and mutations and examples of mutation names. The scanner sends one GET request that only reads the schema, no mutation is run.",
+  "risk": "The schema shows everything the API can do, internal fields and data-changing mutations included. It makes it easier to find queries for other users' objects and heavy nested queries that load the server.",
+  "steps": [
+   "Turn off introspection in production (examples below).",
+   "If outside developers need the schema, give it after login or publish it separately, without internal fields.",
+   "Check that mutations require authorization and check access to the object."
+  ]
+ },
+ "apidocs.actuator": {
+  "title": "Spring Boot Actuator endpoints are reachable from the internet",
+  "what": "The Spring Boot application gives out the list of Actuator endpoints (/actuator) without login, and the list has more than health and info. \"What was found\" shows the endpoints, for env - how many properties are visible and the names that look like secrets (the scanner does not store the values), for mappings - the number of routes. The scanner does not download heapdump.",
+  "risk": "env and configprops show settings with database passwords and keys, heapdump is a memory dump with sessions and secrets, and loggers, refresh, restart and shutdown change how the application works. An open Actuator is a common cause of leaked secrets and taken-over services.",
+  "steps": [
+   "Leave only health and info in management.endpoints.web.exposure.include (example below).",
+   "Move the other endpoints to a separate management port closed from the internet, or close the /actuator path on the proxy.",
+   "If env, configprops or heapdump were open, change the database passwords, keys and secrets from the application settings."
+  ]
+ },
+ "apidocs.debug": {
+  "title": "Debug mode is on on a production site",
+  "what": "The site runs in framework debug mode: for a missing address Django answers with a page that lists the URL patterns (\"DEBUG = True\"), Rails - with a Routing Error page with the route table. \"What was found\" shows the number of routes and examples. The scanner opens only one missing address.",
+  "risk": "In debug mode the site shows everyone the list of routes, and on errors - the traceback, pieces of code, settings and environment variables. It is a ready map of the application and a common source of leaked secrets.",
+  "steps": [
+   "Turn off debug mode (examples below) and restart the application.",
+   "Check that a missing address gives a normal 404 page.",
+   "If error pages could show settings, change SECRET_KEY, database passwords and keys."
+  ]
+ },
+ "wayback.backup": {
+  "title": "A backup or database dump from the web archive is still available on the site",
+  "what": "The address of the file was found in the web archive (Wayback Machine), and the site still serves it. The scanner asked for it once, read only the beginning and recognized it by content: an SQL, PostgreSQL or SQLite dump or a zip, gzip, tar or 7z archive. A similar answer to a random address of the same shape (a placeholder page instead of 404) is not a finding. \"What was found\" shows the format, how many bytes were read, the file size and since what year the address is in the archive.",
+  "risk": "Bots go through addresses from the web archive looking exactly for such files. A dump gives away the whole database: customer data, password hashes, tokens. A site archive gives the source code and settings with passwords to the database and services.",
+  "steps": [
+   "Delete the file from the web root and move the other backups out of it too; keep them outside the site.",
+   "Deny backups and dumps in the web server (examples below) so that the next copy does not become public.",
+   "Treat the contents as leaked: change the passwords and keys from the dump and the settings, and with personal data decide whether a notification is needed."
+  ],
+  "note": "The scanner does not download the whole file and does not store its contents: the finding has only the format and the size."
+ },
+ "wayback.secret": {
+  "title": "A file with settings, keys or source code from the web archive is still available on the site",
+  "what": "An address from the web archive still serves a file with secrets: .env, a private key, a configuration or a copy of source code (.php.bak, .inc), .htpasswd or .git and .svn metadata. Keys and tokens from old JavaScript files of the site that the site no longer loads but still serves also go here. \"What was found\" shows only the names of the variables and the key type, the values are not stored.",
+  "risk": "The file is already in a public archive, its address is known to everyone. Database passwords, API keys and private keys from it give access to the database, the cloud and mail, and the whole source code of the site is restored from .git.",
+  "steps": [
+   "Delete the file from the web root or deny it in the web server (examples below).",
+   "Change every password, key and token from the file: they are already public, even if the file is deleted.",
+   "For .git and .svn: deploy the site without the repository directory and check the history for secrets."
+  ],
+  "note": ".git metadata without passwords is worth closing too: the source code helps to look for vulnerabilities."
+ },
+ "wayback.debug": {
+  "title": "A log or service page from the web archive is still available on the site",
+  "what": "An address from the web archive still serves a log or a service page: phpinfo(), Adminer, phpMyAdmin, Apache server-status or server-info, ELMAH, trace.axd. The scanner recognizes the page by content and enters nothing on it. \"What was found\" shows the kind of page and how many log lines were read, the contents are not stored.",
+  "risk": "Logs and service pages expose server paths, versions and settings and database queries, and sometimes sessions, tokens and user data. Adminer and phpMyAdmin are a database login form to guess passwords against.",
+  "steps": [
+   "Delete the service page or the log from the web root; write logs outside the site.",
+   "If the page is needed, allow it only from the admin network (examples below).",
+   "If the log had sessions or tokens, end the sessions and change the tokens."
+  ],
+  "note": "nginx statistics (stub_status) expose little and are marked low."
+ },
+ "wayback.endpoint": {
+  "title": "An old admin page or API from the web archive still answers",
+  "what": "The address of an old admin page or API is in the web archive, the site no longer links to it, but it answers 200 and does not look like a placeholder. The scanner makes one GET: no forms are sent, there is no login and no guessing. CMS admin pages (wp-admin, bitrix/admin) are not here - separate checks cover them.",
+  "risk": "Forgotten admin pages and API versions are not updated or checked, while the address is still known. Old API versions often give out data without the checks the new version has.",
+  "steps": [
+   "Find out whether the address is needed; if not, remove it from the server or deny the path on the proxy (examples below).",
+   "If it is needed, allow it only from the admin network or after login and update it together with the main site.",
+   "For an old API check that it requires the same authorization as the new one."
+  ],
+  "note": "If the address answers on purpose (for example a public old API version for customers), mark the finding as an accepted risk."
+ },
+ "jsapi.open": {
+  "title": "The site API gives out data without login",
+  "what": "The front-end of the site names the paths of its API in its JavaScript files. The scanner takes these paths from the files the site crawl has already downloaded and makes one GET for each, without cookies, tokens, parameters and body. A finding is a path that answered 200 with JSON data; an SPA placeholder, an empty answer, an error and an answer similar to the answer to a random address are not findings. Paths with placeholders (${id}, :id), API documentation and action-like addresses (logout, delete, send) are never requested. \"What was found\" shows the number of records, the field names and the shape of the first record without values, and the JavaScript file that mentions the path.",
+  "risk": "API paths from the site code are the first thing collected: an endpoint left without login gives its data to anyone. If the answer has emails, phone numbers, passports or passwords and tokens, it is a leak of personal data or accounts.",
+  "steps": [
+   "Go through the list and decide which paths really have to be open without login (news, catalog) and which do not.",
+   "Require login for the rest in the application itself (examples below): a check on the proxy or in the front-end code does not protect the API.",
+   "If a path gave out personal data, passwords or tokens, treat it as a leak: change the secrets and decide whether a notification is needed."
+  ],
+  "note": "Info means the path gives out data without login, but no personal data or secrets are seen in it: often the API is open on purpose. Medium - personal data fields in several records, high - password, key and token fields with values."
+ },
+ "host.win_reboot_required": {
+  "title": "Restart required to apply Windows updates",
+  "what": "Windows reports that a restart is required after installing updates (Component Based Servicing or Windows Update). The current build is in \"What was found\".",
+  "risk": "A cumulative update takes effect only after the restart: until then the vulnerabilities it fixes stay open, and MSRC findings by build do not close.",
+  "steps": [
+   "Pick a maintenance window and restart the server (command below).",
+   "For a cluster node or a domain controller, restart the nodes one at a time.",
+   "After the restart wait for the next agent collection: the finding closes by itself and the build on the server card goes up."
+  ]
+ },
+ "host.win_smb1": {
+  "title": "SMBv1 is enabled",
+  "what": "The SMB 1.0 protocol is enabled on the server: file shares are reachable over the legacy protocol version.",
+  "risk": "WannaCry and NotPetya spread through SMBv1 (EternalBlue). The protocol has no protection against tampering and interception, Microsoft has advised against it since 2014.",
+  "steps": [
+   "Check that no very old clients use the server (Windows XP, Server 2003, old printers and NAS): they only speak SMBv1.",
+   "Disable SMBv1 on the server and remove the SMB 1.0/CIFS feature (commands below), then restart the server.",
+   "Wait for the next collection: the finding closes by itself."
+  ]
+ },
+ "host.win_rdp_no_nla": {
+  "title": "RDP accepts connections without Network Level Authentication",
+  "what": "Remote Desktop is on and Network Level Authentication (NLA) is off: the logon screen is reachable before the account is checked.",
+  "risk": "Without NLA anyone who reaches the RDP port gets a logon session: easier password guessing, attacks on RDP itself (BlueKeep and the like) and load on the server.",
+  "steps": [
+   "Turn NLA on (command below, or System Properties -> Remote -> Allow connections only from computers running Remote Desktop with NLA).",
+   "Restrict RDP with the firewall: only the admin network, a VPN or a Remote Desktop Gateway.",
+   "Wait for the next collection: the finding closes by itself."
+  ]
+ },
+ "host.win_firewall_off": {
+  "title": "Windows Firewall is off for a network profile",
+  "what": "Windows Firewall is off for at least one profile (Domain, Private or Public) while server services listen on all addresses. The profiles are in \"What was found\".",
+  "risk": "A profile without the firewall exposes every service on the network interface, including SMB, RDP and WinRM: they are reachable from the whole network that profile serves.",
+  "steps": [
+   "First allow the inbound ports you need (RDP from the admin network, application ports).",
+   "Turn the firewall on for every profile (command below) or with Group Policy.",
+   "Check that the applications are reachable and wait for the next collection: the finding closes by itself."
+  ]
+ }
+}

@@ -1,0 +1,88 @@
+/* Самопроверка: объект «эта панель» (SelfCheck.tsx) */
+.panel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.selfcheck-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  container: selfcheck / inline-size;
+}
+
+/* Имя компонента не рвется по буквам. В узкой карточке (боковая колонка объекта, телефон)
+   число пакетов и дата идут строкой ниже имени, справа - только когда места хватает обоим. */
+.selfcheck-row {
+  display: grid;
+  grid-template-columns: auto minmax(min-content, 1fr);
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.selfcheck-row:last-child {
+  border-bottom: 0;
+}
+
+.selfcheck-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* имя переносится только по пробелам, слово целиком: колонка не уже самого длинного слова */
+.selfcheck-main > b {
+  overflow-wrap: normal;
+}
+
+.selfcheck-nowrap {
+  white-space: nowrap;
+}
+
+.selfcheck-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-muted);
+}
+
+.selfcheck-dot.selfcheck-ok {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.selfcheck-state {
+  grid-column: 2;
+}
+
+.selfcheck-warn {
+  color: var(--warn);
+}
+
+.selfcheck-sub {
+  margin: 16px 0 4px;
+}
+
+@container selfcheck (min-width: 34rem) {
+  .selfcheck-row {
+    grid-template-columns: auto minmax(min-content, 1fr) auto;
+  }
+
+  .selfcheck-state {
+    grid-column: auto;
+    text-align: right;
+  }
+}
+
+/* плитка «Компоненты» в полосе под шапкой объекта панели: ссылка на карточку самопроверки */
+.asset-strip .strip-link { justify-self: start; text-align: start; }

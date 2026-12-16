@@ -1,0 +1,208 @@
+/* Иллюстрации состояний: цвета только из переменных темы. Линии и подложки - декор,
+   им достаточно быть заметными; текст EmptyState - обычные --text и --text-muted (>= 4.5:1). */
+.ill {
+  --ill-disc: color-mix(in srgb, var(--accent) 8%, var(--bg-card));
+  --ill-ring: var(--border-strong);
+  --ill-panel: color-mix(in srgb, var(--accent) 14%, var(--bg-card));
+  --ill-bar: color-mix(in srgb, var(--text-muted) 55%, var(--bg-card));
+  --ill-accent: var(--accent);
+  --ill-ok: var(--ok);
+  --ill-ok-soft: color-mix(in srgb, var(--ok) 16%, var(--bg-card));
+  --ill-cut: var(--bg-card);
+  --ill-warm: var(--sev-high);
+  --ill-spark: var(--sev-medium);
+  --ill-violet: #b49cf0;
+
+  display: block;
+  height: auto;
+  flex: none;
+  overflow: visible;
+}
+
+:root[data-theme='light'] .ill {
+  --ill-disc: color-mix(in srgb, var(--accent) 6%, var(--bg-card));
+  --ill-panel: color-mix(in srgb, var(--accent) 9%, var(--bg-card));
+  --ill-bar: color-mix(in srgb, var(--text-muted) 45%, var(--bg-card));
+  --ill-warm: #e27a2e;
+  --ill-spark: #d6a21e;
+  --ill-violet: #7a5fd0;
+}
+
+.ill-sm { width: 96px; }
+.ill-md { width: 150px; }
+.ill-lg { width: 230px; }
+
+.ill-disc { fill: var(--ill-disc); }
+.ill-ring { fill: none; stroke: var(--ill-ring); stroke-width: 1; }
+.ill-dash { stroke-dasharray: 4 6; }
+.ill-beam { fill: var(--ill-accent); opacity: 0.14; }
+.ill-beam-strong { opacity: 0.22; }
+.ill-panel { fill: var(--ill-panel); stroke: var(--ill-accent); stroke-width: 1.5; }
+.ill-panel-muted { stroke: var(--ill-bar); }
+.ill-bar { fill: none; stroke: var(--ill-bar); stroke-width: 3; stroke-linecap: round; }
+.ill-bar-dash { stroke-dasharray: 2 6; }
+.ill-bar-thin { stroke-width: 2; }
+.ill-led { fill: var(--ill-ok); }
+.ill-led-off { fill: none; stroke: var(--ill-bar); stroke-width: 1.5; }
+.ill-shield { fill: var(--ill-ok-soft); stroke: var(--ill-ok); stroke-width: 2; stroke-linejoin: round; }
+.ill-check { fill: none; stroke: var(--ill-ok); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ill-check-lg { stroke-width: 3; }
+.ill-spark { fill: none; stroke: var(--ill-spark); stroke-width: 2; stroke-linecap: round; }
+.ill-line-accent { fill: none; stroke: var(--ill-accent); stroke-width: 2; stroke-linecap: round; }
+.ill-handle { stroke-width: 3; }
+.ill-thin { stroke-width: 1.5; }
+.ill-lens { fill: var(--ill-cut); stroke: var(--ill-accent); stroke-width: 2.5; }
+.ill-cable { fill: none; stroke: var(--ill-accent); stroke-width: 2; stroke-linecap: round; }
+.ill-plug { fill: var(--ill-panel); stroke: var(--ill-accent); stroke-width: 1.5; }
+.ill-retry { fill: none; stroke: var(--ill-accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.8; }
+.ill-dot-warm { fill: var(--ill-warm); }
+.ill-dot-accent { fill: var(--ill-accent); }
+.ill-dot-violet { fill: var(--ill-violet); }
+
+/* развертка радара: один оборот за 5 с вокруг центра рисунка */
+.ill-sweep {
+  transform-box: view-box;
+  transform-origin: 75px 60px;
+  animation: ill-sweep 5s linear infinite;
+}
+
+@keyframes ill-sweep {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ill-sweep { animation: none; }
+}
+
+/* ---------- EmptyState ---------- */
+.es {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.75rem;
+  padding: 2.25rem 1.25rem;
+}
+
+.es-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 36rem;
+}
+
+.es .es-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.es .es-text {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.es-kicker {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.es-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.es-actions a.button {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.es-body > .progress {
+  width: min(100%, 16rem);
+  margin-top: 0.4rem;
+}
+
+.es-sm {
+  gap: 0.5rem;
+  padding: 1.25rem 0.75rem;
+}
+
+.es-sm .es-title {
+  font-size: 0.98rem;
+}
+
+.es-sm .es-text {
+  font-size: 0.85rem;
+}
+
+.es-sm .es-actions {
+  margin-top: 0.4rem;
+}
+
+/* баннер первых шагов: картинка слева, текст и действия справа; на телефоне - столбиком */
+.es-lg {
+  flex-direction: row;
+  text-align: left;
+  gap: 2rem;
+  padding: 1.75rem 2rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
+}
+
+.es-lg .es-body {
+  align-items: flex-start;
+  flex: 1;
+}
+
+.es-lg .es-title {
+  font-size: 1.45rem;
+}
+
+.es-lg .es-text {
+  font-size: 0.95rem;
+}
+
+.es-lg .es-actions {
+  justify-content: flex-start;
+}
+
+@media (max-width: 640px) {
+  .es-lg {
+    flex-direction: column;
+    text-align: center;
+    gap: 1rem;
+    padding: 1.5rem 1rem;
+  }
+
+  .es-lg .es-body,
+  .es-lg .es-actions {
+    align-items: center;
+    justify-content: center;
+  }
+
+  .es-lg .es-title {
+    font-size: 1.2rem;
+  }
+
+  .ill-lg { width: 180px; }
+  .ill-md { width: 128px; }
+}
+
+@media print {
+  .es .ill { display: none; }
+  .es { padding: 0.75rem 0; }
+}

@@ -1,0 +1,70 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kaskan-backend"
+version = "1.0.0"
+description = "Kaskan - backend of the self-hosted vulnerability and pentest panel"
+license = "BSD-3-Clause"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.120",
+    "uvicorn[standard]>=0.38",
+    "pydantic>=2.12",
+    "pydantic-settings>=2.11",
+    "sqlalchemy[asyncio]>=2.0.44",
+    "asyncpg>=0.30",
+    "alembic>=1.17",
+    "argon2-cffi>=25.1",
+    "cryptography>=46.0",
+    "packaging>=25.0",
+    "dnspython>=2.8",
+    "httpx>=0.28",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0",
+    "pytest-asyncio>=1.3",
+    "pytest-xdist>=3.8",
+    "httpx>=0.28",
+    "ruff>=0.14",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+output-format = "concise"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101", "B008", "UP040"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+known-third-party = ["alembic"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106"]
+"alembic/*" = ["E501"]
+# feeds - отдельный процесс, источники идут по очереди: синхронная работа с файлами допустима
+"app/feeds/*" = ["ASYNC230", "ASYNC240"]
+# каталог проверок - тексты: длинные строки и пути вроде /tmp в названиях
+"app/hardening/catalog.py" = ["E501", "S108"]
+# тексты задач по правилам находок (отчет и карточка объекта) - длинные строки
+"app/guides.py" = ["E501"]
+# задание для ИИ: тексты и команды проверки - длинные строки
+"app/reports/ai_brief.py" = ["E501"]
+# проверки монтирования /tmp и поля вида grub_password - не временные файлы и не пароли
+"app/hardening/host.py" = ["S105", "S108"]
+"tests/test_hardening.py" = ["S105", "S106", "S108"]
