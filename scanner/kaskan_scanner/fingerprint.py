@@ -26,14 +26,13 @@ Jetty или «2.4» без уверенности - не версия, и со�
 """
 
 import asyncio
-import json
 import re
 import secrets
 import ssl
 from urllib.parse import quote
 
 from kaskan_scanner.guard import Guard
-from kaskan_scanner.text import clean
+from kaskan_scanner.text import clean, json_loads
 
 CONNECT_TIMEOUT = 2.5
 GREETING_TIMEOUT = 2.0
@@ -189,7 +188,7 @@ def _json(body: str) -> dict | None:
     if not s.startswith("{"):
         return None
     try:
-        data = json.loads(s)
+        data = json_loads(s)
     except (ValueError, RecursionError):  # глубокая вложенность от цели - RecursionError, не ValueError
         return None
     return data if isinstance(data, dict) else None

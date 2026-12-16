@@ -21,6 +21,7 @@ from kaskan_scanner import (
     k8s,
     main,
     nucleisafe,
+    text,
     tools,
 )
 from kaskan_scanner.guard import Guard, Refused, ip_class
@@ -121,6 +122,15 @@ DEEP = "[" * 100_000 + "]" * 100_000
 def test_deep_json_does_not_raise():
     assert fingerprint._json("{" + '"a":' * 50_000 + "1" + "}" * 50_000) is None
     assert checks._body_json(b"HTTP/1.1 200 OK\r\n\r\n" + DEEP.encode()) is None
+
+
+def test_json_depth_limit_is_explicit():
+    """Предел задает код, а не стек машины: 200 уровней разбираются, 201 - нет, скобки в строках не считаются."""
+    ok = "[" * text.JSON_MAX_DEPTH + "]" * text.JSON_MAX_DEPTH
+    assert text.json_loads(ok) is not None
+    with pytest.raises(ValueError):
+        text.json_loads("[" + ok + "]")
+    assert text.json_loads('{"a": "' + "[" * 1000 + '"}') == {"a": "[" * 1000}
 
 
 def test_broken_certificate_does_not_raise():

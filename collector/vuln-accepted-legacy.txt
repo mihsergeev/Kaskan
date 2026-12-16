@@ -10,6 +10,7 @@ GO-2025-3503 net/http: proxy bypass with IPv6 zone IDs in NO_PROXY. The proxy co
 GO-2025-3563 net/http/internal: request smuggling via invalid chunked data. That is a server-side issue; the agent runs no HTTP server and talks to one panel over TLS.
 GO-2025-3750 syscall: O_CREATE|O_EXCL handled differently on Windows. The agent's state and lock files live in a directory only SYSTEM, Administrators and the service account can write.
 GO-2025-3751 net/http: sensitive headers not cleared on cross-origin redirect. No redirects are followed.
+GO-2025-3956 os/exec: LookPath may return a path relative to the current directory. The agent starts only absolute paths (the tools it finds itself, %SystemRoot%\System32), so PATH is not searched.
 GO-2025-4007 crypto/x509: quadratic name constraint checks. Reachable only from the panel's certificate chain: CPU use in one poll, no code execution.
 GO-2025-4008 crypto/tls: ALPN error contains attacker-controlled text. The error text goes only to the local log.
 GO-2025-4009 encoding/pem: quadratic parsing of invalid input. PEM is read only from the administrator's CA file in the agent config.

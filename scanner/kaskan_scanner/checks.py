@@ -13,7 +13,6 @@
 
 import asyncio
 import ipaddress
-import json
 import re
 import ssl
 from datetime import UTC, datetime, timedelta
@@ -21,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from kaskan_scanner import fingerprint
 from kaskan_scanner.findings import make
 from kaskan_scanner.guard import Guard, ip_class
-from kaskan_scanner.text import clean
+from kaskan_scanner.text import clean, json_loads
 
 TIMEOUT = 4.0
 
@@ -72,7 +71,7 @@ def _body_json(raw: bytes) -> dict | list | None:
     if not head.startswith(b"HTTP/") or b" 200 " not in head.split(b"\r\n", 1)[0]:
         return None
     try:
-        return json.loads(body.decode("utf-8", "replace"))
+        return json_loads(body.decode("utf-8", "replace"))
     except (ValueError, RecursionError):  # глубокая вложенность от цели - RecursionError, не ValueError
         return None
 
