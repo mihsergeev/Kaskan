@@ -11,6 +11,14 @@ $begin = $src.IndexOf("$rule ed25519")
 $end = if ($begin -ge 0) { $src.IndexOf($rule, $begin + $rule.Length) } else { -1 }
 if ($begin -lt 0 -or $end -le $begin) { throw 'install.ps1: ed25519 section not found' }
 . ([scriptblock]::Create($src.Substring($begin, $end - $begin)))
+# константы $BI, $EdP, $EdL, $EdD, $EdI задает Initialize-Modern в конце install.ps1: тот же вызов с точкой
+$initBegin = $src.IndexOf('function Initialize-Modern {')
+$initEnd = if ($initBegin -ge 0) { $src.IndexOf("`n}", $initBegin) } else { -1 }
+if ($initBegin -lt 0 -or $initEnd -le $initBegin) { throw 'install.ps1: Initialize-Modern not found' }
+. ([scriptblock]::Create($src.Substring($initBegin, $initEnd + 2 - $initBegin)))
+. Initialize-Modern
+# кэш базовой точки - в $Ctx.Base, как в установщике
+$Ctx = @{ Base = $null }
 
 function Get-Bytes([string]$Hex) {
     $b = New-Object byte[] ($Hex.Length / 2)
