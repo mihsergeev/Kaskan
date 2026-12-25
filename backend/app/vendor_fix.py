@@ -34,10 +34,11 @@ import unicodedata
 from datetime import datetime
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, select
+from sqlalchemy import false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import provenance
+from app.match.names import srpm_name
 from app.models import Finding, FindingEvent, HostPackage
 
 KIND = "vendor_fix"
@@ -126,8 +127,13 @@ async def _copies(db: AsyncSession, asset_id: int, location: str, sigs: dict[str
         rows = (await db.execute(
             select(HostPackage.name, HostPackage.version, HostPackage.source, HostPackage.integrity)
             .where(HostPackage.asset_id == asset_id, HostPackage.origin == "os", HostPackage.type == ptype,
-                   or_(HostPackage.source == rest, HostPackage.name == rest)))).all()
-        own = [r for r in rows if (r.source or r.name) == rest]
+                   or_(HostPackage.source == rest, HostPackage.name == rest,
+                       # rpm: агент пишет source с версией (SOURCERPM), место находки - имя SRPM без нее
+                       HostPackage.source.startswith(rest + "-", autoescape=True) if ptype == "rpm" else false()))
+        )).all()
+        src = (lambda r: srpm_name(r.source) if r.source else r.name) if ptype == "rpm" else \
+            (lambda r: r.source or r.name)
+        own = [r for r in rows if src(r) == rest]
         found = [{"package": r.name[:200], "version": r.version[:200], **_integrity(r.integrity, r.name, sigs)}
                  for r in (own or [r for r in rows if r.name == rest])]
     else:

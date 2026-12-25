@@ -26,8 +26,17 @@ DANGEROUS_CAPS = {"ALL", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "DAC_READ_SEAR
                   "NET_ADMIN"}
 SENSITIVE_HOSTPATHS = ("/", "/etc", "/root", "/var/run/docker.sock", "/run/containerd", "/var/lib/kubelet",
                        "/proc", "/sys", "/var/lib/docker", "/home", "/boot")
+# сокеты рантайма контейнеров: доступ к ним - root на узле, и readOnly это не меняет (подключиться к сокету
+# unix на смонтированном только на чтение томе можно)
+RUNTIME_SOCKET_DIRS = ("/var/run/docker", "/run/docker", "/var/run/containerd", "/run/containerd", "/var/run/crio",
+                       "/run/crio", "/var/run/podman", "/run/podman", "/run/k3s/containerd", "/var/run/cri-dockerd",
+                       "/run/cri-dockerd")
 # привязки по умолчанию, которые не являются ошибкой настройки
 DEFAULT_PUBLIC_ROLES = {"system:public-info-viewer", "system:basic-user", "system:discovery"}
+# группы, в которые входят все: анонимные запросы, любая учетка кластера, любая служебная учетка
+# (system:serviceaccounts:<ns> - любая учетка пространства имен, туда может попасть каждый, кто создает поды)
+ANONYMOUS_SUBJECTS = ("system:anonymous", "system:unauthenticated")
+EVERYONE_GROUPS = ("system:authenticated", "system:serviceaccounts")
 
 # Права роли только на чтение: те же у учетки, под которой ходит панель (RBAC_YAML),
 # и у помощника в кластере (app/k8s_push.py). Secrets и ConfigMaps в них нет.
@@ -176,6 +185,28 @@ def _system_subject(s: dict) -> bool:
     return name.startswith("system:") or (s.get("kind") == "Group" and name == "system:masters")
 
 
+def public_subject(s: dict) -> str:
+    """Чем субъект привязки открыт для всех: anonymous (без входа), everyone (любая учетка) или ""."""
+    name = str(s.get("name") or "")
+    if name in ANONYMOUS_SUBJECTS:
+        return "anonymous"
+    if s.get("kind") == "Group" and (name in EVERYONE_GROUPS or name.startswith("system:serviceaccounts:")):
+        return "everyone"
+    return ""
+
+
+def _hostpath(path: str) -> str:
+    """hostPath: socket (сокет рантайма или любой *.sock), sensitive (системный путь или внутри него) или ""."""
+    p = "/" + path.strip().strip("/")
+    # весь /run (/var/run) - это и сокеты рантайма в нем
+    if p.endswith(".sock") or p in ("/run", "/var/run") \
+            or any(p == d or p.startswith(d + "/") for d in RUNTIME_SOCKET_DIRS):
+        return "socket"
+    if p == "/" or any(p == d or p.startswith(d + "/") for d in SENSITIVE_HOSTPATHS if d != "/"):
+        return "sensitive"
+    return ""
+
+
 def _minor(git_version: str) -> str:
     m = re.match(r"^v?(\d+)\.(\d+)", git_version or "")
     return f"{m.group(1)}.{m.group(2)}" if m else ""
@@ -213,9 +244,9 @@ def findings(report: dict, eol_releases: list | None, today: date) -> list[dict]
         host_paths = [v for v in pod.get("volumes") or [] if v.get("host_path")]
         if host_paths:
             rw = [v for v in host_paths if not v.get("read_only")]
-            sensitive = any(str(v["host_path"]).rstrip("/") in SENSITIVE_HOSTPATHS or v["host_path"] == "/"
-                            for v in host_paths)
-            sev = "high" if rw or sensitive else "medium"
+            kinds = {_hostpath(str(v["host_path"])) for v in host_paths}
+            # сокет рантайма - critical и с readOnly; системный путь (и путь внутри него) - high и с readOnly
+            sev = "critical" if "socket" in kinds else "high" if rw or "sensitive" in kinds else "medium"
             out.append(_f("k8s.hostpath", "Pod mounts a hostPath volume", sev, loc,
                           evidence=f"{label}: " + "; ".join(f"{v['host_path']} ({'ro' if v.get('read_only') else 'rw'})"
                                                           for v in host_paths[:10]),
@@ -241,16 +272,29 @@ def findings(report: dict, eol_releases: list | None, today: date) -> list[dict]
                       evidence=f"namespace {ns}: pods run without any NetworkPolicy, all traffic is allowed",
                       remediation="Add a default-deny NetworkPolicy and allow only the needed traffic."))
 
-    # RBAC
+    # RBAC: роль, выданная всем (анонимным, любой учетке, любой служебной учетке), - и в ClusterRoleBinding,
+    # и в RoleBinding пространства имен
+    for kind, b in ([("crb", b) for b in report.get("cluster_role_bindings") or []]
+                    + [("rb", b) for b in report.get("role_bindings") or []]):
+        role = b.get("role")
+        if role in DEFAULT_PUBLIC_ROLES:
+            continue
+        public = [(s, w) for s in b.get("subjects") or [] if (w := public_subject(s))]
+        if not public:
+            continue
+        anon = any(w == "anonymous" for _, w in public)
+        where = "Cluster role" if kind == "crb" else f"Role in namespace {b.get('namespace') or '?'}"
+        whom = "anonymous users" if anon else "every authenticated user or service account"
+        loc = f"crb:{b.get('name')}" if kind == "crb" else f"rb:{b.get('namespace')}/{b.get('name')}"
+        out.append(_f("k8s.anonymous_access", f"{where} granted to {whom}", "critical", loc,
+                      evidence=f"{b.get('name')}: {b.get('role_kind') or 'ClusterRole'} {role} -> "
+                      + ", ".join(f"{s.get('kind')} {s.get('name')}" for s, _ in public),
+                      remediation="Remove the binding for system:anonymous, system:unauthenticated, "
+                                  "system:authenticated and system:serviceaccounts groups; bind the role to the "
+                                  "exact accounts that need it."))
     for b in report.get("cluster_role_bindings") or []:
         subjects = [s for s in b.get("subjects") or [] if not _system_subject(s)]
         role = b.get("role")
-        anon = [s for s in b.get("subjects") or [] if s.get("name") in ("system:anonymous", "system:unauthenticated")]
-        if anon and role not in DEFAULT_PUBLIC_ROLES:
-            out.append(_f("k8s.anonymous_access", "Cluster role granted to anonymous users", "critical",
-                          f"crb:{b.get('name')}", evidence=f"{b.get('name')}: {role} -> "
-                          + ", ".join(s.get("name") for s in anon),
-                          remediation="Remove bindings for system:anonymous and system:unauthenticated."))
         if role == "cluster-admin" and subjects:
             platform = all(s.get("namespace") in SYSTEM_NAMESPACES for s in subjects)
             out.append(_f("k8s.cluster_admin", "cluster-admin granted to an account", "low" if platform else "high",

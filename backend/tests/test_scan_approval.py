@@ -344,3 +344,29 @@ async def test_revoke_stops_running_active_scan(app, admin):
         # разрешения больше нет - стоп; объект b остается в области по ручному правилу - скан идет
         assert (await s.post(f"/internal/jobs/{jobs_[0]}/progress", json=beat)).json() == {"cancel": True}
         assert (await s.post(f"/internal/jobs/{jobs_[1]}/progress", json=beat)).json() == {"cancel": False}
+
+
+async def test_expired_verification_does_not_count(admin, factory, fake_dns):
+    """Регрессия: метка допуска (scope_hint) и снятие разрешения считали владение подтвержденным по одному
+    verified_method, без срока подтверждения (verify.VERIFY_TTL): после снятия разрешения объект с подтверждением
+    годичной давности оставался «verified», и идущий активный скан не останавливался, хотя запуск по нему уже
+    запрещен (jobs - через verify.is_verified)."""
+    import datetime as dt
+
+    from app import verify
+    from app.sessions import utcnow
+
+    fake_dns["old-proof.example.invalid"] = ["8.8.8.8"]
+    fake_dns["fresh-proof.example.invalid"] = ["8.8.4.4"]
+    old = await make_asset(admin, "site", "old-proof.example.invalid")
+    fresh = await make_asset(admin, "site", "fresh-proof.example.invalid")
+    async with factory() as db:
+        for aid, age in ((old["id"], verify.VERIFY_TTL + dt.timedelta(days=1)), (fresh["id"], dt.timedelta(days=1))):
+            a = await db.get(Asset, aid)
+            a.verified_method, a.verified_at = "dns", utcnow() - age
+        await db.commit()
+    r = await admin.delete(f"/api/assets/{old['id']}/scan-approval")
+    assert r.status_code == 200 and r.json()["scope_hint"] == "none"
+    assert (await admin.get(f"/api/assets/{old['id']}")).json()["scope_hint"] == "none"
+    r = await admin.delete(f"/api/assets/{fresh['id']}/scan-approval")
+    assert r.status_code == 200 and r.json()["scope_hint"] == "verified"

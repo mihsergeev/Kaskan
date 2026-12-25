@@ -65,13 +65,13 @@ def test_classify_debian_rpm_and_unknown():
            _pkg(name="linux-kbuild-6.1", source="linux", version="6.1.119-1")]
     s = kernels.classify({"host": {"kernel": {"release": "6.1.0-28-amd64"}}}, deb)
     assert s.old == {("deb:linux-signed-amd64", "6.1.106-3")} and s.old_builds == ["6.1.0-25"]
-    # RHEL: работающее ядро должно найтись среди пакетов, у Grype место пакета rpm - с версией
+    # RHEL: работающее ядро должно найтись среди пакетов, место пакета rpm - имя SRPM без версии
     rpm = [_pkg(type="rpm", name="kernel-core", version="5.14.0-362.8.1.el9_3", source="kernel-5.14.0-362.8.1.el9_3"),
            _pkg(type="rpm", name="kernel-core", version="5.14.0-427.13.1.el9_4",
                 source="kernel-5.14.0-427.13.1.el9_4"),
            _pkg(type="rpm", name="kernel-headers", version="5.14.0-427.13.1.el9_4")]
     s = kernels.classify({"host": {"kernel": {"release": "5.14.0-427.13.1.el9_4.x86_64"}}}, rpm)
-    assert ("rpm:kernel-core@5.14.0-362.8.1.el9_3", "5.14.0-362.8.1.el9_3") in s.old
+    assert ("rpm:kernel", "5.14.0-362.8.1.el9_3") in s.old
     assert s.old_builds == ["5.14.0-362.8.1.el9_3"]
     # без uname, со своим ядром без пакетов (WSL) и у SUSE - прежнее поведение
     assert kernels.classify({}, deb) is None

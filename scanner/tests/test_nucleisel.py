@@ -48,7 +48,8 @@ def test_nuclei_args_skip_tags_and_stats():
     assert tags == ["wordpress", "wp-plugin", "wp-theme", "wp", "woocommerce", "grafana"]
     assert "Host: www.example.invalid" in sel
     net = tools.nuclei_args(Path("/t"), Path("/o"), "network", None, Path("/tpl"))
-    assert "-stats" not in net and net.count("-etags") == 1
+    # итог -stats и журнал ошибок -elog - у всех прогонов: по ним видно, что прогон прошел не целиком
+    assert "-stats" in net and "-elog" in net and net.count("-etags") == 1
 
 
 def test_prod_hits_never_in_a_family_except_wordpress():

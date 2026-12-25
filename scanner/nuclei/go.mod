@@ -7,7 +7,7 @@ require (
 	github.com/antchfx/htmlquery v1.3.5
 	github.com/go-playground/validator/v10 v10.26.0
 	github.com/go-rod/rod v0.116.2
-	github.com/gobwas/ws v1.5.0
+	github.com/gobwas/ws v1.6.1
 	github.com/invopop/jsonschema v0.13.0
 	github.com/itchyny/gojq v0.12.17
 	github.com/json-iterator/go v1.1.12 // indirect
@@ -298,7 +298,7 @@ require (
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/moby/api v1.54.2 // indirect
 	github.com/moby/moby/client v0.4.1 // indirect
-	github.com/moby/sys/user v0.4.0 // indirect
+	github.com/moby/sys/user v0.4.1 // indirect
 	github.com/moby/term v0.5.2 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect

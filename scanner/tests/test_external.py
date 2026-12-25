@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 
-from kaskan_scanner import checks, ct, external, tools
+from kaskan_scanner import checks, ct, discovery, external, tools
 from kaskan_scanner.findings import make, mask
 from kaskan_scanner.guard import Guard
 
@@ -185,6 +185,27 @@ def test_http_checks():
     assert checks.plain_http_check("http://h:80", redirect, True) == []
     assert checks.plain_http_check("http://h:80", {"status": 200, "headers": {}}, True)[0]["rule_id"] == \
         "http.no_https_redirect"
+
+
+def test_clickjacking_not_judged_on_truncated_csp():
+    """Длинная CSP обрезается до CSP_LIMIT (discovery.parse_http): frame-ancestors в хвосте не виден, и
+    «нет защиты от встраивания» было бы ложной находкой (регрессия ревью)."""
+    policy = "default-src 'self'; img-src " + "https://img.example.invalid " * 60 + "; frame-ancestors 'none'"
+    raw = (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: " + policy.encode()
+           + b"\r\n\r\n<html></html>")
+    http = discovery.parse_http(raw)
+    assert http["csp_cut"] is True and "frame-ancestors" not in http["headers"]["content-security-policy"]
+    ids = {f["rule_id"] for f in checks.http_checks("https://h:443", http, tls=True)}
+    assert "http.clickjacking" not in ids
+    # короткая CSP без frame-ancestors - находка по-прежнему есть
+    short = discovery.parse_http(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                                 b"Content-Security-Policy: default-src 'self'\r\n\r\n<html></html>")
+    assert "csp_cut" not in short
+    assert "http.clickjacking" in {f["rule_id"] for f in checks.http_checks("https://h:443", short, tls=True)}
+    # две политики, вместе длиннее предела, - тоже обрезано
+    two = (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: default-src 'self'; img-src "
+           + b"a " * 300 + b"\r\nContent-Security-Policy: frame-ancestors 'none'; " + b"b " * 300 + b"\r\n\r\n")
+    assert discovery.parse_http(two)["csp_cut"] is True
 
 
 def _csp(headers: dict, status: int = 200, **http) -> list[tuple[str, str]]:

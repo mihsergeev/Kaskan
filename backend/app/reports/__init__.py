@@ -13,7 +13,9 @@
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import contextlib
+import weakref
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -45,6 +47,9 @@ from app.models import (
 from app.sessions import utcnow
 
 MAX_ASSETS = 500
+# выгрузка находок (CSV, JSON, SARIF) - не обрезается по отчетному пределу объектов: строк и так не больше
+# export.MAX_ROWS. Предел объектов - только против запроса с десятками тысяч параметров (IN по id)
+EXPORT_MAX_ASSETS = 20_000
 MAX_FINDINGS = 300
 MAX_PACKAGES = 30
 # строк уязвимостей пакетов на объект для списка «было -> станет» в задачах
@@ -660,6 +665,10 @@ async def scope_summary(db: AsyncSession, assets: list[Asset], now: datetime, in
     crit = {a.id: a.criticality for a in assets}
     since = _since(now)
     need_prev = any(a.created_at is not None and a.created_at <= since for a in assets)
+    # Транзакция основной сессии закрывается до параллельных запросов: иначе отчет держал бы одно
+    # соединение пула впустую, пока parallel берет еще PARALLEL. Пересчитанные оценки защищенности
+    # (asset_scores) при этом сохраняются - их и так сохраняет конец отчета.
+    await db.commit()
     got = await parallel(db, {
         "counts": lambda s: open_counts(s, ids, now, include_muted),
         "hist": lambda s: history_counts(s, ids, now, include_muted),
@@ -726,6 +735,24 @@ async def asset_fix_tasks(db: AsyncSession, groups: list[tk.Group]) -> tuple[dic
 
 # сколько запросов первой страницы идет одновременно (каждый своим соединением из пула)
 PARALLEL = 4
+# Сколько отчетов (файл, предпросмотр, задание для ИИ) считается одновременно. Каждый берет до PARALLEL
+# соединений: без предела дюжина одновременных GET /api/reports/html выбирала весь пул бэкенда, и
+# остальные запросы панели ждали соединения. Ожидающий отчет соединение не держит (heavy_report).
+REPORTS_PARALLEL = 2
+_report_gates: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+@contextlib.asynccontextmanager
+async def heavy_report(db: AsyncSession) -> AsyncIterator[None]:
+    """Место для тяжелого отчета. Транзакция сессии закрывается до ожидания: очередь отчетов не держит
+    соединений пула."""
+    await db.commit()
+    loop = asyncio.get_running_loop()
+    gate = _report_gates.get(loop)
+    if gate is None:
+        gate = _report_gates[loop] = asyncio.Semaphore(REPORTS_PARALLEL)
+    async with gate:
+        yield
 
 
 async def parallel(db: AsyncSession, jobs: dict[str, Callable[[AsyncSession], Awaitable[Any]] | None]) -> dict:
@@ -744,8 +771,11 @@ async def parallel(db: AsyncSession, jobs: dict[str, Callable[[AsyncSession], Aw
     return {k: dict(zip(todo, values, strict=True)).get(k) for k in jobs}
 
 
-async def resolve_scope(db: AsyncSession, scope: str, scope_id: int | None) -> tuple[list[Asset], str]:
-    q = select(Asset).order_by(Asset.name)
+async def resolve_scope(db: AsyncSession, scope: str, scope_id: int | None,
+                        limit: int = MAX_ASSETS + 1) -> tuple[list[Asset], str]:
+    """Объекты области (до limit, по имени) и ее название. Отчет берет MAX_ASSETS + 1, чтобы знать, что
+    область обрезана; выгрузка находок - свой предел (EXPORT_MAX_ASSETS)."""
+    q = select(Asset).order_by(Asset.name, Asset.id)
     if scope == "asset":
         a = await db.get(Asset, scope_id) if scope_id else None
         if a is None:
@@ -756,10 +786,10 @@ async def resolve_scope(db: AsyncSession, scope: str, scope_id: int | None) -> t
         if g is None:
             raise ScopeError("not_found")
         tree = asset_groups.subtree(g.id)
-        query = q.where(Asset.group_id.in_(select(tree.c.id))).limit(MAX_ASSETS + 1)
+        query = q.where(Asset.group_id.in_(select(tree.c.id))).limit(limit)
         return list((await db.scalars(query)).all()), g.name
     if scope == "all":
-        return list((await db.scalars(q.limit(MAX_ASSETS + 1))).all()), ""
+        return list((await db.scalars(q.limit(limit))).all()), ""
     raise ScopeError("bad_scope")
 
 
@@ -803,9 +833,13 @@ async def _package_items(db: AsyncSession, asset_id: int, now: datetime, include
     os_group = by_key.get("pkg:os")
     if os_group is not None and os_group.items:
         wanted = sorted({it.package for it in os_group.items})
+        # у rpm место находки - имя SRPM без версии (rpm:krb5), а агент пишет source с версией (krb5-1.21.1-1.el9):
+        # бинарные пакеты (krb5-libs) - по имени SRPM без версии и выпуска (names.srpm_name)
+        srpm = and_(HostPackage.type == "rpm",
+                    func.regexp_replace(HostPackage.source, r"-[^-]*[0-9][^-]*-[0-9][^-]*$", "").in_(wanted))
         bins = (await db.scalars(select(HostPackage.name).distinct().where(
             HostPackage.asset_id == asset_id, HostPackage.origin == "os",
-            or_(HostPackage.source.in_(wanted), HostPackage.name.in_(wanted)))
+            or_(HostPackage.source.in_(wanted), HostPackage.name.in_(wanted), srpm))
             .order_by(HostPackage.name).limit(MAX_UPGRADE_NAMES))).all()
         os_group.names = list(bins) or wanted[:MAX_UPGRADE_NAMES]
     kernel = by_key.get("pkg:kernel")
@@ -938,6 +972,11 @@ async def lang_keys(db: AsyncSession, asset_id: int, now: datetime,
 
 
 async def gather(db: AsyncSession, scope: str, scope_id: int | None, include_muted: bool = False) -> Report:
+    async with heavy_report(db):
+        return await _gather(db, scope, scope_id, include_muted)
+
+
+async def _gather(db: AsyncSession, scope: str, scope_id: int | None, include_muted: bool) -> Report:
     assets, title = await resolve_scope(db, scope, scope_id)
     truncated = len(assets) > MAX_ASSETS
     assets = assets[:MAX_ASSETS]
@@ -1045,6 +1084,11 @@ async def gather(db: AsyncSession, scope: str, scope_id: int | None, include_mut
 async def preview(db: AsyncSession, scope: str, scope_id: int | None, include_muted: bool = False,
                   lang: str = "ru") -> dict:
     """Цифры первой страницы отчета без сборки всего отчета: те же запросы и группировка, что в файле."""
+    async with heavy_report(db):
+        return await _preview(db, scope, scope_id, include_muted, lang)
+
+
+async def _preview(db: AsyncSession, scope: str, scope_id: int | None, include_muted: bool, lang: str) -> dict:
     from app.reports import html  # тексты первой страницы общие с файлом
 
     assets, title = await resolve_scope(db, scope, scope_id)

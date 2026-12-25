@@ -36,7 +36,7 @@ from urllib.parse import quote, urlsplit
 
 from kaskan_scanner import fingerprint
 from kaskan_scanner.findings import make
-from kaskan_scanner.guard import Guard
+from kaskan_scanner.guard import Guard, bracket
 from kaskan_scanner.text import clean
 
 SOURCE = "onec"
@@ -418,7 +418,7 @@ def cluster_findings(ip: str, items: list[dict], public: bool) -> list[dict]:
         return []
     shown = ", ".join(f"{p} ({CLUSTER_PORTS[p]})" for p in silent)
     rule, title, severity, description, remediation = RULES["cluster"]
-    return [make(SOURCE, rule, title, severity, f"{ip}:1541",
+    return [make(SOURCE, rule, title, severity, f"{bracket(ip)}:1541",
                  evidence=f"ports {shown} accept connections and answer neither a greeting, TLS nor HTTP; "
                           "the cluster protocol was not used",
                  description=description, remediation=remediation)]

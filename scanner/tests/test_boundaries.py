@@ -21,6 +21,7 @@ from kaskan_scanner import (
     k8s,
     main,
     nucleisafe,
+    panel_errors,
     text,
     tools,
 )
@@ -137,6 +138,36 @@ def test_broken_certificate_does_not_raise():
     info = discovery.cert_info(b"\x30\x82\x01\x00garbage")
     assert info == {"parse_error": "unparsable certificate: ValueError"}
     assert checks.cert_checks("https://192.0.2.10:443", info, False) == []
+
+
+def test_certificate_with_non_ascii_ia5_name_is_read():
+    """cryptography 51 не загружает сертификат с не-ASCII в IA5String имени (emailAddress у устройств): cert_info
+    отдавал parse_error, и проверки сертификата цели пропадали. Теперь читается копия с «?» вместо таких байтов."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "dev.example.invalid"),
+                      x509.NameAttribute(NameOID.EMAIL_ADDRESS, "adminXX@example.invalid")])
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(start).not_valid_after(start + timedelta(days=30))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("dev.example.invalid")]), critical=False)
+            .sign(key, hashes.SHA256()))
+    der = cert.public_bytes(serialization.Encoding.DER)
+    bad = der.replace(b"adminXX", "admin\u00e9".encode())  # «é» в UTF-8 - те же 2 байта: длины DER не меняются
+    assert bad != der and len(bad) == len(der)
+    info = discovery.cert_info(bad)
+    assert info["subject"] == info["issuer"] == "dev.example.invalid"
+    assert info["not_after"] == "2026-01-31T00:00:00+00:00"
+    assert info["san"] == ["dev.example.invalid"]
+    assert info["self_signed"] is True
+    # обрезанный DER копию не дает: cert_info вернет parse_error
+    assert discovery._ascii_ia5(bad[:-40] + b"\x16\x05ab") is None
 
 
 async def test_inspect_failure_stays_in_port_record(monkeypatch):
@@ -381,3 +412,50 @@ async def test_egress_check_reports_open(monkeypatch, caplog):
     await asyncio.sleep(0.05)
     task.cancel()
     assert any(r.levelname == "ERROR" and "egress firewall is not active" in r.getMessage() for r in caplog.records)
+
+
+async def test_egress_check_passing_again_resolves_panel_error(monkeypatch):
+    """Фаервол поставили после старта: следующая успешная самопроверка закрывает ошибку в журнале панели
+    (запись resolve с тем же действием), неуспешная - пишет ошибку, как раньше."""
+    sent: list[dict] = []
+
+    async def post(item: dict) -> int:
+        sent.append(item)
+        return 200
+
+    sender = panel_errors.install(post)
+    verdicts = iter(["open", "blocked"])
+
+    async def probe(ip, port):
+        return next(verdicts) if ip == egress.METADATA[0] else "unknown"
+
+    monkeypatch.setattr(egress, "probe", probe)
+    monkeypatch.setattr(egress, "default_gateway", lambda *_a: "172.18.0.1")
+    task = asyncio.create_task(egress.watch(interval=0.01))
+    try:
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            await sender.flush()
+            if len(sent) >= 2:
+                break
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        panel_errors.uninstall()
+    assert sent[0]["action"] == egress.ACTION and "egress firewall is not active" in sent[0]["message"]
+    assert sent[1] == {"resolve": True, "action": egress.ACTION}
+
+
+async def test_runner_posts_resolve_to_its_own_route():
+    calls: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.content or b"{}")))
+        return httpx.Response(200, json={"resolved": 1})
+
+    api = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://t")
+    runner_post = main.panel_error_post(api, "scan-1")
+    assert await runner_post({"resolve": True, "action": egress.ACTION}) == 200
+    assert await runner_post({"action": "x", "message": "boom", "detail": ""}) == 200
+    assert calls == [("/internal/panel-error/resolve", {"runner": "scan-1", "action": egress.ACTION}),
+                     ("/internal/panel-error", {"action": "x", "message": "boom", "detail": "", "runner": "scan-1"})]

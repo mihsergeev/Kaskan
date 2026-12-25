@@ -186,9 +186,12 @@ def parse_http(raw: bytes) -> dict:
     status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
     headers: dict[str, str] = {}
     cookies: list[dict] = []
+    csp_len = 0  # длина действующей CSP до обрезки до CSP_LIMIT
     for line in lines[1:]:
         name, sep, value = line.decode("latin-1", "replace").partition(":")
         name = name.strip().lower()
+        if sep and name == "content-security-policy" and value.strip():
+            csp_len += len(value.strip()) + (2 if csp_len else 0)
         if sep and name == "set-cookie" and len(cookies) < MAX_COOKIES:
             if (c := parse_cookie(value)) is not None:
                 cookies.append(c)
@@ -204,6 +207,8 @@ def parse_http(raw: bytes) -> dict:
     out = {"status": status, "headers": headers, "title": clean(m.group(1), 200) if m else ""}
     if cookies:
         out["cookies"] = cookies
+    if csp_len > CSP_LIMIT:  # хвост политики (frame-ancestors, script-src) не сохранен: по нему ничего не решаем
+        out["csp_cut"] = True
     return out
 
 
@@ -232,7 +237,51 @@ def cert_info(der: bytes | None) -> dict:
     try:
         return _cert_info(der)
     except Exception as exc:  # noqa: BLE001 - ValueError, x509.DuplicateExtension, UnsupportedGeneralNameType...
-        return {"parse_error": clean(f"unparsable certificate: {type(exc).__name__}", 120)}
+        error = exc
+    # cryptography >= 51 не загружает сертификат, где в имени IA5String (emailAddress, DC) с не-ASCII, а такие
+    # бывают у устройств. Читаем копию, где эти байты заменены на «?»: длины те же, подпись не проверяем.
+    fixed = _ascii_ia5(der) if isinstance(error, ValueError) and "IA5String" in str(error) else None
+    if fixed is not None and fixed != der:
+        try:
+            return _cert_info(fixed)
+        except Exception as exc:  # noqa: BLE001 - тот же разбор, что и выше
+            error = exc
+    return {"parse_error": clean(f"unparsable certificate: {type(error).__name__}", 120)}
+
+
+def _ascii_ia5(der: bytes) -> bytes | None:
+    """Копия DER, где в каждой IA5String (во вложенных SEQUENCE/SET, без заглядывания в OCTET STRING
+    расширений) байты >= 0x80 заменены на «?». None - структура DER не разбирается."""
+    buf = bytearray(der)
+
+    def walk(i: int, end: int, depth: int) -> None:
+        if depth > 32:
+            raise ValueError("too deep")
+        while i < end:
+            tag = buf[i]
+            if tag & 0x1F == 0x1F or i + 1 >= end:
+                raise ValueError("bad tag")
+            size, i = buf[i + 1], i + 2
+            if size & 0x80:
+                k = size & 0x7F
+                if not 0 < k <= 4 or i + k > end:
+                    raise ValueError("bad length")
+                size, i = int.from_bytes(buf[i:i + k]), i + k
+            if i + size > end:
+                raise ValueError("bad length")
+            if tag == 0x16:  # IA5String
+                for j in range(i, i + size):
+                    if buf[j] >= 0x80:
+                        buf[j] = 0x3F
+            elif tag & 0x20:  # составной: SEQUENCE, SET, [n] EXPLICIT
+                walk(i, i + size, depth + 1)
+            i += size
+
+    try:
+        walk(0, len(buf), 0)
+    except ValueError:
+        return None
+    return bytes(buf)
 
 
 def _cert_info(der: bytes) -> dict:

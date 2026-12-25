@@ -19,13 +19,19 @@ def test_guard_allows_only_job_targets():
 
 
 def test_guard_refuses_forbidden_even_if_listed():
-    for addr in ("127.0.0.1", "169.254.169.254", "::1", "0.0.0.1", "::ffff:127.0.0.1"):
+    for addr in ("127.0.0.1", "169.254.169.254", "::1", "0.0.0.1", "::ffff:127.0.0.1", "100.100.100.200",
+                 "192.0.0.192", "fd00:ec2::254", "2002:a9fe:a9fe::1"):
         with pytest.raises(Refused):
             Guard([addr]).check(addr)
 
 
 @pytest.mark.parametrize("addr,cls", [("127.0.0.1", "forbidden"), ("10.0.0.1", "private"), ("8.8.8.8", "public"),
-                                      ("fe80::1", "forbidden"), ("fd00::1", "private")])
+                                      ("fe80::1", "forbidden"), ("fd00::1", "private"),
+                                      # метаданные облаков вне 169.254/16 и через 6to4 (ревью сканера)
+                                      ("100.100.100.200", "forbidden"), ("192.0.0.192", "forbidden"),
+                                      ("fd00:ec2::254", "forbidden"), ("2002:a9fe:a9fe::", "forbidden"),
+                                      ("2002:a9fe:a9fe:1::5", "forbidden"), ("2002:7f00:1::", "forbidden"),
+                                      ("2002:c0a8:101::1", "private"), ("100.100.100.201", "private")])
 def test_ip_class_matches_backend(addr, cls):
     import ipaddress
     assert ip_class(ipaddress.ip_address(addr)) == cls

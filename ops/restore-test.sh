@@ -8,11 +8,14 @@
 # свежий) и сверяет версию миграций и число записей с рабочей базой. Рабочую
 # базу не трогает. Запускайте после настройки бэкапов и раз в месяц.
 set -euo pipefail
+# относительный путь к файлу - от каталога, откуда запустили, а не от каталога установки
+ARG=""
+[ $# -eq 0 ] || ARG=$(realpath -m -- "$1")
 cd "$(dirname "$0")/.."
 # shellcheck source=ops/backup-lib.sh
 . ops/backup-lib.sh
 
-FILE=${1:-$(newest)}
+FILE=${ARG:-$(newest)}
 [ -n "$FILE" ] && [ -f "$FILE" ] || die "нет файла бэкапа ${FILE:-в $BACKUP_DIR}"
 
 KEY=$(key_line)
@@ -25,14 +28,15 @@ trap 'docker rm -f -v "$TEST" >/dev/null 2>&1 || true' EXIT
 say "одноразовая база из $DB_IMAGE"
 docker run -d --name "$TEST" --network none -e POSTGRES_USER=kaskan -e POSTGRES_DB=kaskan \
 	-e POSTGRES_PASSWORD="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')" "$DB_IMAGE" >/dev/null
+# по TCP: пока образ после initdb выполняет свои скрипты, временный сервер слушает только сокет,
+# и pg_isready через сокет ответил бы раньше, чем сервер перезапустится в рабочем виде
 for _ in $(seq 1 60); do
-	if docker exec "$TEST" pg_isready -U kaskan -d kaskan >/dev/null 2>&1; then
+	if docker exec "$TEST" pg_isready -h 127.0.0.1 -U kaskan -d kaskan >/dev/null 2>&1; then
 		break
 	fi
 	sleep 1
 done
-docker exec "$TEST" pg_isready -U kaskan -d kaskan >/dev/null || die "одноразовая база не поднялась"
-sleep 2 # первый запуск образа перезапускает сервер после initdb
+docker exec "$TEST" pg_isready -h 127.0.0.1 -U kaskan -d kaskan >/dev/null || die "одноразовая база не поднялась"
 
 say "восстанавливаю $FILE"
 { printf '%s\n' "$KEY"; cat "$FILE"; } | crypt open |
@@ -42,8 +46,13 @@ q() { docker exec "$1" sh -c "psql -U \"\${POSTGRES_USER:-kaskan}\" -d \"\${POST
 fail=0
 check() { # имя, восстановлено, рабочее, допуск
 	printf '  %-18s бэкап %-8s сейчас %s\n' "$1" "$2" "$3" >&2
-	if [ "$2" -gt "$3" ] || [ "$2" -lt $(($3 - $3 / 10 - $4)) ]; then
+	# бэкап старше рабочей базы: записей в нем обычно меньше (добавились после бэкапа). Меньше
+	# допуска (10% и еще $4) - бэкап неполный. Больше - тоже бывает (после бэкапа удаляли объекты,
+	# сработала чистка по срокам хранения), это не ошибка восстановления, только заметка.
+	if [ "$2" -lt $(($3 - $3 / 10 - $4)) ]; then
 		fail=1
+	elif [ "$2" -gt $(($3 + $3 / 10 + $4)) ]; then
+		say "$1: в бэкапе записей больше, чем сейчас: после бэкапа их удаляли?"
 	fi
 }
 RV=$(q "$TEST" "select version_num from alembic_version")
@@ -54,5 +63,5 @@ for t in users assets findings; do
 	check "$t" "$(q "$TEST" "select count(*) from $t")" "$(q "$DB" "select count(*) from $t")" 2
 done
 [ "$(q "$TEST" "select count(*) from users")" -ge 1 ] || die "в восстановленной базе нет пользователей"
-[ "$fail" = 0 ] || die "число записей в бэкапе сильно отличается от рабочей базы"
+[ "$fail" = 0 ] || die "в бэкапе намного меньше записей, чем в рабочей базе: бэкап неполный?"
 say "проверка восстановления прошла: $FILE"

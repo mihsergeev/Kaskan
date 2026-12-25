@@ -382,6 +382,36 @@ func TestUpdateRejectsBadSHA(t *testing.T) {
 	if _, err := os.Stat(u.bin() + ".new"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(".new left behind")
 	}
+	// сборка распаковывается потоком во временный файл: при отказе от него ничего не остается
+	assertNoTempFiles(t, u.dir)
+	// той же длины, но другие байты: размер сошелся, SHA-256 - нет
+	same := makeRelease(key, "0.13.0", "2026-11-24T10:00:00Z", "", []byte("#!/bin/sh\necho 0.13.9\n"), nil)
+	rel.gz = same.gz
+	panel.set(rel)
+	if _, err := u.run(context.Background(), true); err == nil || !strings.Contains(err.Error(), "SHA-256 does not match") {
+		t.Fatalf("same-size foreign binary: %v", err)
+	}
+	// не gzip
+	rel.gz = []byte("not a gzip stream")
+	panel.set(rel)
+	if _, err := u.run(context.Background(), true); err == nil || !strings.Contains(err.Error(), "not gzip") {
+		t.Fatalf("not gzip: %v", err)
+	}
+	if readFile(t, u.bin()) != string(fakeBinary("0.12.0")) || svc.restarts != 0 {
+		t.Fatal("binary changed")
+	}
+	if _, err := os.Stat(u.bin() + ".new"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(".new left behind")
+	}
+	assertNoTempFiles(t, u.dir)
+}
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(dir, "*.tmp-*"))
+	if err != nil || len(left) > 0 {
+		t.Fatalf("temporary files left behind: %v %v", left, err)
+	}
 }
 
 func TestUpdateRejectsBrokenBuildAndStaleRelease(t *testing.T) {

@@ -97,7 +97,7 @@ The collector only reads and accepts no commands from the panel. An administrato
 {figure:connect}
 1. **Method** - agent, SSH account or one-time run.
 2. **Install** - verified from the release or quick from the panel.
-3. **Command** - run on the server as root, the token is single-use.
+3. **Command** - run on the server as root, the token is single-use. The panel script asks for the token after it starts.
 4. **Waiting** - the dialog shows when the server connects.
 
 #### Three ways
@@ -123,7 +123,7 @@ The collector only reads and accepts no commands from the panel. An administrato
 #### How the install goes
 
 1. The panel gives a command. An administrator runs it on the server as root (or with sudo).
-2. The token in the command is single-use and valid for a limited time.
+2. The panel script command contains no token: it asks for the token and does not show the input, so the token does not end up in the shell history. The token is single-use and valid for a limited time. A command with the token inside (for running from a script) is below it.
 3. The script verifies the signature of the collector build.
 4. The dialog shows when the server connects.
 
@@ -337,7 +337,9 @@ The helper reads the API read-only (pods, nodes, RBAC, network policies) and sen
 | init container | downloads the agent build from the panel and checks its signature with release keys built into the manifest |
 
 > [!TIP]
-> To update the helper: `kubectl -n kaskan rollout restart deployment/kaskan-agent`. The new pod takes the latest signed build. It never installs an older one.
+> To update the helper: `kubectl -n kaskan rollout restart deployment/kaskan-agent`. The new pod takes the latest signed build. It does not install a build older than the threshold in the manifest.
+
+Rollback protection of the helper is weaker than that of the server agent. The init container does not install a build older than the one the panel had when it issued the manifest, or older than `min_version` of the signed manifest. The pod does not keep the version it has reached: an emptyDir lives no longer than the pod. So the threshold does not grow after updates. To raise it, disconnect the helper and connect it again with a new manifest.
 
 <details>
 <summary>More: token, address and status</summary>
@@ -1762,7 +1764,7 @@ How to download reports from a script and stop a build with vulnerabilities.
 
 {cards}
 - {icon:terminal} **API link** - a ready curl command
-- {icon:shieldCheck} **CI check** - 200, 409 or 202
+- {icon:shieldCheck} **CI check** - 200, 409, 202 or 502
 
 #### API link
 
@@ -1770,13 +1772,14 @@ How to download reports from a script and stop a build with vulnerabilities.
 
 #### Build check in CI
 
-A build sends an image SBOM (CycloneDX or SPDX in JSON), and the panel answers:
+A build sends an image SBOM (CycloneDX or SPDX in JSON), and the panel answers (`curl --fail-with-body` fails the step on any code but 200 and 202):
 
 | Response | Meaning |
 |---|---|
 | {badge:ok 200} | OK to deploy |
 | {badge:critical 409} | stop: there are vulnerabilities of the set priority |
 | {badge:muted 202} | still checking |
+| {badge:high 502} | could not check: Grype or Trivy failed and the other engine found nothing of the set priority. No verdict is given on incomplete data and the build does not pass (the answer has `error` and a partial `result`) |
 
 A token with the "CI" permission is required. The ready command is in the **Integrations** block.
 
@@ -2048,8 +2051,8 @@ The database, the matcher and the links between services have no way out at all.
 root sets them up from the install directory:
 
 1. `ops/egress-firewall.sh --check` - what will be closed, which resolvers and Docker networks were found.
-2. Put the internal networks you scan or send notifications to into `/etc/kaskan/egress-allow.conf`, one network per line: `scanner 10.20.30.0/24`, `notifier 10.0.0.25/32`. The file is owned by root.
-3. `ops/egress-firewall.sh --install` - the script is copied to `/usr/local/sbin`, the `kaskan-egress-firewall.service` unit applies the rules before Docker starts and again after every Docker start.
+2. Put the internal networks you scan or send notifications to into `/etc/kaskan/egress-allow.conf`, one network per line: `scanner 10.20.30.0/24`, `notifier 10.0.0.25/32`. The file is owned by root. These lines open forwarding from the containers only: the panel host itself stays closed even if its address is inside the network. A service on the host itself (a published port, a local SMTP server) needs a separate line with the `<role>-host` role: `scanner-host 10.20.30.5/32`.
+3. `ops/egress-firewall.sh --install` - the script is copied to `/usr/local/sbin`, the `kaskan-egress-firewall.service` unit applies the rules before Docker starts and again after every Docker start. Run it again after every panel upgrade: the unit and the timer run that copy, and `--check` exits with code 4 while it is outdated.
 4. After editing the file: `systemctl restart kaskan-egress-firewall`.
 
 #### What is closed after that

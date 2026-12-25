@@ -196,6 +196,26 @@ def test_legacy_pending_reboot_keeps_earlier_updates():
     assert service._windows_digest(rep) != before
 
 
+def test_boot_day_uses_clamped_snapshot_time():
+    """Регрессия: день загрузки считался от report.collected_at как прислал агент; панель при приеме прижимает время
+    снимка (не из будущего), а boot_day - нет: часы сервера на год вперед - загрузка «в будущем», и KB, поставленные
+    до настоящей загрузки, при ожидании перезагрузки переставали работать (или наоборот)."""
+    rep = {"collected_at": "2027-12-01T10:00:00+00:00", "host": {"uptime_s": 29 * 86400 + 3600}}
+    assert msrc.boot_day(rep) == date(2027, 11, 2)
+    clamped = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    assert msrc.boot_day(rep, clamped) == date(2026, 11, 2)
+    # снимок без времени от агента: время снимка все равно есть
+    assert msrc.boot_day({"host": {"uptime_s": 86400}}, clamped) == date(2026, 11, 30)
+    # и отпечаток входа сопоставления, и сам сервер (host_of) - по тому же времени
+    rep = win_report(hotfixes=[{"id": "KB5123066", "installed_on": "2026-10-01"},
+                               {"id": "KB5126836", "installed_on": "2026-11-20"}])
+    rep["host"]["reboot_required"], rep["collected_at"] = True, "2027-12-01T10:00:00+00:00"
+    rep["host"]["uptime_s"] = 29 * 86400 + 3600
+    host_, _ = msrc.host_of(rep, clamped)
+    assert host_.boot_day == date(2026, 11, 2) and msrc.working_kbs(host_) == {"KB5123066"}
+    assert service._windows_digest(rep, clamped) != service._windows_digest(rep)
+
+
 def test_legacy_kernel_only_is_review():
     fx = fixes(S2012R2)
     # ядро октября, а KB в списке нет: находки остаются, но на разборе
@@ -400,7 +420,8 @@ def test_installer_parses_in_powershell2():
     assert "System.Numerics" in modern and "Add-Type" not in rest and "[Net.SecurityProtocolType]::Tls12" not in rest
     # токен из команды панели убирается из сессии до любых проверок, история чистится в finally
     assert text.index("Remove-Item Env:\\KASKAN_TOKEN") < text.index("function Get-WinKind")
-    assert "} finally {\n    Clear-TokenHistory $Ctx.EnvToken" in text
+    # история чистится и от токена из -Token, набранного руками (раньше - только от KASKAN_TOKEN)
+    assert "} finally {\n    Clear-TokenHistory @($Ctx.EnvToken, $Token)" in text
 
 
 def test_windows_install_command():

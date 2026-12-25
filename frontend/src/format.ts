@@ -24,6 +24,12 @@ export function fmtDay(iso: string | null | undefined, lang: Lang): string {
     : { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
+/** Локальная дата для <input type="date">: 2026-12-25 (min, value). */
+export function inputDay(d: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 type Tr = (s: string, p?: Record<string, string | number>) => string
 
 /** Ключ перевода по числу: [«{n} контейнер», «{n} контейнера», «{n} контейнеров»]. В английском - 1 или много. */

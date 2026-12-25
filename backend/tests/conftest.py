@@ -74,6 +74,9 @@ async def app(migrated):
     from app.main import create_app
 
     application = create_app()
+    # установка уже работает (есть администратор): новая без паролей ролей сервисов не стартует
+    # (app/dbroles.py), а тесты идут без них, как установка до 0.11
+    await ensure_admin(application.state.session_factory, get_settings())
     async with application.router.lifespan_context(application):
         # журнал ошибок из лога тесты подключают сами (test_panel_errors.py): иначе каждый
         # намеренный log.exception в тестах писал бы в базу в фоне
@@ -98,7 +101,7 @@ async def clean(request):
         await db.execute(text(
             "TRUNCATE users, sessions, audit_log, finding_events, findings, jobs, schedules, assets, asset_groups, "
             "vulns, osv_advisories, osv_affected, ubuntu_vex, msrc_fixes, eol_products, feed_state, go_revisions, "
-            "scope_rules, app_settings, panel_errors, alerts, probe_nodes, wayback_cache "
+            "scope_rules, app_settings, panel_errors, alerts, probe_nodes, wayback_cache, domain_status "
             "RESTART IDENTITY CASCADE"
         ))
         await db.commit()
@@ -191,7 +194,12 @@ def scanner_client(app) -> httpx.AsyncClient:
 
 
 async def make_asset(c, kind="host", target="192.0.2.10", name=None, **extra):
-    r = await c.post("/api/assets", json={"name": name or target, "kind": kind, "target": target, **extra})
+    body = {"name": name or target, "kind": kind, "target": target, **extra}
+    r = await c.post("/api/assets", json=body)
+    if r.status_code == 403 and r.json().get("detail") == "elevation_required":
+        # объект админа одобряется сразу, а одобрение - с подтверждением пароля (как в интерфейсе)
+        await elevate(c)
+        r = await c.post("/api/assets", json=body)
     assert r.status_code == 201, r.text
     return r.json()
 

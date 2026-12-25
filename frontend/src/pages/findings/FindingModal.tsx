@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { getFinding, setFindingStatus, type FindingDetail, type Me } from '../../api'
 import { errorText } from '../../errors'
-import { fmtDate } from '../../format'
+import { fmtDate, inputDay } from '../../format'
 import { useI18n } from '../../i18n'
 import {
   ENGINE_LABEL, FINDING_STATUS_LABEL, PRIORITY_CLASS, PRIORITY_HINT, SEVERITY_LABEL, SOURCE_LABEL, findingText, isOldKernel, isPackageSource,
@@ -70,6 +70,7 @@ export function FindingModal({ id, me, onClose, onChanged }: {
   const [applied, setApplied] = useState<number | null>(null)
   const [note, setNote] = useState('')
   const [until, setUntil] = useState('')
+  const [busy, setBusy] = useState(false)
   const [vuln, setVuln] = useState<string | null>(null)
   const [open, setOpen] = useState<Section | '' | null>(null)
   // та же проблема на другом объекте открывается в этой же карточке (блок «На других объектах»)
@@ -90,7 +91,14 @@ export function FindingModal({ id, me, onClose, onChanged }: {
 
   async function change(status: 'open' | 'accepted' | 'false_positive', e?: FormEvent) {
     e?.preventDefault()
+    if (busy) return
+    // одни пробелы - не причина: бэкенд отклонил бы их как note_required
+    if (status === 'false_positive' && !note.trim()) {
+      setError(t('Напишите, почему это ложное срабатывание'))
+      return
+    }
     setError(null)
+    setBusy(true)
     try {
       const untilIso = status === 'accepted' && until ? new Date(`${until}T23:59:59`).toISOString() : null
       setF(await setFindingStatus(cur, status, note.trim(), untilIso))
@@ -100,6 +108,8 @@ export function FindingModal({ id, me, onClose, onChanged }: {
       onChanged()
     } catch (err) {
       setError(errorText(err, t))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -116,7 +126,7 @@ export function FindingModal({ id, me, onClose, onChanged }: {
   if (!f) {
     return (
       <Modal title={t('Находка')} onClose={onClose} wide>
-        {error ? <p className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}
+        {error ? <p role="alert" className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}
       </Modal>
     )
   }
@@ -320,7 +330,7 @@ export function FindingModal({ id, me, onClose, onChanged }: {
         })}
       </div>
 
-      {error && <p className="form-error fm-pad">{error}</p>}
+      {error && <p role="alert" className="form-error fm-pad">{error}</p>}
       {canEdit && mode === 'vendor_fix' && (
         <VendorFixForm f={f} onCancel={() => setMode(null)} onDone={(next, n) => {
           setF(next)
@@ -339,12 +349,12 @@ export function FindingModal({ id, me, onClose, onChanged }: {
           {mode === 'accepted' && (
             <label>
               {t('До какой даты (пусто - бессрочно)')}
-              <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} />
+              <input type="date" value={until} min={inputDay()} onChange={(e) => setUntil(e.target.value)} />
             </label>
           )}
           <div className="actions">
             <button type="button" className="ghost" onClick={() => setMode(null)}>{t('Отмена')}</button>
-            <button type="submit">{t('Сохранить')}</button>
+            <button type="submit" disabled={busy}>{busy ? t('Сохранение…') : t('Сохранить')}</button>
           </div>
         </form>
       )}
@@ -361,10 +371,10 @@ export function FindingModal({ id, me, onClose, onChanged }: {
             <button className="ghost" onClick={() => setMode('vendor_fix')}>{t('Исправлено поставщиком')}</button>
           )}
           {canEdit && !mode && (f.status === 'accepted' || f.status === 'false_positive') && (
-            <button className="ghost" onClick={() => change('open')}>{t('Снова открыть')}</button>
+            <button className="ghost" disabled={busy} onClick={() => change('open')}>{t('Снова открыть')}</button>
           )}
           {canEdit && !mode && byVendor && (
-            <button className="ghost" onClick={() => change('open')}>{t('Снять решение')}</button>
+            <button className="ghost" disabled={busy} onClick={() => change('open')}>{t('Снять решение')}</button>
           )}
         </div>
         <button onClick={onClose}>{t('Закрыть')}</button>

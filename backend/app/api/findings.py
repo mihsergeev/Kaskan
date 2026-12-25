@@ -203,6 +203,24 @@ async def get_finding(finding_id: int, _: AuthDep, db: DbDep) -> FindingDetailOu
     return await _detail(db, finding_id)
 
 
+def status_change_allowed(f: Finding, new: str) -> bool:
+    """Решения человека. Открытую - принять риск или отметить ложной. Принятую или ложную - открыть снова
+    или сменить решение (в том числе срок и причину). Исправленную (решил скан) - только отметить заранее:
+    вернется - останется принятой или ложной; «снова открыть» ее нельзя, это решает следующий скан.
+    «Не затронуто» решением «исправлено поставщиком» (решение человека) - открыть снова или сменить
+    решение; «не затронуто» по VEX или решению Ubuntu ставит и снимает matcher - человеку не менять:
+    его решение тут же перезаписал бы следующий прогон."""
+    if f.status == "open":
+        return new in ("accepted", "false_positive")
+    if f.status in ("accepted", "false_positive"):
+        return new in ("open", "accepted", "false_positive")
+    if f.status == "fixed":
+        return new in ("accepted", "false_positive")
+    if f.status == findings.NOT_AFFECTED:
+        return f.decision is not None
+    return False
+
+
 @router.post("/{finding_id}/status", response_model=FindingDetailOut)
 async def change_status(finding_id: int, body: FindingStatusIn, request: Request, auth: OperatorDep,
                         db: DbDep) -> FindingDetailOut:
@@ -215,6 +233,8 @@ async def change_status(finding_id: int, body: FindingStatusIn, request: Request
         raise errors.fail(errors.NOTE_REQUIRED)
     if body.status == "accepted" and body.accepted_until is not None and body.accepted_until <= utcnow():
         raise errors.fail(errors.BAD_DATE)
+    if not status_change_allowed(f, body.status):
+        raise errors.fail(errors.CONFLICT, status.HTTP_409_CONFLICT, f"{f.status}->{body.status}")
     await findings.set_status(db, f, body.status, auth.user.username, body.note.strip(), body.accepted_until)
     await db.commit()
     await audit.record(db, auth.user.username, "finding_status", f"#{f.id}", f"{body.status}: {body.note[:200]}",

@@ -98,6 +98,10 @@ def test_csv_quotes_every_field():
     assert next(csv.reader(io.StringIO(lines[1])))[FIELDS.index("title")] == "x;'=HYPERLINK(\"http://198.51.100.7\")"
     from app.reports.export import safe_cell
     assert safe_cell("a; \"+cmd") == "a; \"'+cmd" and safe_cell("ok;text") == "ok;text"
+    # перевод строки и табуляция внутри значения - тоже начало новой ячейки, если кавычки CSV не соблюдаются
+    assert safe_cell("text\n=HYPERLINK(\"https://example.invalid\")") == "text\n'=HYPERLINK(\"https://example.invalid\")"
+    assert safe_cell("a\r\n  @SUM(1)") == "a\r\n  '@SUM(1)" and safe_cell("a\t+1") == "a\t'+1"
+    assert safe_cell("line 1\nline 2") == "line 1\nline 2"
 
 
 async def test_webhook_pins_resolved_address(monkeypatch):

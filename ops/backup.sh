@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Kaskan: бэкап базы.
 #
-#   ops/backup.sh            из каталога установки (там compose.yml и .env)
+#   ops/backup.sh               из каталога установки (там compose.yml и .env)
+#   ops/backup.sh --no-rotate   без ротации: страховочный бэкап перед ops/restore.sh
 #
 # pg_dump -Fc из контейнера базы -> шифрование на лету (AES-256-GCM, ключ из
 # KASKAN_BACKUP_KEY_FILE) -> проверка оглавления дампа -> атомарная запись ->
@@ -12,6 +13,17 @@
 # Запуск по расписанию: cron (17 3 * * * root cd /путь && ops/backup.sh) или
 # systemd-таймер. Код 75 - бэкап уже идет.
 set -euo pipefail
+ROTATE=1
+for arg in "$@"; do
+	case "$arg" in
+	# ротация удалила бы самые старые файлы, а среди них может быть тот, что сейчас восстанавливают
+	--no-rotate) ROTATE=0 ;;
+	*)
+		echo "kaskan-backup: ошибка: неизвестный параметр $arg" >&2
+		exit 2
+		;;
+	esac
+done
 cd "$(dirname "$0")/.."
 # shellcheck source=ops/backup-lib.sh
 . ops/backup-lib.sh
@@ -110,10 +122,12 @@ chmod 600 "$PART"
 mv -f "$PART" "$BACKUP_DIR/$NAME"
 PART=""
 
-STEP="ротация"
-ls -1 "$BACKUP_DIR"/kaskan-*.dump.sealed | sort -r | tail -n +"$((KEEP + 1))" | while read -r old; do
-	rm -f -- "$old"
-done
+if [ "$ROTATE" = 1 ]; then
+	STEP="ротация"
+	ls -1 "$BACKUP_DIR"/kaskan-*.dump.sealed | sort -r | tail -n +"$((KEEP + 1))" | while read -r old; do
+		rm -f -- "$old"
+	done
+fi
 
 DETAIL=""
 if [ -n "$OFFSITE" ]; then

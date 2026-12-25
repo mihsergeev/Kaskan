@@ -297,7 +297,7 @@ export function TasksTab({ assetId, me, data, error, openKey, results, onChanged
                 onClick={() => setFilter(c)}>{t(CATEGORY_LABEL[c])} {counts[c]}</button>
             ))}
           </div>
-          {error ? <p className="form-error">{error}</p> : data === null ? <p className="muted">{t('Загрузка…')}</p>
+          {error ? <p role="alert" className="form-error">{error}</p> : data === null ? <p className="muted">{t('Загрузка…')}</p>
             : shown.length === 0 ? (
               <div className="card">
                 {fixTasks.length > 0 ? <p className="muted">{t('В этом разделе задач нет.')}</p>
@@ -646,7 +646,7 @@ function AcceptDialog({ task, assetId, onClose, onDone }: {
           </select>
         </label>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <div className="actions">
         <button type="button" className="ghost" onClick={onClose}>{t('Отмена')}</button>
         <button type="button" onClick={() => void save()} disabled={busy}>{t('Принять риск')}</button>
@@ -676,7 +676,7 @@ function GroupFindings({ task, assetId, me, onClose, onChanged }: {
   }, [assetId, task.finding_ids, pkg, t])
   return (
     <Modal title={task.title} onClose={onClose} size="xl">
-      {error ? <p className="form-error">{error}</p> : rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (
+      {error ? <p role="alert" className="form-error">{error}</p> : rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (
         <p className="muted">{t('Открытых находок в группе больше нет.')}</p>
       ) : pkg ? <PackageVulnTable rows={rows} onOpen={setOpen} showAsset={false} />
         : <FindingsTable rows={rows} onOpen={setOpen} showAsset={false} />}

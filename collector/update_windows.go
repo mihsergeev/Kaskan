@@ -164,12 +164,12 @@ func (s *winService) Restart() error {
 func (s *winService) expectBuild(sha string, since time.Time) { s.wantBuild, s.since = sha, since }
 
 func (s *winService) WaitHealthy(ctx context.Context, d time.Duration) error {
-	var polled func() bool
+	var polled func(pid uint32) bool
 	if s.wantBuild != "" {
 		want, since := s.wantBuild, s.since
-		polled = func() bool {
+		polled = func(pid uint32) bool {
 			data, err := readLimited(s.pollFile, 4096)
-			return err == nil && polledSince(data, want, since)
+			return err == nil && polledSince(data, want, since, pid)
 		}
 	}
 	return waitServiceStable(ctx, d, 3*time.Second, s.query, polled)
@@ -203,7 +203,8 @@ func notePoll(build string) {
 		return
 	}
 	now := time.Now()
-	data, _ := json.Marshal(pollNote{Build: build, Version: version, At: now.UTC().Format(time.RFC3339)})
+	data, _ := json.Marshal(pollNote{Build: build, Version: version, At: now.UTC().Format(time.RFC3339),
+		PID: uint32(os.Getpid())})
 	// атомарно (временный файл и rename): обновление, которое ждет отметку, не прочтет половину файла.
 	// Не записалось (файл как раз читают) - повтор на следующем опросе, а не через час
 	if writeSync(filepath.Join(agentStateDirWin, pollNoteName), data, 0o644) == nil {

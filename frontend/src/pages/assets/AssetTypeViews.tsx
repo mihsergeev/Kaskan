@@ -13,6 +13,7 @@ import { agentNeedFromFacts, connectHash } from './agentNeed'
 import { PROBLEM_STATES, shortStateText } from './collectorState'
 import { breakParts, expiryGauge, headersScore, severityBars, TYPE_TABS, type AssetTab } from './assetTypes'
 import './AssetTypeViews.css'
+import { tabListKeys } from '../../ui'
 
 /** Значок и цвет типа: вкладки, строки, связи сайт - сервер. */
 export const TAB_ICON: Record<AssetTab, IconName> = {
@@ -50,7 +51,7 @@ export function AssetTypeTabs({ tab, counts, onSelect, loading }: {
     const n = counts?.[k] ?? 0
     const active = tab === k
     return (
-      <button key={k} type="button" role="tab" aria-selected={active} data-asset-tab={k}
+      <button key={k} type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} data-asset-tab={k}
         className={`asset-type-tab tone-${TAB_TONE[k]}${active ? ' asset-type-tab-active' : ''}${counts && !n ? ' asset-type-tab-empty' : ''}${k === 'panel' ? ' asset-type-tab-panel' : ''}`}
         onClick={() => onSelect(k)}>
         <span className="asset-type-tab-icon"><Icon name={TAB_ICON[k]} size={16} /></span>
@@ -60,7 +61,7 @@ export function AssetTypeTabs({ tab, counts, onSelect, loading }: {
     )
   }
   return (
-    <nav className="asset-type-tabs" role="tablist" aria-label={t('Тип объектов')} aria-busy={loading || undefined}>
+    <nav className="asset-type-tabs" role="tablist" aria-label={t('Тип объектов')} aria-busy={loading || undefined} onKeyDown={tabListKeys}>
       {TYPE_TABS.map(item)}
       {(counts?.panel ?? 0) > 0 && item('panel')}
     </nav>

@@ -25,7 +25,8 @@ services:
   # (uid 70 в образе). Разовый шаг без сети и только с CAP_CHOWN выдает корень каталога
   # пользователю postgres и завершается; данные внутри не трогает.
   db-init:
-    image: kaskan-postgres:19
+    # тот же образ, что у db: его скачивает (или собирает) сервис db, сам db-init ничего не тянет
+    image: ghcr.io/mihsergeev/kaskan-db:${KASKAN_VERSION}
     pull_policy: never
     user: "0:0"
     entrypoint: ["chown", "postgres:postgres", "/var/lib/postgresql"]
@@ -42,10 +43,16 @@ services:
     volumes:
       - ${KASKAN_DATA_DIR:-./data}/postgres:/var/lib/postgresql
 
+  # Образ базы выпуска публикуется рядом с остальными (release.yml собирает его из deploy/postgres). Тег с
+  # версией панели: после смены KASKAN_VERSION docker compose up -d берет образ нового выпуска, а не оставляет
+  # старый. Нет образа в реестре (сборка не из выпуска) - compose собирает его из deploy/postgres.
   db:
     build: ./deploy/postgres
-    image: kaskan-postgres:19
+    image: ghcr.io/mihsergeev/kaskan-db:${KASKAN_VERSION}
     restart: unless-stopped
+    # PostgreSQL сам завершается за секунды (сброс буферов на диск); 10 с по умолчанию на большой
+    # базе мало - SIGKILL, и при следующем старте восстановление по журналу
+    stop_grace_period: 60s
     logging: *default-logging
     # образ сразу работает от postgres (без root и gosu): привилегии не нужны
     cap_drop:
@@ -81,8 +88,10 @@ services:
       - ${KASKAN_DATA_DIR:-./data}/postgres:/var/lib/postgresql
     networks:
       - db
+    # по TCP, а не через сокет: при первом запуске образ поднимает временный сервер только на сокете
+    # (initdb и скрипты инициализации), и проверка через сокет назвала бы базу готовой раньше времени
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kaskan -d kaskan"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U kaskan -d kaskan"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -106,7 +115,8 @@ services:
     environment:
       KASKAN_DB_URL: postgresql+asyncpg://kaskan:${KASKAN_DB_PASSWORD}@db:5432/kaskan
       # Пароли ролей feeds, matcher и notifier с узкими правами: бэкенд создает роли и выдает
-      # права при старте. Пустой пароль - сервис ходит в базу учеткой kaskan, как раньше.
+      # права при старте. Новая установка без них не стартует; у работающей пустой пароль - сервис
+      # ходит в базу учеткой kaskan, как до 0.11 (предупреждение в разделе «Система»).
       KASKAN_DB_PASSWORD_FEEDS: ${KASKAN_DB_PASSWORD_FEEDS:-}
       KASKAN_DB_PASSWORD_MATCHER: ${KASKAN_DB_PASSWORD_MATCHER:-}
       KASKAN_DB_PASSWORD_NOTIFIER: ${KASKAN_DB_PASSWORD_NOTIFIER:-}
@@ -116,6 +126,8 @@ services:
       KASKAN_PANEL_URL: ${KASKAN_PANEL_URL:-}
       KASKAN_SCAN_EGRESS: ${KASKAN_SCAN_EGRESS:-}
       KASKAN_TRUSTED_PROXY_HOPS: ${KASKAN_TRUSTED_PROXY_HOPS:-1}
+      # чей X-Forwarded-For принимать: nginx фронтенда (имя сервиса), от сканера и других соседей - нет
+      KASKAN_TRUSTED_PROXIES: ${KASKAN_TRUSTED_PROXIES:-frontend}
       KASKAN_SESSION_TTL_HOURS: ${KASKAN_SESSION_TTL_HOURS:-12}
       KASKAN_SESSION_IDLE_MINUTES: ${KASKAN_SESSION_IDLE_MINUTES:-120}
       KASKAN_SCANNER_TOKEN: ${KASKAN_SCANNER_TOKEN:?задайте KASKAN_SCANNER_TOKEN (openssl rand -hex 32)}
@@ -170,6 +182,10 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=32m
+    environment:
+      # сколько своих прокси до nginx (как у бэкенда): по нему nginx находит адрес клиента для
+      # предела параллельных загрузок отчетов и SBOM (frontend/kaskan-edge.sh)
+      KASKAN_TRUSTED_PROXY_HOPS: ${KASKAN_TRUSTED_PROXY_HOPS:-1}
     depends_on:
       - backend
     # По умолчанию слушаем только localhost: наружу панель выводит Caddy
@@ -219,6 +235,9 @@ services:
       KASKAN_API_URL: http://backend:8000
       KASKAN_SCANNER_TOKEN: ${KASKAN_SCANNER_TOKEN}
       KASKAN_RUNNER: ${KASKAN_RUNNER:-scanner-1}
+      # pinned - only the templates built into the image; latest - the shared volume, after the scanner
+      # checks it against the GitHub release (tplverify.py)
+      KASKAN_NUCLEI_SOURCE: ${KASKAN_NUCLEI_TEMPLATES:-pinned}
     volumes:
       - nuclei-templates:/data/nuclei:ro
     depends_on:

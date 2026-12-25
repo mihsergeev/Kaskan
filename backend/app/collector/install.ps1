@@ -96,7 +96,8 @@ $SidTrustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271
 # сессия пользователя, туда не должны попасть токен и адрес панели
 $Ctx = @{ Panel = ''; Token = ''; EnvToken = ''; Base = $null; KeyFp = ''; KeyKind = ''; NewVersion = ''; Released = ''; Build = ''; Self = '' }
 # токен из команды панели: сразу убрать из сессии, что бы ни случилось дальше (отказ по версии Windows,
-# нет прав администратора); строки с ним в истории PSReadLine убирает Clear-TokenHistory в конце
+# нет прав администратора); строки с ним (и с токеном из -Token) в истории PSReadLine убирает Clear-TokenHistory
+# в конце
 if ($null -ne $env:KASKAN_TOKEN) { $Ctx.EnvToken = '' + $env:KASKAN_TOKEN }
 Remove-Item Env:\KASKAN_TOKEN -ErrorAction SilentlyContinue
 
@@ -354,17 +355,43 @@ function Send-Hello {
 }
 
 # ---------------------------------------------------------------- сборка
-function Compare-VersionLess([string]$A, [string]$B) {
-    $x = @(($A -replace '^v', '') -split '[^0-9]+')
-    $y = @(($B -replace '^v', '') -split '[^0-9]+')
+# Compare-VersionFields - числовые поля по порядку (недостающее - ноль): -1, 0 или 1
+function Compare-VersionFields([string]$A, [string]$B) {
+    $x = @($A -split '[^0-9]+')
+    $y = @($B -split '[^0-9]+')
     for ($i = 0; $i -lt [Math]::Max($x.Count, $y.Count); $i++) {
         $p = '0'; $q = '0'
         if ($i -lt $x.Count -and $x[$i] -ne '') { $p = $x[$i] }
         if ($i -lt $y.Count -and $y[$i] -ne '') { $q = $y[$i] }
         $c = $BI::Compare($BI::Parse($p), $BI::Parse($q))
-        if ($c -ne 0) { return ($c -lt 0) }
+        if ($c -ne 0) { return $c }
     }
-    return $false
+    return 0
+}
+
+# Split-Prerelease - '1.0.0-rc1' -> ('1.0.0', 'rc1'): пред-выпуск - дефис и буква; цифры после дефиса
+# (0.12.0-1) - пересборка, просто еще одно числовое поле
+function Split-Prerelease([string]$V) {
+    $m = [regex]::Match($V, '-[A-Za-z]')
+    if ($m.Success) { return @($V.Substring(0, $m.Index), $V.Substring($m.Index + 1).ToLowerInvariant()) }
+    return @($V, '')
+}
+
+# Compare-VersionLess - A младше B, как versionLess у агента, ver_lt в install.sh и version_less панели:
+# числовые поля по порядку (0.9.1 < 0.10.0); пред-выпуск младше выпуска с теми же числами (1.0.0-rc1 <
+# 1.0.0), два пред-выпуска - по метке (alpha < beta < rc), затем по ее числам. Раньше пред-выпуск не
+# учитывался: 1.0.0-rc1 не считалась младше 1.0.0 и проходила мимо MinVersion и проверки отката
+function Compare-VersionLess([string]$A, [string]$B) {
+    $va = Split-Prerelease ($A -creplace '^v', '')
+    $vb = Split-Prerelease ($B -creplace '^v', '')
+    $c = Compare-VersionFields $va[0] $vb[0]
+    if ($c -ne 0) { return ($c -lt 0) }
+    $pa = $va[1]; $pb = $vb[1]
+    if ($pa -eq '' -or $pb -eq '') { return ($pa -ne '' -and $pb -eq '') }
+    $la = [regex]::Match($pa, '^[a-z]*').Value
+    $lb = [regex]::Match($pb, '^[a-z]*').Value
+    if ($la -ne $lb) { return ([string]::CompareOrdinal($la, $lb) -lt 0) }
+    return ((Compare-VersionFields $pa $pb) -lt 0)
 }
 
 function Get-InstalledVersion {
@@ -503,12 +530,18 @@ function Invoke-Sc([string[]]$ScArgs) {
     if ($p.ExitCode -ne 0) { Die "sc.exe $($psi.Arguments): $(($out -replace '\s+', ' ').Trim())" }
 }
 
-function Stop-AgentService {
+# Stop-AgentService - остановить службу (30 секунд). $Hint - что делать, если она не остановилась (при установке
+# токен к этому времени уже израсходован)
+function Stop-AgentService([string]$Hint = '') {
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($null -eq $svc) { return $false }
     if ($svc.Status -ne 'Stopped') {
         Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-        $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30)) } catch {
+            $msg = "служба $ServiceName не остановилась за 30 секунд"
+            if ($Hint -ne '') { $msg = "${msg}: $Hint" }
+            Die $msg
+        }
     }
     return $true
 }
@@ -723,6 +756,16 @@ function Remove-UpdateTask {
     } finally { $ErrorActionPreference = $eap }
 }
 
+# Assert-InstallDir - существующий C:\Program Files\Kaskan должен быть каталогом, а не ссылкой (junction, symlink)
+# или файлом: иначе exe и копия установщика легли бы туда, куда ведет ссылка (как checkInstallDir в exe)
+function Assert-InstallDir {
+    if (-not (Test-Path -LiteralPath $InstallDir)) { return }
+    $item = Get-Item -LiteralPath $InstallDir -Force
+    if (-not $item.PSIsContainer -or (Test-Reparse $item)) {
+        Die "$InstallDir - ссылка или файл, а не каталог: проверьте, удалите его и запустите установку снова"
+    }
+}
+
 function Write-Utf8([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
 }
@@ -740,6 +783,8 @@ function Install-Agent {
         # каталог данных - до enroll: если он чужой, токен установки не тратится
         $svcSid = Get-ServiceSid $ServiceName
         Initialize-DataDir $svcSid
+        # каталог установки - тоже до регистрации: ссылку (junction) вместо него не принимаем, как и exe
+        Assert-InstallDir
         # до регистрации: если идет самообновление, токен установки не тратится
         $lock = Lock-Update
         $autoUpdate = Get-AutoUpdate
@@ -752,8 +797,10 @@ function Install-Agent {
         $agentToken = '' + $answer['agent_token']
         if ($agentToken -notmatch '^ksa_[A-Za-z0-9_-]+$') { Die 'панель не выдала токен агента' }
 
-        $existed = Stop-AgentService
+        $existed = Stop-AgentService ('токен установки уже израсходован: остановите службу (Stop-Service ' +
+            "$ServiceName -Force), возьмите в панели новую команду установки и запустите ее")
         if (-not (Test-Path -LiteralPath $InstallDir)) { [void](New-Item -ItemType Directory -Path $InstallDir) }
+        Assert-InstallDir
         Copy-Item -LiteralPath $exeTmp -Destination "$Exe.new" -Force
         Move-Item -LiteralPath "$Exe.new" -Destination $Exe -Force
         Write-Utf8 (Join-Path $InstallDir 'version.txt') "$($Ctx.NewVersion)`n"
@@ -968,16 +1015,18 @@ function Uninstall-Legacy {
 }
 
 # ---------------------------------------------------------------- токен в истории
-# Clear-TokenHistory - строки с токеном из файла истории PSReadLine (Windows PowerShell 5.1 пишет туда команду
-# до ее выполнения). Без PSReadLine (PowerShell 2.0 - 4.0) нечего чистить. Ошибки не мешают установке.
-function Clear-TokenHistory([string]$Secret) {
-    if ($Secret.Length -lt 8) { return }
+# Clear-TokenHistory - строки с токенами из файла истории PSReadLine (Windows PowerShell 5.1 пишет туда команду
+# до ее выполнения): из KASKAN_TOKEN команды панели и из -Token, набранного руками. Без PSReadLine (PowerShell
+# 2.0 - 4.0) нечего чистить. Ошибки не мешают установке.
+function Clear-TokenHistory([string[]]$Secrets) {
+    $list = @($Secrets | Where-Object { $null -ne $_ -and $_.Trim().Length -ge 8 } | ForEach-Object { $_.Trim() })
+    if ($list.Count -eq 0) { return }
     try {
         if ($null -eq (Get-Command Get-PSReadLineOption -ErrorAction SilentlyContinue)) { return }
         $path = '' + (Get-PSReadLineOption).HistorySavePath
         if ($path -eq '' -or -not (Test-Path -LiteralPath $path)) { return }
         $lines = [IO.File]::ReadAllLines($path)
-        $keep = @($lines | Where-Object { -not $_.Contains($Secret) })
+        $keep = @($lines | Where-Object { $line = $_; @($list | Where-Object { $line.Contains($_) }).Count -eq 0 })
         if ($keep.Count -ne $lines.Count) {
             [IO.File]::WriteAllLines($path, [string[]]$keep, (New-Object Text.UTF8Encoding $false))
             Say 'токен удален из файла истории PowerShell (PSReadLine)'
@@ -1028,7 +1077,7 @@ try {
         else { Install-Agent }
     }
 } finally {
-    Clear-TokenHistory $Ctx.EnvToken
+    Clear-TokenHistory @($Ctx.EnvToken, $Token)
     $Ctx.Token = ''
     $Ctx.EnvToken = ''
 }

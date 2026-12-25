@@ -45,10 +45,14 @@ async def tick(factory, http: httpx.AsyncClient, panel_url: str, state: dict) ->
             await db.rollback()
             return
         for ch in (await db.scalars(select(NotifyChannel).order_by(NotifyChannel.id).with_for_update())).all():
+            ch_id = ch.id
+            # точка сохранения на канал: ошибка базы в одном канале откатывает только его изменения, а не
+            # прерывает транзакцию с курсорами всех каналов (раньше уже отправленное уходило еще раз)
             try:
-                await deliver.process_channel(db, http, ch, panel_url)
+                async with db.begin_nested():
+                    await deliver.process_channel(db, http, ch, panel_url)
             except Exception:  # noqa: BLE001 - один канал не должен останавливать остальные
-                log.exception("channel %s", ch.id)
+                log.exception("channel %s", ch_id)
         # отправленное фиксируется сразу: сбой радара или горячего ниже раньше откатывал и курсоры
         # каналов, и те же сообщения уходили еще раз
         await db.commit()

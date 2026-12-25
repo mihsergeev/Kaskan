@@ -18,17 +18,21 @@
 
 import asyncio
 import base64
+import contextlib
 import gzip
 import hashlib
 import json
 import logging
 import os
 import re
+import weakref
+import zlib
+from collections.abc import Hashable, Iterator
 from datetime import datetime, timedelta
 from typing import Literal, NoReturn
 
-from fastapi import APIRouter, Query, Request, Response, status
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
@@ -43,7 +47,7 @@ from app.collector import dist as dist_mod
 from app.collector import report as report_mod
 from app.collector import status as conn_status
 from app.config import VERSION, get_settings
-from app.deps import AdminDep, AuthDep, DbDep, OperatorDep
+from app.deps import AdminDep, AdminElevatedDep, AuthDep, DbDep, OperatorDep
 from app.models import Asset, HostConnection, HostPackage, HostSnapshot
 from app.sessions import utcnow
 
@@ -62,6 +66,42 @@ MAX_COLLECT_ATTEMPTS = 3
 # запас на сеть и разницу в долях секунды: процесс, стартовавший позже выдачи команды больше чем на столько, -
 # точно не тот, что ее получил
 RESTART_SLACK_SECONDS = 5
+
+
+# Загрузки тел отчетов в работе (от начала чтения тела до записи снимка): одна на подключение и не больше
+# UPLOADS_PARALLEL всего. Тело читается в память целиком (до report.MAX_COMPRESSED), а разбор идет по одному
+# (report.heavy): без предела пачка параллельных загрузок с одним токеном держала бы в памяти десятки тел по
+# 32 МБ, пока ждет разбора, и роняла бэкенд по памяти. Сверх предела - 429 до чтения тела: агент пришлет
+# отчет при следующем сборе. Бэкенд - один процесс, поэтому счетчик в памяти (свой у цикла событий).
+UPLOADS_PARALLEL = 6
+UPLOAD_BUSY = "upload_busy"
+UPLOAD_RETRY_SECONDS = 60
+_uploads: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, set[Hashable]]" = weakref.WeakKeyDictionary()
+# SBOM снимка отдается потоком: распакованный он в разы больше сжатого (до report.MAX_RAW)
+SBOM_CHUNK = 256 * 1024
+
+
+def _busy_uploads() -> set[Hashable]:
+    loop = asyncio.get_running_loop()
+    busy = _uploads.get(loop)
+    if busy is None:
+        busy = _uploads[loop] = set()
+    return busy
+
+
+@contextlib.contextmanager
+def upload_slot(key: Hashable) -> Iterator[None]:
+    """Место для загрузки тела отчета: занято тем же ключом (подключение, объект) или все места заняты - 429.
+    Проверка и захват - без await между ними."""
+    busy = _busy_uploads()
+    if key in busy or len(busy) >= UPLOADS_PARALLEL:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, UPLOAD_BUSY,
+                            {"Retry-After": str(UPLOAD_RETRY_SECONDS)})
+    busy.add(key)
+    try:
+        yield
+    finally:
+        busy.discard(key)
 
 
 # ---------------------------------------------------------------- общие помощники
@@ -321,48 +361,50 @@ async def receive_report(request: Request, db: DbDep) -> dict:
         raise errors.fail("too_frequent", status.HTTP_429_TOO_MANY_REQUESTS)
     conn_id, cluster = conn.id, conn.mode == "cluster"
     await db.rollback()  # медленная загрузка не держит соединение пула и блокировку подключения
-    body = await read_limited(request, report_mod.MAX_COMPRESSED, REPORT_READ_SECONDS)
-    async with report_mod.heavy():
-        try:
-            if cluster:
-                prepared = await run_in_threadpool(k8s_api.prepare, body)
-            else:
-                prepared = await report_mod.prepare_async(body)
-        except (*_BAD_INPUT, k8s_api.ReportError) as exc:
-            if not isinstance(exc, ValueError):
-                log.warning("report of connection %s: %s while parsing", conn_id, type(exc).__name__)
-            await _bad_report(db, conn_id, exc)
-        size = len(body)
-        del body
-        conn = await _report_conn(db, token, lock=True)
-        if conn is None or conn.id != conn_id:
-            await db.rollback()  # токен погашен, пока шла загрузка: это не перебор
-            raise errors.fail(errors.UNAUTHORIZED, status.HTTP_401_UNAUTHORIZED)
-        asset = await db.get(Asset, conn.asset_id)
-        ip = client_ip(request)
-        try:
-            if cluster:
-                if asset is None or asset.kind != "cluster":
-                    await db.rollback()
-                    raise errors.fail("not_a_cluster")
-                result = await k8s_api.store(db, asset, None, conn=conn, requested_by=f"cluster:{conn.id}",
-                                             doc=prepared, size=size)
-            else:
-                result = await report_mod.store(db, asset, conn, conn.mode, requested_by=f"{conn.mode}:{conn.id}",
-                                                prepared=prepared)
-        except (report_mod.ReportError, k8s_api.ReportError) as exc:
-            await _bad_report(db, conn_id, exc)
-        except DBAPIError as exc:
-            if errors.bad_value(exc):
-                await _bad_report(db, conn_id, report_mod.ReportError("bad_value"))
-            raise
-        del prepared
-        conn.remote_ip = ip[:64]
-        if conn.mode == "once":
-            # разовый токен израсходован
-            conn.status, conn.enroll_token_hash, conn.enroll_expires_at = "done", None, None
-            conn.installed_at = utcnow()
-        await db.commit()
+    # место берется до чтения тела: параллельные загрузки с одним токеном не копят тела в памяти
+    with upload_slot(("connection", conn_id)):
+        body = await read_limited(request, report_mod.MAX_COMPRESSED, REPORT_READ_SECONDS)
+        async with report_mod.heavy():
+            try:
+                if cluster:
+                    prepared = await run_in_threadpool(k8s_api.prepare, body)
+                else:
+                    prepared = await report_mod.prepare_async(body)
+            except (*_BAD_INPUT, k8s_api.ReportError) as exc:
+                if not isinstance(exc, ValueError):
+                    log.warning("report of connection %s: %s while parsing", conn_id, type(exc).__name__)
+                await _bad_report(db, conn_id, exc)
+            size = len(body)
+            del body
+            conn = await _report_conn(db, token, lock=True)
+            if conn is None or conn.id != conn_id:
+                await db.rollback()  # токен погашен, пока шла загрузка: это не перебор
+                raise errors.fail(errors.UNAUTHORIZED, status.HTTP_401_UNAUTHORIZED)
+            asset = await db.get(Asset, conn.asset_id)
+            ip = client_ip(request)
+            try:
+                if cluster:
+                    if asset is None or asset.kind != "cluster":
+                        await db.rollback()
+                        raise errors.fail("not_a_cluster")
+                    result = await k8s_api.store(db, asset, None, conn=conn, requested_by=f"cluster:{conn.id}",
+                                                 doc=prepared, size=size)
+                else:
+                    result = await report_mod.store(db, asset, conn, conn.mode, requested_by=f"{conn.mode}:{conn.id}",
+                                                    prepared=prepared)
+            except (report_mod.ReportError, k8s_api.ReportError) as exc:
+                await _bad_report(db, conn_id, exc)
+            except DBAPIError as exc:
+                if errors.bad_value(exc):
+                    await _bad_report(db, conn_id, report_mod.ReportError("bad_value"))
+                raise
+            del prepared
+            conn.remote_ip = ip[:64]
+            if conn.mode == "once":
+                # разовый токен израсходован
+                conn.status, conn.enroll_token_hash, conn.enroll_expires_at = "done", None, None
+                conn.installed_at = utcnow()
+            await db.commit()
     return {"accepted": True, "snapshot_id": result["snapshot_id"], "packages": result.get("packages", 0)}
 
 
@@ -572,7 +614,7 @@ class SshFromOut(BaseModel):
 
 
 @router.put("/collector/ssh-from", response_model=SshFromOut)
-async def set_ssh_from(body: SshFromIn, request: Request, auth: AdminDep, db: DbDep) -> SshFromOut:
+async def set_ssh_from(body: SshFromIn, request: Request, auth: AdminElevatedDep, db: DbDep) -> SshFromOut:
     """Адреса панели для from= в authorized_keys новых SSH-подключений. Уже
     установленные учетки не меняются: from= записан на сервере при установке."""
     try:
@@ -775,7 +817,7 @@ def _cluster_manifest(url: str, token: str, expires: datetime | None) -> str:
 
 @router.post("/assets/{asset_id}/connections", response_model=ConnectionCreated,
              status_code=status.HTTP_201_CREATED)
-async def create_connection(asset_id: int, body: ConnectionIn, request: Request, auth: AdminDep,
+async def create_connection(asset_id: int, body: ConnectionIn, request: Request, auth: AdminElevatedDep,
                             db: DbDep) -> ConnectionCreated:
     asset = await _host_asset(db, asset_id, body.mode)
     url = (get_settings().panel_url or body.panel_url).rstrip("/")
@@ -827,7 +869,7 @@ class ReissueIn(BaseModel):
 
 
 @router.post("/connections/{conn_id}/token", response_model=ConnectionCreated)
-async def reissue_token(conn_id: int, body: ReissueIn, request: Request, auth: AdminDep,
+async def reissue_token(conn_id: int, body: ReissueIn, request: Request, auth: AdminElevatedDep,
                         db: DbDep) -> ConnectionCreated:
     conn = await _connection(db, conn_id)
     if conn.status != "pending":
@@ -865,7 +907,8 @@ class SourcesIn(BaseModel):
 
 
 @router.put("/connections/{conn_id}/sources", response_model=ConnectionOut)
-async def set_sources(conn_id: int, body: SourcesIn, request: Request, auth: AdminDep, db: DbDep) -> ConnectionOut:
+async def set_sources(conn_id: int, body: SourcesIn, request: Request, auth: AdminElevatedDep,
+                      db: DbDep) -> ConnectionOut:
     """Адреса, с которых сервер ходит в пути коллектора. Только админ: это расширяет доступ к панели."""
     conn = await _connection(db, conn_id)
     try:
@@ -1020,21 +1063,44 @@ async def download_sbom(snap_id: int, _: AuthDep, db: DbDep) -> Response:
         raise errors.fail(errors.NOT_FOUND, status.HTTP_404_NOT_FOUND)
     name = "".join(ch for ch in (snap.hostname or f"asset-{snap.asset_id}") if ch.isalnum() or ch in "-_.")[:60]
     stamp = snap.collected_at.strftime("%Y%m%d-%H%M")
-    return Response(gzip.decompress(snap.sbom), media_type="application/vnd.cyclonedx+json",
-                    headers={"Content-Disposition": f'attachment; filename="sbom-{name}-{stamp}.cdx.json"'})
+    sbom = snap.sbom
+    await db.rollback()  # отдача потоком не держит соединение пула
+
+    def chunks() -> Iterator[bytes]:
+        # распаковка кусками в пуле потоков (StreamingResponse так обходит синхронный итератор): десятки
+        # мегабайт JSON не распаковываются разом в цикле событий и не лежат в памяти целиком
+        d = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
+        for i in range(0, len(sbom), SBOM_CHUNK):
+            if out := d.decompress(sbom[i:i + SBOM_CHUNK], SBOM_CHUNK * 8):
+                yield out
+            while d.unconsumed_tail:
+                if out := d.decompress(d.unconsumed_tail, SBOM_CHUNK * 8):
+                    yield out
+        if out := d.flush():
+            yield out
+
+    return StreamingResponse(chunks(), media_type="application/vnd.cyclonedx+json",
+                             headers={"Content-Disposition": f'attachment; filename="sbom-{name}-{stamp}.cdx.json"'})
 
 
 @router.post("/assets/{asset_id}/report")
 async def upload_report(asset_id: int, request: Request, auth: OperatorDep, db: DbDep) -> dict:
-    """Отчет из закрытого контура: kaskan-agent collect --out report.json.gz."""
-    asset = await _host_asset(db, asset_id)
-    body = await read_limited(request, report_mod.MAX_COMPRESSED)
-    try:
-        result = await report_mod.store(db, asset, None, "file", body, requested_by=auth.user.username)
-    except report_mod.ReportError as exc:
-        await db.rollback()
-        raise errors.fail("bad_report", reason=str(exc)) from None
-    await db.commit()
-    await audit.record(db, auth.user.username, "report_upload", f"host:{asset.target}",
+    """Отчет из закрытого контура: kaskan-agent collect --out report.json.gz.
+
+    Как прием от агента: тело читается с таймаутом и без открытой транзакции, под местом загрузки
+    (одна на объект, общий предел с агентами)."""
+    await _host_asset(db, asset_id)
+    username = auth.user.username  # rollback делает объекты сессии просроченными
+    await db.rollback()  # медленная загрузка не держит соединение пула
+    with upload_slot(("asset", asset_id)):
+        body = await read_limited(request, report_mod.MAX_COMPRESSED, REPORT_READ_SECONDS)
+        asset = await _host_asset(db, asset_id)  # пока шла загрузка, объект могли удалить или сменить тип
+        try:
+            result = await report_mod.store(db, asset, None, "file", body, requested_by=username)
+        except report_mod.ReportError as exc:
+            await db.rollback()
+            raise errors.fail("bad_report", reason=str(exc)) from None
+        await db.commit()
+    await audit.record(db, username, "report_upload", f"host:{asset.target}",
                        f"snapshot {result['snapshot_id']}, {len(body)} bytes", client_ip(request))
     return {"accepted": True, **result}

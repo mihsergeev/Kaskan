@@ -121,7 +121,7 @@ export function NotifyTab() {
       <p className="muted small">
         {t('События (новые находки и порты, уязвимости пакетов, радар CVE, сроки доменов) уходят в каналы через отдельный сервис notifier: у бэкенда нет выхода в интернет. Токены и пароли каналов хранятся в базе панели и в интерфейсе не показываются.')}
       </p>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {stalled && pending && <p className="form-error">{t('Сервис notifier не выполнил действие за 2 минуты. Проверьте, что он запущен, и обновите страницу.')}</p>}
       {rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (
         <EmptyState kind="noData" size="sm" title={t('Каналов пока нет')}
@@ -359,7 +359,7 @@ function ChannelForm({ channel, onClose, onSaved }: {
         </div>
         {mode === 'smart' && <p className="muted small">{t('Срочное (высокая и критическая важность, горячие уязвимости на ваших объектах) уходит сразу. Одинаковые события на нескольких объектах приходят одним сообщением, поток событий - одной пачкой. Остальное - в сводке раз в сутки, пустая сводка не приходит.')}</p>}
         <WhatToSend sel={sel} onChange={setSel} />
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={onClose}>{t('Отмена')}</button>
           <button type="submit" disabled={busy}>{t('Сохранить')}</button>

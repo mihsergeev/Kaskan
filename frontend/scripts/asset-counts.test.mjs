@@ -1,8 +1,10 @@
-// Tests for the asset list counters and the panel object summary (src/pages/assets/assetCounts.ts).
+// Tests for the asset list counters and the panel object summary (src/pages/assets/assetCounts.ts) and plural
+// forms (src/format.ts pluralKey).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { groupsAsTasks, shapeTasks } from '../src/apiShape.ts'
 import { findingsCell, fixCell, panelSummary, taskCell } from '../src/pages/assets/assetCounts.ts'
+import { pluralKey } from '../src/format.ts'
 
 test('to fix: P1, P2, critical and high only; P3 and P4 stay out', () => {
   // 1679 package vulnerabilities, almost all P4: the row shows 3, not 1679
@@ -74,4 +76,16 @@ test('tasks tab without fix_tasks in the answer: every group is its own task, nu
   assert.equal(shaped.fix_tasks.length, 1)
   const kept = shapeTasks({ tasks: [], fix_tasks: [{ key: 'os', groups: null, items: undefined }], stats: {}, muted: 0, waiting: null })
   assert.deepEqual([kept.fix_tasks[0].groups, kept.fix_tasks[0].items], [[], []])
+})
+
+test('day counts are declined in Russian and pluralized in English', () => {
+  // the overview trend and the "Hot" window used to say «за 1 дней», «Окно - 21 дней»
+  const DAYS = ['за {n} день', 'за {n} дня', 'за {n} дней']
+  const ru = (n) => pluralKey(n, 'ru', DAYS)
+  assert.deepEqual([1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 111, 0].map(ru), [
+    DAYS[0], DAYS[1], DAYS[1], DAYS[2], DAYS[2], DAYS[2], DAYS[2], DAYS[0], DAYS[1], DAYS[2], DAYS[0], DAYS[2], DAYS[2],
+  ])
+  assert.equal(pluralKey(1, 'en', DAYS), DAYS[0])
+  assert.equal(pluralKey(2, 'en', DAYS), DAYS[2])
+  assert.equal(pluralKey(21, 'en', DAYS), DAYS[2])
 })

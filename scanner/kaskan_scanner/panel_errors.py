@@ -128,6 +128,19 @@ class Sender:
         except Exception:  # noqa: BLE001 - журнал не должен ронять сканер
             return False
 
+    def submit_resolve(self, action: str) -> bool:
+        """Поставить в очередь закрытие своих открытых ошибок с этим действием (проверка снова проходит):
+        запись {"resolve": True, "action": ...}, ее отправляет тот же post. Никогда не бросает."""
+        try:
+            item = {"resolve": True, "action": mask_text(action, ACTION_MAX)}
+            if item in self.queue or len(self.queue) >= self.queue_max:
+                return False
+            self.queue.append(item)
+            self._notify()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def _notify(self) -> None:
         if self._wake is None or self._loop is None:
             return
@@ -225,6 +238,12 @@ def report_exception(exc: BaseException, *, action: str, message: str, job_id: i
                               detail=detail, job_id=job_id)
     except Exception:  # noqa: BLE001
         return False
+
+
+def resolve(action: str) -> bool:
+    """Закрыть в журнале панели открытые ошибки этого сканера с действием action: проверка снова проходит
+    (самопроверка фаервола выхода). Без журнала - ничего."""
+    return _sender.submit_resolve(action) if _sender is not None else False
 
 
 def uninstall() -> None:

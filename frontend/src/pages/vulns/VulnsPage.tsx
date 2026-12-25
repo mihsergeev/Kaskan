@@ -136,7 +136,7 @@ export function VulnsPage({ openId = null, onOpenAsset }: { openId?: string | nu
           </label>
           <button type="submit" className="ghost">{t('Показать')}</button>
         </form>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         {rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (stats && stats.total === 0 ? (
           <EmptyState kind="noData" title={t('База еще наполняется')}
             text={t('Источники обновляются в фоне. Состояние - в Настройки → Источники.')} />

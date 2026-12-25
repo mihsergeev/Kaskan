@@ -16,6 +16,24 @@ IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 _ZERO_NET = ipaddress.ip_network("0.0.0.0/8")
 # устаревшие site-local IPv6 (RFC 3879): ipaddress считает их глобальными, по смыслу это внутренняя сеть
 _SITE_LOCAL6 = ipaddress.ip_network("fec0::/10")
+# адреса метаданных облаков вне 169.254.0.0/16 (Alibaba 100.100.100.200, Oracle 192.0.0.192, AWS по IPv6
+# fd00:ec2::254): с них берутся ключи и токены облака, это не цель скана
+METADATA = frozenset(ipaddress.ip_address(a) for a in ("100.100.100.200", "192.0.0.192", "fd00:ec2::254"))
+# IPv6 со встроенным IPv4: 6to4 (2002:a9fe:a9fe:: - это 169.254.169.254 через ретранслятор) и NAT64 (64:ff9b::/96)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def embedded_v4(ip: IPAddress) -> ipaddress.IPv4Address | None:
+    """IPv4 внутри IPv6-адреса: ::ffff:a.b.c.d, 6to4, NAT64. Нет - None."""
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
 
 
 class Refused(Exception):
@@ -47,6 +65,11 @@ def local_networks(path: str = "/proc/net/route") -> list[ipaddress.IPv4Network]
 def ip_class(ip: IPAddress) -> str:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         return ip_class(ip.ipv4_mapped)
+    if ip in METADATA:
+        return "forbidden"
+    inner = embedded_v4(ip)  # 6to4 и NAT64: класс встроенного адреса, если он не публичный
+    if inner is not None and (cls := ip_class(inner)) != "public":
+        return cls
     if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
         return "forbidden"
     if ip.version == 4 and ip in _ZERO_NET:
@@ -54,6 +77,11 @@ def ip_class(ip: IPAddress) -> str:
     if not ip.is_global or (ip.version == 6 and ip in _SITE_LOCAL6):
         return "private"
     return "public"
+
+
+def bracket(host: str) -> str:
+    """Адрес для «хост:порт» и заголовка Host: IPv6 в квадратных скобках ([2001:db8::1]:443), как в URL."""
+    return f"[{host}]" if ":" in host else host
 
 
 def routable(ip: str) -> bool:

@@ -62,9 +62,15 @@ active:   отдельный флаг spec["active"] (включает бэке�
 - coverage - какие источники отработали полностью. Бэкенд закрывает
   исчезнувшие находки только для этих источников, поэтому упавший
   инструмент не превращает открытые проблемы в «исправленные»;
-- unchecked - начала мест (location), которые этот скан не проверил, хотя источник в coverage: порт с
-  ошибкой HTTP или без ответа HTTP, порт, разбор которого упал, адрес без маршрута (IPv6 у сканера
-  выключен). Их прошлые находки бэкенд не закрывает (app/findings.ingest);
+- unchecked_by - что этот скан не проверил, хотя источник в coverage (их прошлые находки бэкенд не закрывает,
+  app/findings.parse_unchecked):
+  - all - начала мест (location), не проверенных ни одним источником: порт с ошибкой HTTP или без ответа HTTP,
+    порт, разбор которого упал, адрес без маршрута (IPv6 у сканера выключен), SYN-прокси;
+  - sources - записи {"source", "place", "rules"?}: место не досмотрел один источник (прогон nuclei снял адрес
+    по -mhe, много ошибок), а с rules - только эти правила (начала rule_id): шаблоны nuclei network, упавшие на
+    месте по сети (tools.network_gaps). Находки других источников и других шаблонов на месте закрываются;
+- unchecked - все места из unchecked_by одним списком (формат 1.1.0): бэкенд 1.1.0 и раньше читает только его и не
+  закрывает на этих местах находки всех источников, как раньше;
 - truncated - находки сверх предела (findings.MAX_ITEMS или размер итога) отброшены, их источники
   убраны из coverage (findings.cap, findings.fit);
 - web_only - сервер по имени, которого пускает только подтвержденное владение: проверены одни веб-порты
@@ -205,15 +211,39 @@ RATE = 1000  # новых соединений в секунду на задач
 DEEP_FULL_IPS = 4
 PORTS_BUDGET = 8 * 60  # секунд на весь скан портов задачи: дальше скан обрывается, покрытие неполное
 DEEP_PORTS_BUDGET = 25 * 60
-# Если адрес «открыт» на сотнях портов, это SYN-прокси или ловушка (tarpit), а не службы:
-# такие порты не разбираются, в инвентарь идут только порты стандартного списка.
+# Если адрес «открыт» почти на каждом проверенном порту (больше TARPIT_SHARE и больше TARPIT_MIN_PORTS) или на
+# сотнях портов, это SYN-прокси или ловушка (tarpit), а не службы: порты не разбираются, находок по ним (открытые
+# порты, управляющие службы) нет, прошлые находки адреса не закрываются (answers_all). Доля, а не число: стандартный
+# список подсети - около 150 портов, сайта - 4-13, и порог в 512 портов на них не срабатывал никогда.
 MAX_OPEN_PORTS = 512
+TARPIT_SHARE = 0.8
+TARPIT_MIN_PORTS = 50
 # определение службы: сколько открытых портов на адрес разбирать и сколько проб одновременно
 MAX_FP_PORTS = 64
 DEEP_MAX_FP_PORTS = 160
 FP_CONCURRENCY = 16
 # портов сервера от панели (listen_ports) не больше этого
 MAX_LISTEN_PORTS = 256
+MAX_SSH_AUDIT = 5  # портов SSH на задачу для ssh-audit; остальные - в unchecked
+# Общий срок задачи: пределы этапов вместе (~9300 с у стандартного профиля) больше срока (90 минут). Каждый этап
+# ограничен остатком срока, а за FINISH_RESERVE секунд до него идущий этап останавливается и сдается частичный
+# итог: coverage - только у пройденных этапов (их источники закрывают исчезнувшие находки), остальное - в errors.
+# Запас - на остановку процессов (tools.KILL_GRACE x 2) и сдачу итога.
+FINISH_RESERVE = 60.0
+
+
+def answers_all(open_n: int, checked_n: int) -> bool:
+    """Адрес принимает соединения почти на любой порт (SYN-прокси, tarpit): open_n открытых из checked_n."""
+    return open_n > MAX_OPEN_PORTS or (open_n > TARPIT_MIN_PORTS and open_n > TARPIT_SHARE * checked_n)
+
+
+def port_places(ip: str, port: int, hostname: str | None) -> list[str]:
+    """Начала мест находок одного порта: «ip:порт», http(s)://ip:порт и http(s)://имя:порт (веб-проверки по имени)."""
+    hp = f"[{ip}]" if ":" in ip else ip
+    out = [f"{hp}:{port}", f"http://{hp}:{port}", f"https://{hp}:{port}"]
+    if hostname:
+        out += [f"http://{hostname}:{port}", f"https://{hostname}:{port}"]
+    return out
 
 
 def _tool_failed(result: dict, spec: dict, tool: str, where: str, exc: BaseException) -> None:
@@ -642,6 +672,37 @@ def port_unchecked(item: dict, ip: str, hostname: str | None) -> list[str]:
     return []
 
 
+MAX_UNCHECKED = 2000  # мест в unchecked и записей в unchecked_by (столько принимает бэкенд)
+MAX_UNCHECKED_RULES = 3000  # правил во всех записях unchecked_by: дальше записи без правил (все правила источника)
+
+
+def scoped_unchecked(result: dict, every: list[str], by_source: list[dict]) -> None:
+    """unchecked_by (all и sources) и unchecked (все места одним списком, для бэкенда 1.1.0 и раньше). Сверх
+    предела правил записи с самым длинным списком теряют правила: держится весь источник на месте - лишний раз
+    не закрыть надежнее, чем закрыть ложно."""
+    every = list(dict.fromkeys(every))[:MAX_UNCHECKED]
+    entries: dict[tuple[str, str], dict] = {}
+    for e in by_source:
+        key = (e["source"], e["place"])
+        have = entries.get(key)
+        if have is None:
+            entries[key] = dict(e)
+        elif "rules" in have:
+            if "rules" in e:
+                have["rules"] = sorted({*have["rules"], *e["rules"]})
+            else:
+                have.pop("rules")  # место целиком сильнее отдельных правил
+    rows = list(entries.values())[:MAX_UNCHECKED]
+    total = sum(len(r.get("rules", ())) for r in rows)
+    for r in sorted(rows, key=lambda r: -len(r.get("rules", ()))):
+        if total <= MAX_UNCHECKED_RULES:
+            break
+        total -= len(r.pop("rules", ()))
+    if every or rows:
+        result["unchecked_by"] = {"all": every, "sources": rows}
+        result["unchecked"] = list(dict.fromkeys([*every, *(r["place"] for r in rows)]))[:MAX_UNCHECKED]
+
+
 def stage_of(message: str) -> str:
     """Этап по сообщению прогресса: «ports 3/10» - ports, «testssl 192.0.2.1:443» - testssl,
     «nuclei http», «web crawl», «dns axfr» - как есть (первые два слова)."""
@@ -672,18 +733,70 @@ def timed(report: Report, timings: dict[str, float],
     return wrapped, close
 
 
-async def run(spec: dict, guard: Guard, report: Report) -> dict:
+async def run(spec: dict, guard: Guard, report: Report, *, deadline: float | None = None) -> dict:
+    """Внешний скан. deadline - срок задачи по часам цикла событий (loop.time()): этапы ограничены его остатком,
+    а за FINISH_RESERVE секунд до срока идущий этап останавливается и сдается частичный итог (result["partial"]):
+    находки, coverage пройденных этапов, причина в errors. Без срока - до конца."""
+    result: dict = {"profile": spec["profile"], "dns": {}, "ptr": {}, "subdomains": [], "hosts": [], "tls": {},
+                    "findings": [], "coverage": [], "errors": [], "tools": _versions()}
+    stage = {"message": "start"}
+
+    async def tracked(progress: int, message: str) -> None:
+        stage["message"] = message
+        await report(progress, message)
+
+    body = asyncio.create_task(_scan(spec, guard, tracked, result, deadline))
+    try:
+        if deadline is None:
+            return await body
+        loop = asyncio.get_running_loop()
+        await asyncio.wait({body}, timeout=max(0.0, deadline - FINISH_RESERVE - loop.time()))
+        if not body.done():
+            # процессы этапа останавливаются (tools.run: SIGTERM, затем SIGKILL), finally скана дописывает
+            # unchecked и timings и убирает каталог задачи
+            body.cancel()
+            await asyncio.wait({body})
+    except asyncio.CancelledError:
+        body.cancel()
+        await asyncio.wait({body})
+        raise
+    if not body.cancelled():
+        return body.result()  # успел сам или упал сам (TargetError, отмена пользователем) - как есть
+    result["partial"] = True
+    result["errors"].append(f"time limit: the scan was stopped at «{clean(stage['message'], 60)}» to hand in "
+                            "a partial result; the stopped and later stages are not in coverage")
+    result["summary"] = {
+        "hosts_up": sum(1 for h in result["hosts"] if h["open_ports"]),
+        "open_ports": sum(len(h["open_ports"]) for h in result["hosts"]),
+    }
+    fit(result)
+    return result
+
+
+async def _scan(spec: dict, guard: Guard, report: Report, result: dict, deadline: float | None) -> dict:
     asset = spec["asset"]
     kind = asset["kind"]
     host = asset.get("host")
     hostname = host if host and not _is_ip(host) else None
-    result: dict = {"profile": spec["profile"], "dns": {}, "ptr": {}, "subdomains": [], "hosts": [], "tls": {},
-                    "findings": [], "coverage": [], "errors": [], "tools": _versions()}
+    loop = asyncio.get_running_loop()
+
+    def limit(seconds: float) -> float:
+        """Предел этапа: свой, но не больше остатка срока задачи без запаса на сдачу итога."""
+        if deadline is None:
+            return seconds
+        return max(1.0, min(seconds, deadline - FINISH_RESERVE - loop.time()))
+
     timings: dict[str, float] = {}
     report, close_stage = timed(report, timings)
     findings: list[dict] = result["findings"]
     coverage: list[str] = result["coverage"]
-    unchecked: list[str] = []
+    unchecked: list[str] = []  # не проверено ни одним источником
+    unchecked_src: list[dict] = []  # не проверено одним источником (а с rules - его отдельными правилами)
+
+    def hold(source: str, places: list[str], rules: dict[str, list[str]] | None = None) -> None:
+        unchecked_src.extend({"source": source, "place": p} for p in places)
+        unchecked_src.extend({"source": source, "place": p, "rules": r} for p, r in (rules or {}).items())
+
     workdir = Path(tempfile.mkdtemp(prefix=f"kaskan-{spec['id']}-"))
     wb_task: asyncio.Task | None = None  # запрос к веб-архиву идет фоном, пока сканируются порты
     try:
@@ -807,20 +920,18 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         else:
             plan = [(ip, ports) for ip in ips]
         await report(8, "ports")
+        ports_budget = limit(DEEP_PORTS_BUDGET if deep else PORTS_BUDGET)
         open_by_ip, done_by_ip, complete = await sweep(
             guard, plan, report, concurrency=DEEP_CONCURRENCY if deep else CONCURRENCY,
-            connect_s=DEEP_CONNECT_TIMEOUT if deep else CONNECT_TIMEOUT,
-            budget=DEEP_PORTS_BUDGET if deep else PORTS_BUDGET)
+            connect_s=DEEP_CONNECT_TIMEOUT if deep else CONNECT_TIMEOUT, budget=ports_budget)
         # какие порты проверялись на всех адресах: панель сравнивает сканы только по общим портам
         common = set.intersection(*done_by_ip.values()) if done_by_ip else set()
         result["scanned_ports"] = compact_ports(common)
         if complete:
             coverage.append("ports")
         else:
-            result["errors"].append(f"ports: time limit {(DEEP_PORTS_BUDGET if deep else PORTS_BUDGET) // 60} min, "
+            result["errors"].append(f"ports: time limit {int(ports_budget) // 60} min, "
                                     f"checked {len(common)} ports on every address")
-        for ip in ips:
-            findings += checks.exposure_checks(ip, open_by_ip[ip])
 
         # ------------------------------------------------ службы, HTTP, сертификаты
         await report(32, "services")
@@ -847,14 +958,22 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
             if not open_ports and kind == "network":
                 continue
             entry: dict = {"ip": ip, "open_ports": []}
-            if len(open_ports) > MAX_OPEN_PORTS:
+            if answers_all(len(open_ports), len(done_by_ip[ip])):
+                # SYN-прокси или ловушка: «открытые» порты ничего не говорят о службах. Не разбираем их и не даем
+                # находок (открытые порты, управляющие службы); прошлые находки адреса не закрываются
                 entry["answers_all"] = len(open_ports)
-                result["errors"].append(f"{ip}: {len(open_ports)} ports accept connections (SYN proxy or tarpit), "
-                                        "only well-known ports are inspected")
-                open_ports = [p for p in open_ports if p in known]
+                result["errors"].append(f"{ip}: {len(open_ports)} of {len(done_by_ip[ip])} ports accept connections "
+                                        "(SYN proxy or tarpit), the ports are not inspected")
+                unchecked += ip_prefixes(ip) + ([f"http://{hostname}:", f"https://{hostname}:"] if hostname else [])
+                result["hosts"].append(entry)
+                continue
+            findings += checks.exposure_checks(ip, open_ports)
             # разбираются сначала известные порты, потом остальные по возрастанию
             order = sorted(open_ports, key=lambda p: (p not in known, p))
             full = set(order[:max_fp])
+            # порты сверх max_fp не разобраны: их прошлые находки не закрываются
+            for port in order[max_fp:]:
+                unchecked += port_places(ip, port, hostname)
             https_open = any(p in HTTPS_PORTS or (p == site_port and site_scheme == "https") for p in open_ports)
             done = await asyncio.gather(*(one(ip, port, port in full) for port in open_ports))
             for item, extra in done:
@@ -1044,14 +1163,17 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         # ------------------------------------------------ ssh-audit
         await report(40, "ssh-audit")
         ok = True
-        for ip, port in ssh_targets[:5]:
+        for ip, port in ssh_targets[:MAX_SSH_AUDIT]:
             guard.check(ip)
             try:
-                found, _banner = await tools.ssh_audit(ip, port, workdir, 90)
+                found, _banner = await tools.ssh_audit(ip, port, workdir, limit(90))
                 findings += found
             except (tools.ToolError, TimeoutError) as exc:
                 ok = False
                 _tool_failed(result, spec, "ssh-audit", f"ssh-audit {ip}:{port}", exc)
+        # порты SSH сверх предела ssh-audit не проверял: их прошлые находки ssh не закрываются
+        for ip, port in ssh_targets[MAX_SSH_AUDIT:]:
+            unchecked.append(f"{f'[{ip}]' if ':' in ip else ip}:{port}")
         if ok:
             coverage.append("ssh")
 
@@ -1061,7 +1183,7 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
             await report(45 + n * 5, f"testssl {ip}:{port}")
             guard.check(ip)
             try:
-                found, grade = await tools.testssl(ip, port, hostname, workdir, 420)
+                found, grade = await tools.testssl(ip, port, hostname, workdir, limit(420))
                 findings += found
                 result["tls"][f"{ip}:{port}"] = {"grade": grade}
             except (tools.ToolError, TimeoutError) as exc:
@@ -1081,10 +1203,16 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         detect_ok = True  # проходы panels и tech отработали: по ним можно отбирать шаблоны
         try:
             # панели управления, видные из интернета (шаблоны уровня info; уровни low и выше - в прогоне http)
-            findings += await tools.nuclei_panels(http_targets[:max_http], workdir, hostname, 1800 if deep else 600,
-                                                  tech, signs)
+            partial: list[str] = []
+            findings += await tools.nuclei_panels(http_targets[:max_http], workdir, hostname,
+                                                  limit(1800 if deep else 600), tech, signs, incomplete=partial)
             drop_bitrix_panel_dups(findings)
             edge.drop_panel_dups(findings, hostname)
+            if partial:
+                # адрес снят с прогона (-mhe) или ошибок много: признаки и технологии по нему неполные
+                tech_ok = detect_ok = False
+                hold("nuclei_panels", partial)
+                result["errors"].append(f"nuclei panels: {len(partial)} target(s) checked partly (network errors)")
             if len(http_targets) <= max_http:
                 coverage.append("nuclei_panels")
         except (tools.ToolError, TimeoutError) as exc:
@@ -1093,9 +1221,14 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         await report(70, "nuclei tech")
         try:
             # технологии с версиями (CMS, фреймворки, плагины WordPress): CVE по ним ищет панель
+            partial = []
             for where, items in (await tools.nuclei_tech(http_targets[:max_http], workdir, hostname,
-                                                         1800 if deep else 900, signs)).items():
+                                                         limit(1800 if deep else 900), signs,
+                                                         incomplete=partial)).items():
                 tech.setdefault(where, []).extend(items)
+            if partial:
+                tech_ok = detect_ok = False
+                result["errors"].append(f"nuclei tech: {len(partial)} target(s) checked partly (network errors)")
         except (tools.ToolError, TimeoutError) as exc:
             tech_ok = detect_ok = False
             _tool_failed(result, spec, "nuclei", "nuclei tech", exc)
@@ -1117,7 +1250,11 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         result["nuclei_http"] = {"selection": select, "probes": probes, "runs": runs,
                                  "reason": "" if select else ("deep" if deep else "detection incomplete")}
         try:
-            await tools.nuclei_http(plan, workdir, hostname, 7200 if deep else 2400, findings, runs)
+            partial = []
+            await tools.nuclei_http(plan, workdir, hostname, limit(7200 if deep else 2400), findings, runs, partial)
+            if partial:
+                hold("nuclei", partial)
+                result["errors"].append(f"nuclei http: {len(partial)} target(s) checked partly (network errors)")
             if len(http_targets) <= max_http:
                 coverage.append("nuclei")
         except (tools.ToolError, TimeoutError) as exc:
@@ -1209,7 +1346,7 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
                     hostname if hostname and not _is_ip(hostname) else None,
                     f"{scheme}://{hostname}:{port}" if hostname else _url(scheme, ip, port), hint["product"], root))
             item["storage"] = {"product": hint["product"], **({"listing": True} if root else {})}
-        st_budget = storage.DEEP_BUDGET if deep else storage.BUDGET
+        st_budget = limit(storage.DEEP_BUDGET if deep else storage.BUDGET)
         try:
             async with asyncio.timeout(st_budget + 30):
                 got_st = await storage.scan(refs, own_s3, guard, budget_s=st_budget)
@@ -1299,7 +1436,12 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         await report(92, "nuclei expose")
         try:
             # открытые файлы, документация API, логи, служебные страницы (отобранные шаблоны уровня info)
-            findings += await tools.nuclei_expose(http_targets[:max_http], workdir, hostname, 1800 if deep else 600)
+            partial = []
+            findings += await tools.nuclei_expose(http_targets[:max_http], workdir, hostname,
+                                                  limit(1800 if deep else 600), incomplete=partial)
+            if partial:
+                hold("nuclei_expose", partial)
+                result["errors"].append(f"nuclei expose: {len(partial)} target(s) checked partly (network errors)")
             if len(http_targets) <= max_http:
                 coverage.append("nuclei_expose")
         except (tools.ToolError, TimeoutError) as exc:
@@ -1349,7 +1491,17 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         await report(93, "nuclei network")
         try:
             n_net = 120 if deep else 40
-            findings += await tools.nuclei("network", other_targets[:n_net], workdir, None, 1800 if deep else 420)
+            partial = []
+            failed: dict[str, list[str]] = {}
+            findings += await tools.nuclei("network", other_targets[:n_net], workdir, None,
+                                           limit(1800 if deep else 420), incomplete=partial, failed=failed)
+            # шаблон, упавший на порту по сети (таймаут, обрыв), не проверил только свое: не закрываются его находки
+            # там, а не все находки порта (tools.network_gaps)
+            hold("nuclei_network", partial, failed)
+            result["nuclei_network"] = {"targets": min(len(other_targets), n_net), "partial": len(partial),
+                                        "failed_templates": sum(len(r) for r in failed.values())}
+            if partial:
+                result["errors"].append(f"nuclei network: {len(partial)} target(s) checked partly (network errors)")
             if len(other_targets) <= n_net:
                 coverage.append("nuclei_network")
         except (tools.ToolError, TimeoutError) as exc:
@@ -1385,8 +1537,12 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
                 take = urls[:max(1, max_urls // max(1, len(targets_by_origin)))]
                 fuzzed += len(take)
                 try:
-                    findings += await tools.nuclei_dast(take, workdir, host, origin,
-                                                         5400 if deep else 1800, oast=oast)
+                    partial = []
+                    findings += await tools.nuclei_dast(take, workdir, host, origin, limit(5400 if deep else 1800),
+                                                         oast=oast, incomplete=partial)
+                    if partial:
+                        hold("dast", partial)
+                        result["errors"].append(f"dast {origin}: checked partly (network errors)")
                 except (tools.ToolError, TimeoutError) as exc:
                     dast_ok = False
                     _tool_failed(result, spec, "nuclei", f"dast {origin}", exc)
@@ -1417,8 +1573,7 @@ async def run(spec: dict, guard: Guard, report: Report) -> dict:
         result["findings"] = unique
         # сверх предела - самые важные; источники отброшенных уходят из coverage, их находки не закроются
         findings_mod.cap(result)
-        if unchecked:
-            result["unchecked"] = list(dict.fromkeys(unchecked))[:2000]
+        scoped_unchecked(result, unchecked, unchecked_src)
         close_stage()
         result["timings"] = {k: round(v) for k, v in timings.items()}
         shutil.rmtree(workdir, ignore_errors=True)

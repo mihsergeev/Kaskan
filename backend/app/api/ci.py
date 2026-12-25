@@ -43,6 +43,11 @@ MAX_QUEUED_TOTAL = 30
 # сколько запросов могут одновременно ждать результат (wait); остальные сразу получают 202
 MAX_WAITING = 8
 _waiting = 0
+# загрузки SBOM в работе (тело читается, разбирается): в базе их еще нет, поэтому лимиты очереди считают их
+# здесь, иначе пачка параллельных загрузок проходила проверку очереди разом. Не больше MAX_UPLOADING всего:
+# тело до 20 МБ лежит в памяти, пока ждет разбора. Бэкенд - один процесс, счетчики в памяти
+MAX_UPLOADING = 4
+_uploading: dict[str, int] = {}
 PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,127}$")
 Priority = Literal["P1", "P2", "P3", "P4"]
 # колонки, которые меняет matcher: ожидание результата перечитывает только их, а не SBOM
@@ -137,22 +142,33 @@ async def submit(request: Request, auth: AuthDep, db: DbDep, project: str = Quer
     pending = CiCheck.status.in_(("queued", "running"))
     mine = await db.scalar(select(func.count()).select_from(CiCheck).where(pending, _user_checks(username)))
     total = await db.scalar(select(func.count()).select_from(CiCheck).where(pending))
-    if mine >= MAX_QUEUED_USER or total >= MAX_QUEUED_TOTAL:
+    # после await выше - проверка и учет загрузки без await между ними
+    uploading = sum(_uploading.values())
+    if (mine + _uploading.get(username, 0) >= MAX_QUEUED_USER or total + uploading >= MAX_QUEUED_TOTAL
+            or uploading >= MAX_UPLOADING):
         raise errors.fail("too_many_checks", status.HTTP_429_TOO_MANY_REQUESTS)
-    who = username + (f" (token {auth.token.name})" if auth.token is not None else "")
-    await db.commit()  # загрузка и разбор - без соединения пула
-    body = await read_limited(request, MAX_SBOM, READ_SECONDS)
-    async with report_mod.heavy():
-        try:
-            sbom_gz, fmt, n = await run_in_threadpool(parse_sbom, body)
-        except ValueError as exc:
-            raise errors.fail(str(exc)) from None
-    del body
-    c = CiCheck(project=project, ref="".join(ch for ch in ref if ch.isprintable())[:128], fail_on=fail_on, format=fmt,
-                components=n, status="queued", requested_by=who[:80], sbom=sbom_gz)
-    del sbom_gz
-    db.add(c)
-    await db.commit()
+    _uploading[username] = _uploading.get(username, 0) + 1
+    try:
+        who = username + (f" (token {auth.token.name})" if auth.token is not None else "")
+        await db.commit()  # загрузка и разбор - без соединения пула
+        body = await read_limited(request, MAX_SBOM, READ_SECONDS)
+        async with report_mod.heavy():
+            try:
+                sbom_gz, fmt, n = await run_in_threadpool(parse_sbom, body)
+            except ValueError as exc:
+                raise errors.fail(str(exc)) from None
+        del body
+        c = CiCheck(project=project, ref="".join(ch for ch in ref if ch.isprintable())[:128], fail_on=fail_on,
+                    format=fmt, components=n, status="queued", requested_by=who[:80], sbom=sbom_gz)
+        del sbom_gz
+        db.add(c)
+        await db.commit()
+    finally:
+        left = _uploading.get(username, 0) - 1
+        if left > 0:
+            _uploading[username] = left
+        else:
+            _uploading.pop(username, None)
     db.expire(c, ["sbom"])  # ожидание результата не держит SBOM в памяти сессии
     await audit.record(db, auth.user.username, "ci_check", f"ci:{project}", f"#{c.id} {fmt} {n} components",
                        client_ip(request))

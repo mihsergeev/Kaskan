@@ -20,7 +20,7 @@ out=$(mktemp)
 bin=$(mktemp -d)
 trap 'rm -rf "$out" "$bin"' EXIT
 # go install, а не go run: go run заменяет код возврата 3 («найдены уязвимости») на 1
-GOBIN="$bin" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GOBIN="$bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 set +e
 "$bin/govulncheck" "$@" >"$out" 2>&1
 rc=$?

@@ -56,6 +56,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from app.match.names import srpm_name
+
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 # значения host.virtualization от агента, при которых это точно виртуальная машина
 VM_KINDS = {"kvm", "vmware", "virtualbox", "hyper-v", "xen", "gce", "openstack", "vm"}
@@ -95,8 +97,6 @@ _RPM_FIRMWARE = re.compile(r"^([a-z0-9._+-]*firmware[a-z0-9._+-]*|microcode_ctl)
 RPM_LEGACY = {"telnet", "ftp", "rsh", "talk", "tftp"}  # и исходные, и клиенты; *-server - нет
 # kmod и его библиотека - утилиты modprobe, а не сторонние модули
 _RPM_KMOD_SYSTEM = {"kmod", "kmod-libs", "kmod-devel"}
-# версия и выпуск в имени SRPM: qemu-kvm-8.2.0-11.el9_4.6 -> qemu-kvm
-_RPM_NVR = re.compile(r"^(.+)-([^-]*\d[^-]*)-(\d[^-]*)$")
 
 # ---------------------------------------------------------------- apk
 _APK_QEMU_TOOL = re.compile(
@@ -179,13 +179,6 @@ class Extra:
     pm: str = "apt"  # apt | dnf | yum | apk - для команд
     init: str = "systemd"  # systemd | openrc - для проверки служб
     also: list[str] = field(default_factory=list)  # удалить вместе: метапакет build-base на Alpine
-
-
-def srpm_name(source: str) -> str:
-    """Имя исходного пакета rpm без версии: qemu-kvm-8.2.0-11.el9_4.6(.src.rpm) -> qemu-kvm."""
-    s = source.removesuffix(".src.rpm")
-    m = _RPM_NVR.match(s)
-    return m.group(1) if m else s
 
 
 def context(report: dict | None, packages: Iterable[tuple[str, str, str]]) -> Ctx:

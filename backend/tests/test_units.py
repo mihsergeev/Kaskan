@@ -1,10 +1,14 @@
 """Модульные проверки без базы."""
 
+import socket
 from types import SimpleNamespace
 
-from app import ratelimit, totp
+import pytest
+
+from app import clientip, ratelimit, totp
 from app.bootstrap import password_problem
 from app.clientip import client_ip
+from app.config import get_settings
 from app.security import hash_password, verify_password
 
 SECRET = "JBSWY3DPEHPK3PXP"
@@ -42,12 +46,75 @@ def _req(peer: str, xff: str | None):
     return SimpleNamespace(client=SimpleNamespace(host=peer), headers=headers)
 
 
-def test_client_ip_counts_only_own_proxies():
+@pytest.fixture
+def proxies(monkeypatch):
+    """Свой прокси (nginx фронтенда) - 10.0.0.2; имя frontend в тестах не резолвится."""
+    clientip.reset()
+    monkeypatch.setattr(get_settings(), "trusted_proxies", "10.0.0.2")
+    yield
+    clientip.reset()
+
+
+def test_client_ip_counts_only_own_proxies(proxies):
     assert client_ip(_req("10.0.0.2", "6.6.6.6, 203.0.113.7"), hops=1) == "203.0.113.7"
     assert client_ip(_req("10.0.0.2", "6.6.6.6, 203.0.113.7, 10.0.0.9"), hops=2) == "203.0.113.7"
     assert client_ip(_req("10.0.0.2", "6.6.6.6"), hops=0) == "10.0.0.2"
     assert client_ip(_req("10.0.0.2", None), hops=1) == "10.0.0.2"
     assert client_ip(_req("10.0.0.2", "garbage"), hops=1) == "10.0.0.2"
+
+
+def test_client_ip_ignores_forwarded_for_from_other_neighbours(proxies):
+    """Сканер, feeds, matcher и notifier достают uvicorn напрямую: их X-Forwarded-For не обходит
+    KASKAN_COLLECTOR_IPS=auto, лимиты по адресу и журнал."""
+    assert client_ip(_req("10.0.7.5", "198.51.100.7"), hops=1) == "10.0.7.5"
+    assert client_ip(_req("10.0.7.5", "6.6.6.6, 198.51.100.7, 10.0.0.9"), hops=2) == "10.0.7.5"
+    assert not clientip.trusted_peer(_req("10.0.7.5", None))
+    assert not clientip.trusted_peer(_req("not-an-ip", None))
+    # loopback - сам контейнер бэкенда (healthcheck, тесты через ASGI)
+    assert client_ip(_req("127.0.0.1", "198.51.100.7"), hops=1) == "198.51.100.7"
+    assert client_ip(_req("::ffff:10.0.0.2", "198.51.100.7"), hops=1) == "198.51.100.7"
+
+
+def test_trusted_proxies_names_and_networks(monkeypatch):
+    clientip.reset()
+    calls = []
+    answers = {"frontend": ["10.0.5.3"]}
+    clock = [1000.0]
+
+    def fake_getaddrinfo(host, *args, **kwargs):
+        calls.append(host)
+        if host not in answers:
+            raise socket.gaierror(socket.EAI_NONAME, "not found")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in answers[host]]
+
+    monkeypatch.setattr(clientip.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(clientip, "_clock", lambda: clock[0])
+    monkeypatch.setattr(get_settings(), "trusted_proxies", "frontend, 192.0.2.0/28, missing.invalid")
+    try:
+        assert client_ip(_req("10.0.5.3", "198.51.100.7"), hops=1) == "198.51.100.7"
+        assert client_ip(_req("192.0.2.9", "198.51.100.7"), hops=1) == "198.51.100.7"
+        assert calls == ["frontend", "missing.invalid"]
+        clock[0] += 1
+        assert client_ip(_req("192.0.2.17", "198.51.100.7"), hops=1) == "192.0.2.17"
+        assert len(calls) == 4  # незнакомый адрес перерезолвил имена
+        # фронтенд пересоздан с новым адресом: через MISS_REFRESH незнакомый адрес снова перерезолвит
+        answers["frontend"] = ["10.0.5.4"]
+        clock[0] += clientip.MISS_REFRESH
+        assert client_ip(_req("10.0.5.4", "198.51.100.7"), hops=1) == "198.51.100.7"
+        assert len(calls) == 6
+        # поток запросов от чужого адреса DNS не нагружает: не чаще раза в MISS_REFRESH
+        clock[0] += 1
+        for _ in range(20):
+            assert client_ip(_req("10.0.7.5", "198.51.100.7"), hops=1) == "10.0.7.5"
+        assert len(calls) == 6
+        # старый адрес больше не свой
+        assert client_ip(_req("10.0.5.3", "198.51.100.7"), hops=1) == "10.0.5.3"
+        # и не реже раза в REFRESH имена перерезолвятся даже без незнакомых адресов
+        clock[0] += clientip.REFRESH
+        assert client_ip(_req("10.0.5.4", "198.51.100.7"), hops=1) == "198.51.100.7"
+        assert len(calls) == 8
+    finally:
+        clientip.reset()
 
 
 def test_ratelimit_lockout_and_expiry():

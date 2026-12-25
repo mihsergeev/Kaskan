@@ -5,13 +5,16 @@ import { errorText } from '../../errors'
 import { fmtDate } from '../../format'
 import { useI18n } from '../../i18n'
 import { jobKindText, jobOutcomeText } from '../../labels'
-import { Progress, StatusPill } from '../../ui'
+import { JobLink, LoadFailed, Progress, StatusPill, tabListKeys } from '../../ui'
 import { EmptyState } from '../../illustrations'
 import { DeepWait, useDeepWindow, waitsForWindow } from './deepWindow'
 import { JobModal } from './JobResult'
 import { pollVisible } from '../../poll'
 
 type Filter = 'active' | 'all' | 'failed'
+
+/** Сколько задач запрашивать: больше - уточнять фильтром */
+const JOBS_LIMIT = 200
 
 export function ScansPage({ me, openId = null, onOpenAsset }: { me: Me; openId?: number | null; onOpenAsset: (id: number) => void }) {
   const { t, lang } = useI18n()
@@ -30,7 +33,7 @@ export function ScansPage({ me, openId = null, onOpenAsset }: { me: Me; openId?:
   useEffect(() => { shownFilter.current = filter }, [filter])
   const load = useCallback(() => {
     queueState().then(setState).catch(() => {})
-    listJobs({ status: filter === 'all' ? undefined : filter, limit: 200 })
+    listJobs({ status: filter === 'all' ? undefined : filter, limit: JOBS_LIMIT })
       .then((rows) => { if (shownFilter.current === filter) { setJobs(rows); setError(null) } })
       .catch((err) => { if (shownFilter.current === filter) setError(errorText(err, t)) })
   }, [filter, t])
@@ -84,16 +87,17 @@ export function ScansPage({ me, openId = null, onOpenAsset }: { me: Me; openId?:
         </div>
       )}
       <div className="card">
-        <div className="tabs" role="tablist">
+        <div className="tabs" role="tablist" aria-label={t('Какие задачи показать')} onKeyDown={tabListKeys}>
           {([['all', 'Все'], ['active', 'Активные'], ['failed', 'С ошибкой']] as [Filter, string][]).map(([f, l]) => (
-            <button key={f} role="tab" aria-selected={filter === f}
+            <button key={f} role="tab" aria-selected={filter === f} aria-controls="scans-list" tabIndex={filter === f ? 0 : -1}
               className={filter === f ? 'tab tab-active' : 'tab'} onClick={() => setFilter(f)}>
               {t(l)}
             </button>
           ))}
         </div>
-        {error && <p className="form-error">{error}</p>}
-        {jobs === null ? <p className="muted">{t('Загрузка…')}</p> : jobs.length === 0 ? (
+        <div id="scans-list" role="tabpanel">
+        {error && jobs !== null && <p role="alert" className="form-error">{error}</p>}
+        {jobs === null ? (error ? <LoadFailed error={error} onRetry={load} /> : <p className="muted">{t('Загрузка…')}</p>) : jobs.length === 0 ? (
           filter === 'failed' ? (
             <EmptyState kind="allClear" title={t('Задач с ошибкой нет')}
               text={t('Ни одна проверка не завершилась ошибкой.')} />
@@ -117,7 +121,7 @@ export function ScansPage({ me, openId = null, onOpenAsset }: { me: Me; openId?:
               <tbody>
                 {jobs.map((j) => (
                   <tr key={j.id} onClick={() => setOpen(j.id)}>
-                    <td className="mono">{j.id}</td>
+                    <td><JobLink id={j.id} onOpen={setOpen} /></td>
                     <td>
                       <button className="link" onClick={(e) => { e.stopPropagation(); onOpenAsset(j.asset_id) }}>
                         {j.asset_name}
@@ -147,10 +151,19 @@ export function ScansPage({ me, openId = null, onOpenAsset }: { me: Me; openId?:
                 ))}
               </tbody>
             </table>
+            {jobs.length >= JOBS_LIMIT && (
+              <p className="muted small">{t('Показаны первые {n}, уточните фильтр.', { n: jobs.length })}</p>
+            )}
           </div>
         )}
+        </div>
       </div>
-      {open !== null && <JobModal jobId={open} isAdmin={isAdmin} onClose={() => { setOpen(null); load() }} />}
+      {open !== null && <JobModal jobId={open} isAdmin={isAdmin} onClose={() => {
+        setOpen(null)
+        // задача из ссылки закрыта: адрес - снова список, иначе обновление страницы откроет ее опять
+        if (open === openId) window.location.hash = '/scans'
+        else load()
+      }} />}
     </section>
   )
 }

@@ -83,7 +83,7 @@ function SshFromCard({ me, initial }: { me: Me; initial: string }) {
           <button type="submit" disabled={value.trim() === saved}>{t('Сохранить')}</button>
         </form>
       ) : <p className="mono">{saved || t('не задан')}</p>}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
     </div>
   )
 }

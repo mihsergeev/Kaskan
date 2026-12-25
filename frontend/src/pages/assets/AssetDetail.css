@@ -356,3 +356,11 @@ dl.kv.conn-extra { margin-top: 0.75rem; }
 /* Активные проверки (DAST) в карточке разрешения */
 .active-tests { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
 .active-tests p { margin: 0.35rem 0 0; }
+
+/* Подтверждение владения в карточке разрешения (ScanApproval.tsx VerifyOwnership) */
+.verify-ownership { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+.verify-ownership > summary { cursor: pointer; }
+.verify-ownership p { margin: 0.35rem 0 0; }
+.verify-way { display: grid; gap: 0.35rem; justify-items: start; margin-top: 0.6rem; }
+.verify-way > .copy-box { justify-self: stretch; }
+.verify-way ul { margin: 0; padding-left: 1.2rem; }

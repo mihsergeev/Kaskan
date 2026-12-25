@@ -1,6 +1,8 @@
-// Tests for collector messages split into calm notes and real warnings (src/pages/assets/collectorNotes.ts).
+// Tests for collector messages split into calm notes and real warnings (src/pages/assets/collectorNotes.ts) and
+// connection errors with an address (src/connError.ts).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { CLUSTER_BUSY_TEXT, connErrorIp } from '../src/connError.ts'
 import { splitCollectorErrors } from '../src/pages/assets/collectorNotes.ts'
 
 // as the Windows agent 0.11 sent them (a production panel, Windows Server 2022, 14.12.2026)
@@ -40,4 +42,17 @@ test('an agent unit from an older install.sh is a note, not a warning', () => {
   const { notes, warnings } = splitCollectorErrors([old, 'tmp: syft: no space left on device'])
   assert.equal(notes.length, 1)
   assert.deepEqual(warnings, ['tmp: syft: no space left on device'])
+})
+
+test('cluster_busy and ip_denied carry the address after the code', () => {
+  // as api/collector.py writes it (tests/test_intake_hardening.py)
+  assert.equal(connErrorIp('cluster_busy:198.51.100.9', 'cluster_busy'), '198.51.100.9')
+  assert.equal(connErrorIp('ip_denied:2001:db8::1', 'ip_denied'), '2001:db8::1')
+  assert.equal(connErrorIp('cluster_busy:198.51.100.9', 'ip_denied'), '')
+  assert.equal(connErrorIp('cluster_busy', 'cluster_busy'), '')
+  assert.equal(connErrorIp('cluster_busy:', 'cluster_busy'), '')
+  assert.equal(connErrorIp('timeout', 'cluster_busy'), '')
+  assert.equal(connErrorIp(undefined, 'cluster_busy'), '')
+  assert.equal(connErrorIp(`cluster_busy:${'1'.repeat(200)}`, 'cluster_busy').length, 64)
+  assert.match(CLUSTER_BUSY_TEXT, /\{ip\}/)
 })

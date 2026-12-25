@@ -402,3 +402,30 @@ export function jsapiView(jsapi: unknown): JsapiView | null {
     items: items.sort((a, b) => JSAPI_STATES.indexOf(a.state) - JSAPI_STATES.indexOf(b.state)),
   }
 }
+
+export type ScanLimits = {
+  /** сервер по имени, допущенный только подтверждением владения: проверены одни веб-порты (scanner external.py) */
+  webOnly: boolean
+  /** адреса без маршрута от сканера (обычно IPv6 при выключенном IPv6 в сети сканера): не проверялись */
+  skippedIps: string[]
+  /** находки сверх предела отброшены (findings.cap/fit): сколько и каких источников */
+  dropped: number
+  droppedSources: string[]
+  /** итог не влезал в предел размера: тексты находок сокращены (findings.fit, последний сокращенный ключ) */
+  trimmed: boolean
+}
+
+/** Что скан сознательно не проверил или урезал. null - ограничений не было. */
+export function scanLimits(result: unknown): ScanLimits | null {
+  const r = obj(result)
+  if (!r) return null
+  const cut = obj(r.truncated)
+  const limits: ScanLimits = {
+    webOnly: r.web_only === true,
+    skippedIps: strs(r.skipped_ips, 64).map((ip) => ip.slice(0, 64)),
+    dropped: num(cut?.dropped) ?? 0,
+    droppedSources: strs(cut?.sources, 20),
+    trimmed: str(r.trimmed) !== '',
+  }
+  return limits.webOnly || limits.skippedIps.length > 0 || limits.dropped > 0 || limits.trimmed ? limits : null
+}

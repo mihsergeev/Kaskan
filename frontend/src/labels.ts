@@ -1,5 +1,6 @@
 // Подписи и пояснения этапа 1. Все строки русские, перевод - в i18n.tsx.
 import type { AlertKind, AssetKind, ChannelType, Criticality, Finding, FindingStatus, Job, JobKind, JobStatus, Priority, Profile, Severity } from './api'
+import { CLUSTER_BUSY_TEXT, connErrorIp } from './connError'
 import { APIDOCS_GROUPS, BITRIX_GROUPS, guideKey, ONEC_GROUPS } from './guides'
 
 export const KIND_LABEL: Record<AssetKind, string> = {
@@ -108,6 +109,16 @@ export const REASON_TEXT: Record<string, string> = {
   bad_signature: 'Подпись манифеста сборок не сошлась: сборки не раздаются.',
   bad_manifest: 'Манифест сборок поврежден.',
   not_a_cluster: 'Доступ к API настраивается только для объекта типа «Кластер».',
+  cluster_busy: 'Помощник уже работает с другого адреса (IP).',
+  // подтверждение владения (backend app/verify.py, api/assets.py verify_asset)
+  token_not_found: 'Токен не найден.',
+  file_not_found: 'Файл не найден: адрес ответил не 200 (переадресация не учитывается).',
+  unreachable: 'Не удалось подключиться к сайту.',
+  private_use_scope: 'Адрес во внутренней сети: владение так не подтверждается, нужно разрешение администратора на проверки внутренней сети.',
+  dns_needs_hostname: 'Через DNS подтверждается только имя, а не IP-адрес.',
+  http_needs_host: 'Для файла нужен адрес хоста.',
+  network_use_scope: 'Подсеть не подтверждается: нужно разрешение администратора.',
+  target_changed: 'Адрес объекта изменился во время проверки: проверьте еще раз.',
   no_cluster_access: 'Для кластера не задан токен доступа.',
   bad_token: 'Это не похоже на токен учетной записи службы (JWT).',
   bad_ca: 'Сертификат CA не читается: нужен PEM (-----BEGIN CERTIFICATE-----).',
@@ -156,6 +167,9 @@ export function reasonText(raw: string, t: (s: string) => string): string {
   if (!raw) return ''
   const own = /^refused: (\S+) is in the scanner's own network/.exec(raw)
   if (own) return t('Сканер не проверяет адрес {ip}: это его собственная служебная сеть.').replace('{ip}', own[1])
+  // повторная регистрация помощника кластера с нового адреса при живом прежнем поде (api/collector.py)
+  const busy = connErrorIp(raw, 'cluster_busy')
+  if (busy) return t(CLUSTER_BUSY_TEXT).replace('{ip}', busy)
   const [head, tail] = raw.includes(':') ? [raw.slice(0, raw.indexOf(':')), raw.slice(raw.indexOf(':') + 1)] : [raw, '']
   if (tail && REASON_TEXT[tail]) return t(REASON_TEXT[tail])
   if (REASON_TEXT[head]) return t(REASON_TEXT[head])

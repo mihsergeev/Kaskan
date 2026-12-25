@@ -21,10 +21,11 @@ import json
 import time
 import zlib
 from collections import deque
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 
 from app import errors, jobs, system, targets, wayback_cache
@@ -33,8 +34,8 @@ from app.api.collector import read_limited
 from app.collector import report as report_mod
 from app.config import get_settings
 from app.deps import DbDep
-from app.models import Asset, HostConnection, Job
-from app.schemas import ClaimIn, FinishIn, ProgressIn, ScannerErrorIn
+from app.models import Asset, HostConnection, Job, PanelError
+from app.schemas import ClaimIn, FinishIn, ProgressIn, RunnerName, ScannerErrorIn
 from app.selfcheck import service as selfcheck_service
 from app.selfcheck.sources import MAX_SBOM, Got
 
@@ -102,12 +103,20 @@ async def progress(job_id: int, body: ProgressIn, _: Scanner, db: DbDep) -> dict
     return {"cancel": await jobs.heartbeat(db, job_id, body.runner, body.progress, body.message)}
 
 
+def _parse_result(body: bytes) -> FinishIn:
+    return FinishIn.model_validate(json.loads(body))
+
+
 @router.post("/jobs/{job_id}/finish")
-async def finish(job_id: int, body: FinishIn, _: Scanner, db: DbDep, request: Request) -> dict:
-    raw = request.headers.get("content-length", "0")
-    if raw.isdigit() and int(raw) > MAX_RESULT:
-        raise errors.fail("too_large", status.HTTP_413_CONTENT_TOO_LARGE)
-    ok = await jobs.finish(db, job_id, body.runner, body.status, body.result, body.error)
+async def finish(job_id: int, _: Scanner, db: DbDep, request: Request) -> dict:
+    """Итог задачи до MAX_RESULT байт JSON. Размер проверяется до разбора, в том числе без Content-Length
+    (chunked): тело не читается в память сверх предела и не разбирается. Разбор - в потоке, как у /finish-gz."""
+    body = await read_limited(request, MAX_RESULT)
+    try:
+        fin = await asyncio.to_thread(_parse_result, bytes(body))
+    except (ValueError, RecursionError, ValidationError):
+        raise errors.fail("bad_request") from None
+    ok = await jobs.finish(db, job_id, fin.runner, fin.status, fin.result, fin.error)
     return {"accepted": ok}
 
 
@@ -243,6 +252,36 @@ async def panel_error(body: ScannerErrorIn, _: Scanner, request: Request) -> dic
     rid = await pe.record(request.app.state.session_factory, source="scanner", action=action,
                           message=body.message, detail=f"{head}\n{body.detail}".rstrip())
     return {"recorded": rid is not None}
+
+
+# Ошибки сканера, которые он сам закрывает, когда проверка снова проходит: самопроверка фаервола выхода идет раз
+# в 6 часов, и без закрытия ошибка висела бы открытой после того, как фаервол поставили; сверка шаблонов nuclei
+# из общего тома - так же
+SELF_RESOLVED_ACTIONS = frozenset({"scanner egress self-check", "scanner nuclei templates check"})
+
+
+class ScannerResolveIn(BaseModel):
+    runner: RunnerName
+    action: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/panel-error/resolve")
+async def panel_error_resolve(body: ScannerResolveIn, _: Scanner, db: DbDep) -> dict:
+    """Проверка сканера снова проходит: его открытые ошибки с этим действием закрываются (только из
+    SELF_RESOLVED_ACTIONS и только этого сканера - по строке «Сканер: имя» в подробностях)."""
+    if body.action not in SELF_RESOLVED_ACTIONS:
+        raise errors.fail("bad_request")
+    head = f"Сканер: {body.runner}"
+    rows = (await db.scalars(select(PanelError).where(
+        PanelError.source == "scanner", PanelError.action == body.action, PanelError.resolved.is_(False)))).all()
+    now = datetime.now(UTC)
+    done = 0
+    for row in rows:
+        if (row.detail or "").split("\n", 1)[0] == head:
+            row.resolved, row.resolved_at, row.resolved_by, row.reopened = True, now, "scanner", False
+            done += 1
+    await db.commit()
+    return {"resolved": done}
 
 
 @router.post("/selfcheck/sbom")

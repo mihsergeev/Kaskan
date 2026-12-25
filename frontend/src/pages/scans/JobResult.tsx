@@ -9,7 +9,7 @@ import { isFinalError } from '../../poll'
 import { splitCollectorErrors } from '../assets/collectorNotes'
 import { DeepWait, useDeepWindow } from './deepWindow'
 import { JobRoute } from './JobRoute'
-import { ScanHow } from './ScanHow'
+import { LimitsPart, ScanHow } from './ScanHow'
 
 /** Подробности задачи. Все данные от проверяемых систем выводятся только как текст. */
 export function JobModal({ jobId, isAdmin = false, onClose }: { jobId: number; isAdmin?: boolean; onClose: () => void }) {
@@ -225,7 +225,7 @@ function DiscoveryView({ result, passive, external }: { result: DiscoveryResult;
           </>)}
         </div>
       )}
-      {external && <ScanHow result={result} />}
+      {external ? <ScanHow result={result} /> : !passive && <LimitsPart result={result} standalone />}
       {(dnsRows.length > 0 || ptrRows.length > 0) && (
         <>
           <h3>DNS</h3>

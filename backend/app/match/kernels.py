@@ -19,7 +19,7 @@
 import re
 from dataclasses import dataclass, field
 
-from app.match import versions
+from app.match import names, versions
 
 # пометка места находки (location) старых ядер: deb:linux#old-kernels
 OLD_MARK = "#old-kernels"
@@ -62,13 +62,12 @@ def deb_build(name: str) -> str:
 
 def keys_of(p) -> set[str]:
     """Места пакета, под которыми его находят движки: исходный пакет у deb/apk (свое сопоставление,
-    Grype, Trivy), имя с версией у rpm (Grype); Trivy пишет пакеты rpm как deb:<исходный пакет>."""
+    Grype, Trivy) и у rpm - имя SRPM без версии (Grype и Trivy, engines.OS_PKG_TYPES); у остальных - имя с версией."""
     if p.type in ("deb", "apk"):
         return {f"{p.type}:{p.source or p.name}"}
-    out = {f"{p.type}:{p.name}@{p.version}"}
     if p.type == "rpm":
-        out.add(f"deb:{p.source or p.name}")
-    return out
+        return {f"rpm:{names.srpm_name(p.source) if p.source else p.name}"}
+    return {f"{p.type}:{p.name}@{p.version}"}
 
 
 def classify(report: dict | None, pkgs: list) -> Split | None:
@@ -93,7 +92,7 @@ def classify(report: dict | None, pkgs: list) -> Split | None:
     current = next((p.version for p in rpms if rel == p.version or rel.startswith(p.version + ".")), "")
     if current:
         for p in rpms:
-            c = versions.natural_compare(p.version, current)
+            c = versions.rpm_compare(p.version, current)
             slots.append((p, "old" if c < 0 else "running" if c == 0 else "newer", p.version))
     if not slots:
         return None

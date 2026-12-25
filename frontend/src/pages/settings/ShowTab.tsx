@@ -140,7 +140,7 @@ export function ShowTab({ me }: { me: Me }) {
           <h3>{t('Свой порог у групп и объектов')}</h3>
           <span className="muted small">{t('остальные наследуют общий')}</span>
         </div>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         {rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (
           <p className="muted small">{t('Своих значений нет: все объекты показывают находки по общему порогу.')}</p>
         ) : (

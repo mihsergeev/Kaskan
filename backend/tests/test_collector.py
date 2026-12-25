@@ -180,9 +180,10 @@ async def test_connection_permissions(app, admin):
     created = (await admin.post(f"/api/assets/{a['id']}/connections", json=body)).json()
     assert created["token"].startswith("kse_")
     # пробел в начале: bash с HISTCONTROL=ignorespace не пишет команду с токеном в историю
-    assert created["command"] == (f' d=$(mktemp -d) && curl -fsSL --proto =https {PANEL}/api/collector/install.sh '
+    # адрес панели - в одинарных кавычках: в нем бывают [ ] (IPv6), а без кавычек shell раскрыл бы их как маску
+    assert created["command"] == (f" d=$(mktemp -d) && curl -fsSL --proto =https '{PANEL}/api/collector/install.sh' "
                                   f'-o "$d/kaskan-install.sh" && printf \'%s\\n\' {created["token"]} | '
-                                  f'sudo sh "$d/kaskan-install.sh" ssh --panel {PANEL}; '
+                                  f'sudo sh "$d/kaskan-install.sh" ssh --panel \'{PANEL}\'; '
                                   'rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
     await elevate(admin)  # управление пользователями по-прежнему с подтверждением пароля
     await admin.post("/api/users", json={"username": "view", "role": "viewer", "password": PW_VIEWER})
@@ -357,7 +358,7 @@ async def test_once_token_single_use(app, admin):
     a = await make_asset(admin)
     created = await _connection(admin, a["id"], "once")
     assert created["command"].endswith(f"&& printf '%s\\n' {created['token']} | "
-                                       f'sh "$d/kaskan-install.sh" once --panel {PANEL}; '
+                                       f'sh "$d/kaskan-install.sh" once --panel \'{PANEL}\'; '
                                        'rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
     hdr = {"authorization": f"Bearer {created['token']}"}
     async with make_client(app) as c:

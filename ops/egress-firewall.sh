@@ -41,6 +41,11 @@
 #   feeds    10.0.0.30/32       # зеркало источников
 #   backend  10.0.0.40/32       # подтверждение владения на внутреннем сайте
 #   dns      10.0.0.2           # резолвер, если Docker берет его не из resolv.conf
+#   scanner-host 10.20.30.5/32  # адрес самого хоста панели (его службы, опубликованные порты)
+#
+# Строки scanner, feeds, notifier, backend открывают только пересылку (FORWARD): сам хост
+# остается закрыт, даже если его адрес входит в открытую сеть. Адреса хоста открываются
+# отдельно, ролями scanner-host, feeds-host, notifier-host, backend-host (INPUT).
 #
 # Флаг «разрешить внутренние адреса» в панели работает, только если эта сеть
 # открыта здесь. Файл с неверными правами или строками не применяется: правила
@@ -50,6 +55,17 @@
 # kaskan-egress-firewall.service (до docker.service, создает DOCKER-USER сам) и
 # хук ExecStartPost в docker.service (заново после каждого запуска Docker, с
 # актуальным списком docker-подсетей).
+#
+# Юнит, хук и таймер (раз в минуту) запускают установленную копию
+# /usr/local/sbin/kaskan-egress-firewall, а не скрипт из каталога панели. После
+# обновления панели копию обновляет только повторный --install: иначе таймер
+# возвращает правила старой версии. --check сравнивает копию с запущенным
+# скриптом, --apply из каталога панели при старой копии предупреждает.
+#
+# Коды --check: 0 - правила совпадают, 2 - ошибка в файле исключений,
+# 3 - действующие правила отличаются или не применены (--apply),
+# 4 - установленная копия отличается от этого скрипта (--install).
+# Если причин несколько, код по первой из списка: 2, 4, 3.
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export LC_ALL=C
@@ -214,7 +230,7 @@ docker_subnets() {
 
 # --- файл исключений ---
 
-declare -A ALLOW=()
+declare -A ALLOW=() ALLOW_HOST=()
 CONF_DNS=()
 
 conf_error() {
@@ -225,7 +241,7 @@ conf_error() {
 read_conf() {
 	[ -e "$CONF" ] || return 0
 	local owner mode dir line role value rest net n=0
-	declare -A allow=()
+	declare -A allow=() allow_host=()
 	local -a dns=()
 	if [ -L "$CONF" ] || [ ! -f "$CONF" ]; then
 		conf_error "не обычный файл, исключения не применены"
@@ -264,6 +280,9 @@ read_conf() {
 			allow[$role]+="$net "
 			[ "${net#*/}" -gt 8 ] || warn "$CONF: строка $n: $role $net открывает очень большую часть адресов"
 			;;
+		scanner-host | feeds-host | notifier-host | backend-host)
+			allow_host[${role%-host}]+="$net "
+			;;
 		dns)
 			[ "${net#*/}" = 32 ] || {
 				conf_error "строка $n: для dns нужен один адрес"
@@ -272,7 +291,7 @@ read_conf() {
 			dns+=("${net%/32}")
 			;;
 		frontend) conf_error "строка $n: фронтенду выход наружу не нужен" ;;
-		*) conf_error "строка $n: неизвестная роль «$role» (scanner, feeds, notifier, backend, dns)" ;;
+		*) conf_error "строка $n: неизвестная роль «$role» (scanner, feeds, notifier, backend, <роль>-host, dns)" ;;
 		esac
 	done <"$CONF"
 	if [ "$CONF_BAD" = 1 ]; then
@@ -280,6 +299,7 @@ read_conf() {
 		return 0
 	fi
 	for role in "${!allow[@]}"; do ALLOW[$role]=${allow[$role]}; done
+	for role in "${!allow_host[@]}"; do ALLOW_HOST[$role]=${allow_host[$role]}; done
 	CONF_DNS=("${dns[@]}")
 }
 
@@ -347,9 +367,13 @@ rules4() {
 				echo "-A KASKAN-$c-$t -d $ns/32 -p udp -m udp --dport 53 -j RETURN"
 				echo "-A KASKAN-$c-$t -d $ns/32 -p tcp -m tcp --dport 53 -j RETURN"
 			done
-			for net in ${ALLOW[$role]:-}; do
-				echo "-A KASKAN-$c-$t -d $net -j RETURN"
-			done
+		done
+		# исключения файла: роль - только пересылка, <роль>-host - адреса самого хоста
+		for net in ${ALLOW[$role]:-}; do
+			echo "-A KASKAN-FWD-$t -d $net -j RETURN"
+		done
+		for net in ${ALLOW_HOST[$role]:-}; do
+			echo "-A KASKAN-IN-$t -d $net -j RETURN"
 		done
 		for net in $DENY4 "${DOCKER4[@]}"; do
 			echo "-A KASKAN-FWD-$t -d $net -j KASKAN-DROP"
@@ -487,13 +511,28 @@ summary() {
 	say "docker-подсети вне закрытых диапазонов (тоже закрыты): ${DOCKER4[*]:-нет}"
 	for role in scanner feeds notifier backend; do
 		[ -z "${ALLOW[$role]:-}" ] || say "открыто для $role: ${ALLOW[$role]}"
+		[ -z "${ALLOW_HOST[$role]:-}" ] || say "адреса хоста, открытые для $role: ${ALLOW_HOST[$role]}"
 	done
 	[ -e "$CONF" ] || say "файла $CONF нет: внутренние сети закрыты для всех ролей"
 }
 
+# установленная копия есть, запущена не она и по содержимому отличается
+self_stale() {
+	local src
+	src=$(readlink -f "$0" 2>/dev/null) || return 1
+	[ -f "$src" ] && [ -f "$SELF" ] && [ -r "$SELF" ] || return 1
+	[ "$src" != "$(readlink -f "$SELF")" ] || return 1
+	[ "$(sha256sum <"$src")" != "$(sha256sum <"$SELF")" ]
+}
+
+stale_hint() {
+	echo "установленная копия $SELF отличается от этого скрипта, юнит и таймер раз в минуту применяют ее правила: обновить - ops/egress-firewall.sh --install"
+}
+
 do_check() {
-	local code=0 role
+	local code=0 role stale=0
 	need_iptables
+	self_stale && stale=1
 	collect
 	summary
 	for role in $ROLES $INTERNAL; do
@@ -509,16 +548,22 @@ do_check() {
 		echo "-I DOCKER-USER 1 -j KASKAN-FWD"
 		echo "-I INPUT 1 -j KASKAN-IN"
 	fi
+	[ "$stale" = 0 ] || say "$(stale_hint)"
 	if [ "$(id -u)" != 0 ]; then
 		say "без root действующие правила не прочитать"
+		[ "$stale" = 0 ] || return 4
 		return 0
 	fi
 	if in_sync iptables rules4 && { ! have6 || in_sync ip6tables rules6; }; then
 		say "действующие правила совпадают"
+	elif [ "$stale" = 1 ]; then
+		say "действующие правила отличаются или не применены: сначала обновите установленную копию (--install)"
+		code=3
 	else
 		say "действующие правила отличаются или не применены: ops/egress-firewall.sh --apply"
 		code=3
 	fi
+	[ "$stale" = 0 ] || code=4
 	[ "$CONF_BAD" = 0 ] || code=2
 	return $code
 }
@@ -535,6 +580,7 @@ do_apply() {
 	fi
 	summary
 	say "правила применены"
+	! self_stale || warn "$(stale_hint)"
 	[ "$CONF_BAD" = 0 ] || exit 2
 }
 
@@ -565,6 +611,10 @@ do_install() {
 # feeds     10.0.0.30/32
 # backend   10.0.0.40/32
 # dns       10.0.0.2
+#
+# Сам хост панели эти строки не открывают, даже если его адрес входит в сеть.
+# Адрес хоста (его служба, опубликованный порт) - отдельной строкой <роль>-host:
+# scanner-host  10.20.30.5/32
 EOF
 		chown root:root "$CONF"
 		chmod 0644 "$CONF"

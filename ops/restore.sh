@@ -1,13 +1,26 @@
 #!/usr/bin/env bash
 # Kaskan: восстановление базы из бэкапа.
 #
-#   ops/restore.sh [ФАЙЛ] [--yes] [--no-safety-backup]
+#   ops/restore.sh [ФАЙЛ] [--yes] [--no-safety-backup] [--no-start]
 #
 # Без ФАЙЛА берется самый свежий бэкап. Перед восстановлением делается
-# страховочный бэкап текущей базы (ops/backup.sh), службы панели
-# останавливаются, дамп заливается одной транзакцией (при ошибке база остается
-# как была), затем службы запускаются снова.
+# страховочный бэкап текущей базы (ops/backup.sh --no-rotate: ротация не удалит
+# восстанавливаемый файл), службы панели останавливаются, схема public
+# пересоздается и дамп заливается одной транзакцией: при любой ошибке база
+# остается как была. Затем службы запускаются снова, бэкенд при старте доводит
+# схему миграциями до своей версии и заново выдает права ролям сервисов.
+#
+# --no-start - службы после восстановления не запускать: откат на прежнюю версию
+# (README, «Upgrade»): KASKAN_VERSION прежний, затем docker compose up -d.
 set -euo pipefail
+# относительный путь к файлу - от каталога, откуда запустили, а не от каталога установки
+ARGS=()
+for arg in "$@"; do
+	case "$arg" in
+	-*) ARGS+=("$arg") ;;
+	*) ARGS+=("$(realpath -m -- "$arg")") ;;
+	esac
+done
 cd "$(dirname "$0")/.."
 # shellcheck source=ops/backup-lib.sh
 . ops/backup-lib.sh
@@ -15,10 +28,12 @@ cd "$(dirname "$0")/.."
 FILE=""
 YES=0
 SAFETY=1
-for arg in "$@"; do
+START=1
+for arg in ${ARGS[@]+"${ARGS[@]}"}; do
 	case "$arg" in
 	--yes) YES=1 ;;
 	--no-safety-backup) SAFETY=0 ;;
+	--no-start) START=0 ;;
 	-*) die "неизвестный параметр $arg" ;;
 	*) FILE=$arg ;;
 	esac
@@ -48,8 +63,10 @@ fi
 
 if [ "$SAFETY" = 1 ]; then
 	say "страховочный бэкап текущей базы"
-	ops/backup.sh || die "страховочный бэкап не удался: восстановление отменено"
+	ops/backup.sh --no-rotate || die "страховочный бэкап не удался: восстановление отменено"
 fi
+# файл мог пропасть, пока шел страховочный бэкап (ротация, чистка вручную)
+[ -f "$FILE" ] || die "файл $FILE пропал: восстановление отменено, база не менялась"
 
 # все службы проекта, кроме базы
 SERVICES=$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" | while read -r c; do
@@ -57,7 +74,7 @@ SERVICES=$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" | w
 	[ "$s" = db ] || echo "$c"
 done)
 restart() {
-	if [ -n "$SERVICES" ]; then
+	if [ "$START" = 1 ] && [ -n "$SERVICES" ]; then
 		# shellcheck disable=SC2086
 		docker start $SERVICES >/dev/null
 	fi
@@ -70,9 +87,58 @@ if [ -n "$SERVICES" ]; then
 	docker stop $SERVICES >/dev/null
 fi
 
+# Схема public пересоздается целиком, а не pg_restore --clean: --clean удаляет только объекты
+# из дампа, и таблицы более поздних миграций остались бы (их внешние ключи ломают DROP, а без
+# них бэкенд со старой alembic_version не прошел бы миграции). Владелец, права и комментарий
+# схемы - как были (в PostgreSQL 15+ владелец pg_database_owner и USAGE для PUBLIC). Расширения
+# (pg_trgm) уходят вместе со схемой и создаются заново из дампа.
+PREP_SQL=$(
+	cat <<'SQL'
+DO $kaskan$
+DECLARE
+	o text;
+	acl aclitem[];
+	note text;
+	g record;
+BEGIN
+	SELECT pg_get_userbyid(nspowner), nspacl, obj_description(oid, 'pg_namespace')
+		INTO o, acl, note FROM pg_namespace WHERE nspname = 'public';
+	IF o IS NULL THEN
+		o := 'pg_database_owner';
+	END IF;
+	DROP SCHEMA IF EXISTS public CASCADE;
+	EXECUTE format('CREATE SCHEMA public AUTHORIZATION %I', o);
+	FOR g IN SELECT * FROM aclexplode(acl) LOOP
+		EXECUTE format('GRANT %s ON SCHEMA public TO %s%s', g.privilege_type,
+			CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(g.grantee)) END,
+			CASE WHEN g.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
+	END LOOP;
+	IF note IS NOT NULL THEN
+		EXECUTE format('COMMENT ON SCHEMA public IS %L', note);
+	END IF;
+END
+$kaskan$;
+SQL
+)
+
 say "восстанавливаю базу"
-# без GRANT из дампа: ролей сервисов (kaskan_feeds и др.) может не быть, права им заново
-# выдает бэкенд при старте (backend/app/dbroles.py)
-{ printf '%s\n' "$KEY"; cat "$FILE"; } | crypt open | docker exec -i "$DB" sh -c \
-	'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges --single-transaction --exit-on-error'
-say "готово: база восстановлена из $FILE, службы запускаются"
+# Одна транзакция на все: BEGIN, пересоздание схемы, SQL из pg_restore и COMMIT, только если
+# pg_restore дочитал дамп без ошибок. Обрыв потока или ошибка SQL (ON_ERROR_STOP) - COMMIT не
+# приходит, psql закрывает сессию, PostgreSQL откатывает транзакцию, и база остается прежней.
+# Без GRANT из дампа: ролей сервисов (kaskan_feeds и др.) может не быть, права им заново
+# выдает бэкенд при старте (backend/app/dbroles.py).
+{
+	# NOTICE о каждом объекте, удаленном каскадом, в выводе не нужны
+	printf 'BEGIN;\nSET LOCAL client_min_messages = warning;\n%s\n' "$PREP_SQL"
+	{ printf '%s\n' "$KEY"; cat "$FILE"; } | crypt open |
+		docker exec -i "$DB" pg_restore -f - --no-owner --no-privileges &&
+		printf 'COMMIT;\n'
+} | docker exec -i "$DB" sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null'
+# контрольная проверка: восстановленная база отвечает и версия миграций на месте
+docker exec "$DB" sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select version_num from alembic_version"' >/dev/null ||
+	die "после восстановления нет таблицы alembic_version"
+if [ "$START" = 1 ]; then
+	say "готово: база восстановлена из $FILE, службы запускаются"
+else
+	say "готово: база восстановлена из $FILE, службы остановлены (--no-start): docker compose up -d"
+fi

@@ -3,8 +3,8 @@
 Self-hosted panel for finding vulnerabilities in your own sites and servers before
 someone else does. [Русская версия](README.ru.md).
 
-> **Status: 0.11.0, pre-release.** All planned features are in place and went through a
-> security review; the 1.0 release follows the owner's acceptance testing.
+> **Status: stable.** Released versions and their changes are listed in [CHANGELOG.md](CHANGELOG.md)
+> and on the GitHub releases page.
 
 **[User guide](docs/guide.en.md)**: what each section of the panel does and how to use it. The
 same guide is built into the panel (gear menu, Help, and the "?" next to each page title).
@@ -20,7 +20,7 @@ same guide is built into the panel (gear menu, Help, and the "?" next to each pa
   addresses are never touched.
 - **External scan.** DNS, ports (all 65535 in the deep profile), the product and version of every
   open service matched against CVEs, TLS (testssl.sh), HTTP headers and exposures, Nuclei with
-  intrusive templates excluded, SSH configuration (ssh-audit). Quick, standard and deep profiles,
+  intrusive templates excluded, SSH configuration (ssh-audit). Passive, standard and deep profiles,
   schedules, a deep-scan time window.
 - **Inside the servers.** A signed read-only collector (`kaskan-agent`) reports packages,
   services, users, SSH, Docker and hardening facts over a forced-command SSH account, as an agent
@@ -99,27 +99,90 @@ root filesystem and memory and process limits. Details: [SECURITY.md](SECURITY.m
 
 **Before installing, check the [system requirements](docs/guide.en.md#requirements):** 2 vCPU,
 4 GB of RAM and a 30 GB SSD for up to 20 assets, 4 vCPU, 8 GB and 60-80 GB for up to 100,
-Linux x86_64 with Docker and Compose v2.
+Linux x86_64 with Docker Engine and Compose v2. The commands below run as root (Docker needs root
+or the `docker` group, the `ops/` scripts and the host firewall need root); `/opt/kaskan` is the
+install directory used throughout this README.
 
 ```sh
+git clone https://github.com/mihsergeev/Kaskan.git /opt/kaskan
+cd /opt/kaskan
+git checkout vX.Y.Z      # the latest release tag; its .env.example already has KASKAN_VERSION=X.Y.Z
 cp .env.example .env
-# set KASKAN_VERSION, KASKAN_ADMIN_PASSWORD, KASKAN_DB_PASSWORD,
-# KASKAN_SCANNER_TOKEN and KASKAN_SECRET_KEY (openssl rand -hex 32),
-# and the service role passwords (see "Database roles" below)
 chmod 600 .env
+# every secret gets its own random value
+for k in KASKAN_DB_PASSWORD KASKAN_DB_PASSWORD_FEEDS KASKAN_DB_PASSWORD_MATCHER \
+         KASKAN_DB_PASSWORD_NOTIFIER KASKAN_SCANNER_TOKEN KASKAN_SECRET_KEY; do
+  sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env
+done
+editor .env              # KASKAN_ADMIN_PASSWORD: at least 10 characters, needed for the first start
+```
+
+Install the [egress firewall](#egress-firewall) before the first start (the scanner checks it when it
+starts), then start the panel:
+
+```sh
+ops/egress-firewall.sh --install
 docker compose up -d
 ```
 
-The panel listens on `127.0.0.1:8080`. To publish it with TLS and an IP allowlist behind
-[caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy):
-
-```sh
-docker compose -f compose.yml -f compose.caddy.yml up -d
-```
+The panel listens on `127.0.0.1:8080`. Sign in, turn on 2FA and add an asset. Assets added by an
+administrator are ready for active checks. Server access, clusters, notifications and API tokens are
+set up in the interface.
 
 `KASKAN_SECRET_KEY` encrypts the secrets the panel keeps in the database (its SSH key, cluster
 tokens, notification channel credentials, 2FA secrets). Keep it apart from database backups: a
 backup without the key does not reveal them, and without the key they cannot be restored.
+
+On a 4 GB machine lower the memory limits in `.env`. They are ceilings, not reservations, and
+together they allow about 11.75 GB; a smaller limit restarts the one service that grows instead of
+letting it push the host into swap. For example `KASKAN_MEM_SCANNER=1500m` with one concurrent scan
+(Settings), `KASKAN_MEM_FEEDS=1g`, `KASKAN_MEM_DB=1g`, and add swap: the matcher needs up to 3 GB while
+Grype and Trivy run.
+
+```sh
+fallocate -l 4G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab   # keep it after a reboot
+```
+
+### Publish with TLS behind Caddy
+
+`compose.caddy.yml` publishes the panel through
+[caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy) with a Let's Encrypt
+certificate and an IP allowlist. Caddy runs once per host in its own container on the `caddy`
+network. Ports 80 and 443 must be reachable from the internet: Let's Encrypt checks the domain over
+HTTP on port 80 before it issues the certificate. If the host filters container traffic with ufw
+(ufw-docker, for example), allow them for Caddy, otherwise no certificate is issued:
+`ufw route allow proto tcp from any to any port 80,443`.
+
+```sh
+docker network create caddy
+docker run -d --name caddy --restart unless-stopped --network caddy \
+  -p 80:80 -p 443:443 -e CADDY_INGRESS_NETWORKS=caddy \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro -v caddy_data:/data \
+  lucaslorentz/caddy-docker-proxy:2.13.1-alpine@sha256:3e6cf4a6382da0cd14108a69929d7f8cc59e9a59cae4c9795071fa392ffa8036
+```
+
+Then add to `.env` and start the panel with both files:
+
+```sh
+cat >> .env <<ENV
+COMPOSE_FILE=compose.yml:compose.caddy.yml
+KASKAN_DOMAIN=kaskan.example.com
+# addresses allowed to open the panel; empty means nobody (collector paths stay open)
+KASKAN_ALLOW_IPS=203.0.113.10 198.51.100.0/24
+KASKAN_EDGE_TOKEN=$(openssl rand -hex 32)
+ENV
+sed -i 's|^KASKAN_PANEL_URL=.*|KASKAN_PANEL_URL=https://kaskan.example.com|' .env
+docker compose up -d
+```
+
+Keep `COMPOSE_FILE` in `.env`: every later `docker compose` command then uses both files. Without
+it a plain `docker compose up -d` puts the frontend back on `127.0.0.1:8080` and drops the Caddy
+labels, so the site goes away. `KASKAN_EDGE_TOKEN` is required: the Caddy network is shared with
+other containers, and the frontend accepts requests from it only with the token Caddy adds.
 
 ### Database roles
 
@@ -128,7 +191,13 @@ get their own PostgreSQL roles with only the tables they use: `kaskan_feeds` wri
 database, `kaskan_matcher` reads server snapshots and packages and writes matches and findings,
 `kaskan_notifier` reads events and channels and writes delivery state. A compromised service gets
 neither accounts and sessions nor other services' data, channel secrets or the panel's SSH key.
-Each role needs its own password in `.env` (16-128 characters, not equal to `KASKAN_DB_PASSWORD`):
+Each role needs its own password in `.env` (16-128 characters, not equal to `KASKAN_DB_PASSWORD`).
+The quick start sets them; a new installation does not start without them. Set them before the first
+start: without them the backend first creates the tables and then stops with an error naming the
+missing variables, and every restart stops the same way until they are in `.env` (then run
+`docker compose up -d`, nothing needs cleaning up). An installation from
+before 0.11 keeps running without them (the services connect as `kaskan` with full access and
+Settings, System shows a warning) until you add them:
 
 ```sh
 for s in FEEDS MATCHER NOTIFIER; do
@@ -141,9 +210,8 @@ docker compose up -d
 ```
 
 On every start the backend creates the roles if needed, sets their passwords and grants exactly the
-rights listed in `backend/app/dbroles.py`, before the services start. Without these passwords the
-services connect as `kaskan` with full access, as before 0.11, and Settings, System shows a warning.
-The `kaskan` user needs the right to create roles; it has it in the bundled `db` container.
+rights listed in `backend/app/dbroles.py`, before the services start. The `kaskan` user needs the
+right to create roles; it has it in the bundled `db` container.
 
 ### Egress firewall
 
@@ -156,8 +224,42 @@ ops/egress-firewall.sh --install       # rules, systemd unit, re-applied after e
 editor /etc/kaskan/egress-allow.conf && systemctl restart kaskan-egress-firewall
 ```
 
-Then sign in, turn on 2FA and add an asset. Assets added by an administrator are ready for active checks.
-Server access, clusters, notifications and API tokens are set up in the interface.
+A network line opens that network but not the host itself, even when the host's address is in it.
+To scan or reach the panel host, add its address with its own line, such as
+`scanner-host 10.20.30.5/32`. If you install the firewall on a running panel, restart the scanner
+afterwards (`docker compose restart scanner`): it checks the rules when it starts.
+
+## Upgrade
+
+Read the release notes in [CHANGELOG.md](CHANGELOG.md) first, then:
+
+```sh
+cd /opt/kaskan
+ops/backup.sh                          # a fresh backup of the current version
+git fetch --tags && git checkout vX.Y.Z
+ops/egress-firewall.sh --install       # refresh the installed copy of the egress firewall
+sed -i 's/^KASKAN_VERSION=.*/KASKAN_VERSION=X.Y.Z/' .env
+docker compose pull                    # backend, frontend, scanner and db images of the release
+docker compose up -d                   # the backend runs migrations
+docker compose ps                      # all services running, backend healthy
+```
+
+The systemd unit, the Docker hook and the timer run the copy in `/usr/local/sbin`, not the script in
+the install directory, so without `--install` the rules of the old version stay in force
+(`ops/egress-firewall.sh --check` exits with code 4 while the copy is outdated).
+
+To roll back, go back to the previous version together with the backup made before the upgrade: a
+newer database schema does not work with older code.
+
+```sh
+git checkout vA.B.C
+sed -i 's/^KASKAN_VERSION=.*/KASKAN_VERSION=A.B.C/' .env
+ops/restore.sh --no-start backups/kaskan-YYYYMMDD-HHMMSS.dump.sealed
+docker compose pull && docker compose up -d
+```
+
+`--no-start` leaves the services stopped after the restore, so the new version does not migrate the
+restored database again; `docker compose up -d` then starts the previous version.
 
 ## Collector install
 
@@ -168,6 +270,29 @@ in, so it takes only the signed builds from the panel and a compromised panel ca
 own code on the server. The **quick** one fetches the script from the panel and trusts it.
 The signing key fingerprints, how to check `SHA256SUMS.sig`, and what to do if a panel is
 compromised are in [SECURITY.md](SECURITY.md#collector-install-and-signing-keys).
+
+The panel serves the collector builds from `KASKAN_COLLECTOR_DIST` (`./collector-dist` by default).
+Each GitHub release has them as `kaskan-collector-dist-X.Y.Z.tar.gz`, with the manifests signed by
+the release key, so they work with the verified install:
+
+```sh
+cd /opt/kaskan
+mkdir -p collector-dist
+tar -xzf kaskan-collector-dist-X.Y.Z.tar.gz -C collector-dist
+```
+
+The backend picks up the builds without a restart. Without them the connect dialog says the collector
+is unavailable (`no_dist`). Take the archive of the same release as `KASKAN_VERSION`.
+
+The builds are checked with the release key in `KASKAN_COLLECTOR_PUBKEY`. `.env.example` has it since
+1.1.0, but an installation upgraded from 1.0.x keeps the empty value from its old `.env`, and the
+dialog says `no_pubkey`. Copy the key from `.env.example` and recreate the backend, which a change in
+`.env` needs:
+
+```sh
+sed -i "s|^KASKAN_COLLECTOR_PUBKEY=$|$(grep '^KASKAN_COLLECTOR_PUBKEY=' .env.example)|" .env
+docker compose up -d backend
+```
 
 ## Backups
 
@@ -185,7 +310,13 @@ manager, a backup cannot be opened without it. Schedule it daily:
 The panel shows the backup status in Settings → Backups and raises an alert when
 there has been no successful backup for 48 hours. `ops/restore-test.sh` restores
 the latest backup into a throwaway database and compares it with the live one
-(run it monthly); `ops/restore.sh FILE` restores the panel after a safety backup.
+(run it monthly). `ops/restore.sh FILE` restores the panel: it makes a safety backup
+of the current database (outside the rotation, so the file being restored is never
+removed), stops the services, recreates the `public` schema and loads the dump in one
+transaction (on any error the database stays as it was), then starts the services; the
+backend migrates the restored schema up to its own version. A backup made by an older
+version restores cleanly into a newer one. To return to the older version itself, see
+[Upgrade](#upgrade).
 
 Prepare the off-site server with `ops/backup-target-setup.sh --key panel.pub --from <panel IP>`
 (as root, there): the panel key can only add new files, an hourly job snapshots and rotates them on
@@ -196,7 +327,7 @@ panel can neither read nor delete nor overwrite the copies. To restore, fetch a 
 
 ## Stack
 
-PostgreSQL 19, Python 3.14 + FastAPI + SQLAlchemy, React 19 + TypeScript + Vite, nginx, Go for
+PostgreSQL 19, Python 3.15 + FastAPI + SQLAlchemy, React 19 + TypeScript + Vite, nginx, Go for
 the collector. Base images are pinned by digest, Python dependencies are installed from a
 hash-locked file, scanner tools are pinned by version and SHA-256.
 

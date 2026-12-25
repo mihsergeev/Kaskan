@@ -14,8 +14,9 @@ kaskan_feeds, kaskan_matcher и kaskan_notifier: взлом одного из н
 ensure() идемпотентна и идет при каждом старте бэкенда после миграций (одной транзакцией под
 advisory lock): создает недостающие роли, ставит пароли из окружения (KASKAN_DB_PASSWORD_FEEDS и
 т.д.; пустой - роль без входа, сервис по-старому ходит учеткой kaskan), отзывает все права ролей
-в схеме и выдает ровно TABLES. Пароль уходит в базу уже хэшем SCRAM: открытый текст не попадает
-ни в журнал PostgreSQL, ни в pg_stat_activity.
+в схеме и выдает ровно TABLES. Пустые пароли допустимы только у работающей установки (до 0.11
+ролей не было): новая установка без них не стартует, см. apply(). Пароль уходит в базу уже хэшем
+SCRAM: открытый текст не попадает ни в журнал PostgreSQL, ни в pg_stat_activity.
 """
 
 import base64
@@ -82,7 +83,8 @@ TABLES: dict[str, dict[str, tuple[str, ...]]] = {
     # matcher создает задачу collect, если снимок пришел без нее, и сопоставляет службы внешнего скана:
     # берет задачу (SELECT ... FOR UPDATE требует UPDATE хотя бы на столбец), пишет ее состояние и итог,
     # метку базы, кэш Grype и счетчик попыток (app/match/services.py, ретро-сопоставление и повтор
-    # зависших); остальные столбцы задачи ему менять нельзя
+    # зависших); остальные столбцы задачи ему менять нельзя. Вставить он может только завершенную задачу
+    # сбора (INSERT_CHECKS): не скан в очередь
     "jobs": {"matcher": (SEL, INS, "UPDATE (svc_match, result, svc_inputs, svc_cache, svc_at, svc_attempts)")},
     # счетчик изменений для кэша сводок: пишет триггер (SECURITY DEFINER), читает бэкенд
     "data_versions": {},
@@ -155,6 +157,19 @@ ROW_FILTERS: dict[str, dict[str, str]] = {
     "panel_errors": {s: f"source = {_quote(s)}" for s in SERVICES},
 }
 POLICY_PREFIX = "kaskan_services"
+
+# Таблица -> {сервис: условие на вставляемую строку}. Права на колонки тут не помогают: ORM вставляет строку
+# со всеми колонками модели (незаданные - NULL), и список колонок INSERT совпал бы с полным. Поэтому
+# значения проверяет политика строк: роль видит и меняет (в пределах своих прав на колонки) все строки
+# таблицы, а вставить может только такие. matcher вставляет задачу в одном месте - снимок пришел без
+# задачи (app/match/service.py): завершенный сбор. Взломанный matcher не поставит скан в очередь сканеру
+# (kind external, status queued, skip_window) и не подложит задаче цели.
+INSERT_CHECKS: dict[str, dict[str, str]] = {
+    "jobs": {"matcher": ("kind = 'collect' AND profile = 'passive' AND status = 'succeeded' "
+                         "AND requested_by = 'matcher' AND schedule_id IS NULL AND targets IS NULL "
+                         "AND NOT skip_window AND NOT cancel_requested")},
+}
+INSERT_POLICY_PREFIX = "kaskan_insert"
 
 
 # ---------------------------------------------------------------- пароли
@@ -277,7 +292,7 @@ async def ensure(conn: AsyncConnection, passwords: Mapping[str, str]) -> None:
             role = _ident(ROLES[svc])
             for priv in privs:
                 await conn.exec_driver_sql(f"GRANT {priv} ON TABLE public.{_ident(table)} TO {role}")
-            if INS in privs:
+            if any(p.split(" (")[0] == INS for p in privs):
                 for seq in seqs.get(table, []):
                     await conn.exec_driver_sql(f"GRANT USAGE ON SEQUENCE public.{_ident(seq)} TO {role}")
 
@@ -301,6 +316,38 @@ async def ensure(conn: AsyncConnection, passwords: Mapping[str, str]) -> None:
             await conn.exec_driver_sql(
                 f"CREATE POLICY {_ident(name)} ON {t} FOR ALL TO PUBLIC USING ({expr}) WITH CHECK ({expr})")
 
+    for table, checks in INSERT_CHECKS.items():
+        if table not in existing:
+            continue
+        await _insert_policies(conn, table, checks)
+
+
+def insert_policy_names(table: str) -> dict[str, str]:
+    """Имена политик таблицы с INSERT_CHECKS по командам: в имени хэш условий, смена условий - новые политики."""
+    digest = hashlib.sha256(repr(sorted(INSERT_CHECKS[table].items())).encode()).hexdigest()[:10]
+    return {cmd: f"{INSERT_POLICY_PREFIX}_{digest}_{cmd[0].lower()}" for cmd in ("SELECT", "UPDATE", "INSERT")}
+
+
+async def _insert_policies(conn: AsyncConnection, table: str, checks: Mapping[str, str]) -> None:
+    """Политики строк для INSERT_CHECKS: чтение и изменение - все строки (их ограничивают права на
+    колонки), вставка - только по условию. Владелец таблицы (бэкенд) политиками не ограничен."""
+    t = f"public.{_ident(table)}"
+    if not await conn.scalar(text("SELECT relrowsecurity FROM pg_class WHERE oid = CAST(:t AS regclass)"),
+                             {"t": t}):
+        await conn.exec_driver_sql(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+    names = insert_policy_names(table)
+    have = set((await conn.scalars(text(
+        "SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = :t"), {"t": table})).all())
+    for old in sorted(have):
+        if old.startswith(INSERT_POLICY_PREFIX) and old not in names.values():
+            await conn.exec_driver_sql(f"DROP POLICY {_ident(old)} ON {t}")
+    who = _filter_expr({s: "true" for s in checks})
+    rows = _filter_expr(checks)
+    sql = {"SELECT": f"USING ({who})", "UPDATE": f"USING ({who}) WITH CHECK ({who})", "INSERT": f"WITH CHECK ({rows})"}
+    for cmd, name in names.items():
+        if name not in have:
+            await conn.exec_driver_sql(f"CREATE POLICY {_ident(name)} ON {t} FOR {cmd} TO PUBLIC {sql[cmd]}")
+
 
 # ---------------------------------------------------------------- старт бэкенда и «Система»
 
@@ -315,15 +362,33 @@ class State:
 _state = State()
 
 
+async def first_start(engine: AsyncEngine) -> bool:
+    """Новая установка: бэкенд еще ни разу не завел администратора (пользователей нет)."""
+    try:
+        async with engine.connect() as conn:
+            return not await conn.scalar(text("SELECT EXISTS (SELECT 1 FROM users)"))
+    except SQLAlchemyError as exc:
+        log.warning("database roles: cannot tell a new installation: %s", str(exc).splitlines()[0][:200])
+        return False
+
+
 async def apply(engine: AsyncEngine, settings) -> State:
     """При старте бэкенда. Неверный пароль роли - ValueError (бэкенд не стартует, как без
-    KASKAN_SECRET_KEY). Сбой базы (нет права CREATEROLE и т.п.) старт не роняет: сервисы с
-    паролями не войдут, без паролей работают как раньше, а «Система» показывает ошибку."""
+    KASKAN_SECRET_KEY). Новая установка без паролей ролей - тоже ValueError: иначе feeds, matcher
+    и notifier молча работали бы учеткой владельца с полными правами. У работающей установки
+    пустой пароль по-прежнему допустим (предупреждение в журнале и в «Системе»). Сбой базы (нет
+    права CREATEROLE и т.п.) старт не роняет: сервисы с паролями не войдут, без паролей работают
+    как раньше, а «Система» показывает ошибку."""
     global _state
     passwords = passwords_from(settings)
     validate(passwords, make_url(settings.db_url).password or "")
     configured = tuple(s for s in SERVICES if passwords[s])
     missing = tuple(s for s in SERVICES if not passwords[s])
+    if missing and await first_start(engine):
+        raise ValueError(
+            f"{', '.join(password_env(s) for s in missing)}: required for a new installation, otherwise these "
+            f"services connect as the database owner {OWNER_ROLE} with full access. Set each to its own value "
+            "(openssl rand -hex 32, see README, database roles)")
     try:
         async with engine.begin() as conn:
             await ensure(conn, passwords)

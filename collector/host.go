@@ -53,11 +53,16 @@ type openOpts struct {
 	allowNetwork bool
 	// owners - допустимые владельцы файла; пусто - любой
 	owners []uint32
+	// within - настоящий путь файла (после всех ссылок) должен быть внутри этого каталога (тоже настоящего
+	// пути) или быть доступен на чтение пользователю user по битам прав; пусто - где угодно
+	within string
+	user   uint32
 }
 
 var (
-	errSpecialFS = errors.New("file on a virtual or network filesystem")
-	errBadOwner  = errors.New("file is not owned by its user or root")
+	errSpecialFS     = errors.New("file on a virtual or network filesystem")
+	errBadOwner      = errors.New("file is not owned by its user or root")
+	errOutsideOfHome = errors.New("link leads to a file outside of the home directory that the user cannot read")
 )
 
 // specialFS - типы ФС (f_type из statfs), файлы которых агент из путей пользователей не читает.
@@ -108,6 +113,16 @@ func openRegularWith(p string, opt openOpts) (*os.File, *unix.Stat_t, error) {
 	if len(opt.owners) > 0 && !slices.Contains(opt.owners, st.Uid) {
 		return nil, nil, &os.PathError{Op: "open", Path: p, Err: errBadOwner}
 	}
+	if opt.within != "" {
+		// настоящий путь именно открытого inode: подменить ссылку после проверки нельзя
+		resolved, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+		if err != nil {
+			return nil, nil, &os.PathError{Op: "open", Path: p, Err: err}
+		}
+		if !pathWithin(resolved, opt.within) && !readableBy(resolved, &st, opt.user) {
+			return nil, nil, &os.PathError{Op: "open", Path: p, Err: errOutsideOfHome}
+		}
+	}
 	// fstatfs по O_PATH - с Linux 3.12; на старых ядрах (CentOS 7) - EBADF, тогда по открытому файлу ниже.
 	// Открытие файла fuse тоже идет к ее серверу, поэтому сначала, где можно, по O_PATH
 	fsChecked := false
@@ -139,14 +154,56 @@ func openRegularWith(p string, opt openOpts) (*os.File, *unix.Stat_t, error) {
 // userFileTimeout - сколько ждать чтения одного файла из каталога пользователя
 const userFileTimeout = 5 * time.Second
 
+// readableBy - пользователь uid прочел бы файл real (настоящий путь, без ссылок) сам: файл и каждый каталог
+// пути открыты всем или принадлежат ему. Права группы не учитываются (групп пользователя агент не знает):
+// такой файл не читается, это осторожная сторона.
+func readableBy(real string, st *unix.Stat_t, uid uint32) bool {
+	can := func(mode, owner uint32, ownerBit, otherBit uint32) bool {
+		return mode&otherBit != 0 || (owner == uid && mode&ownerBit != 0)
+	}
+	if !can(st.Mode, st.Uid, 0o400, 0o004) {
+		return false
+	}
+	for dir := filepath.Dir(real); ; dir = filepath.Dir(dir) {
+		var ds unix.Stat_t
+		if unix.Stat(dir, &ds) != nil || !can(ds.Mode, ds.Uid, 0o100, 0o001) {
+			return false
+		}
+		if dir == "/" || dir == "." {
+			return true
+		}
+	}
+}
+
+// pathWithin - путь p совпадает с каталогом dir или лежит внутри него (оба - чистые абсолютные пути)
+func pathWithin(p, dir string) bool {
+	dir = strings.TrimSuffix(dir, "/")
+	return dir == "" || p == dir || strings.HasPrefix(p, dir+"/")
+}
+
 // readUserFile читает файл, который может подложить пользователь сервера (authorized_keys в домашнем
 // каталоге): только обычный файл на обычной ФС, владелец - root, сам агент или один из owners (как
 // требует sshd при StrictModes), не больше st_size и limit байт и не дольше userFileTimeout и ctx.
 // Ссылки разыменовываются, как это делает sshd: иначе пользователь спрятал бы ключ от отчета ссылкой.
 // Ссылка на /proc/kmsg, FIFO, устройство или файл fuse отвергаются до чтения.
-func readUserFile(ctx context.Context, p string, limit int64, owners ...uint32) ([]byte, error) {
+//
+// home (относительно корня хоста; пусто - без условия) - файл лежит в домашнем каталоге пользователя
+// owners[0], и ссылка из него ведет внутрь этого каталога или на файл, который пользователь прочел бы сам.
+// Иначе ссылка на чужой закрытый файл root (/root/.ssh/authorized_keys, ключи другого пользователя)
+// показала бы чужие ключи под именем этого пользователя, хотя sshd, который открывает файл с правами
+// пользователя, такую ссылку не прочел бы.
+func readUserFile(ctx context.Context, p string, limit int64, home string, owners ...uint32) ([]byte, error) {
 	allowed := append([]uint32{0, uint32(os.Geteuid())}, owners...)
-	f, st, err := openRegularWith(hostPath(p), openOpts{diskOnly: true, owners: allowed})
+	opt := openOpts{diskOnly: true, owners: allowed}
+	if home != "" && len(owners) > 0 {
+		opt.user = owners[0]
+		resolved, err := filepath.EvalSymlinks(hostPath(home))
+		if err != nil {
+			return nil, err
+		}
+		opt.within = resolved
+	}
+	f, st, err := openRegularWith(hostPath(p), opt)
 	if err != nil {
 		return nil, err
 	}

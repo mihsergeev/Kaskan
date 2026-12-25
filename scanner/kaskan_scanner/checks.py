@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 
 from kaskan_scanner import fingerprint
 from kaskan_scanner.findings import make
-from kaskan_scanner.guard import Guard, ip_class
+from kaskan_scanner.guard import Guard, bracket, ip_class
 from kaskan_scanner.text import clean, json_loads
 
 TIMEOUT = 4.0
@@ -83,7 +83,7 @@ _KNOWN_KIND = {"redis": 6379, "memcached": 11211, "docker": 2375, "etcd": 2379, 
 async def service_checks(guard: Guard, ip: str, port: int, product: str = "") -> list[dict]:
     """Проверки доступа без пароля. product - служба, узнанная по ответу (fingerprint): Redis или
     Docker API на нестандартном порту проверяются так же, как на своем."""
-    loc = f"{ip}:{port}"
+    loc = f"{bracket(ip)}:{port}"
     out: list[dict] = []
     kind = _KNOWN_KIND[product] if product in _KNOWN_KIND and port not in (2376, 10250) else port
     if kind == 6379:
@@ -101,7 +101,7 @@ async def service_checks(guard: Guard, ip: str, port: int, product: str = "") ->
                             remediation="Bind Memcached to localhost, enable SASL or close the port with a firewall."))
     elif kind in (2375, 2379, 9200, 10250):
         path = {2375: "/version", 2379: "/version", 9200: "/", 10250: "/pods"}[kind]
-        data = _body_json(await _exchange(guard, ip, port, _http_get(path, ip), 16384, tls=kind == 10250))
+        data = _body_json(await _exchange(guard, ip, port, _http_get(path, bracket(ip)), 16384, tls=kind == 10250))
         if isinstance(data, dict):
             if kind == 2375 and "ApiVersion" in data:
                 out.append(make("service", "service.docker_api", "Docker API without authentication", "critical", loc,
@@ -129,7 +129,8 @@ def exposure_checks(ip: str, open_ports: list[int]) -> list[dict]:
         return []
     return [
         make("ports", f"exposure.public_port.{port}", f"{SENSITIVE_PORTS[port]} reachable from the internet", "medium",
-             f"{ip}:{port}", remediation="Close the port with a firewall or allow it only from trusted addresses.")
+             f"{bracket(ip)}:{port}",
+             remediation="Close the port with a firewall or allow it only from trusted addresses.")
         for port in open_ports if port in SENSITIVE_PORTS
     ]
 
@@ -169,7 +170,7 @@ def mgmt_checks(ip: str, port: int, service: dict | None) -> list[dict]:
     shown = fingerprint.PRODUCTS.get(product, (name, ""))[0]
     version = f" {service['version']}" if service.get("version") else ""
     return [make("service", f"exposure.mgmt_service.{owner}",
-                 f"{name} is reachable from the internet", level, f"{ip}:{port}",
+                 f"{name} is reachable from the internet", level, f"{bracket(ip)}:{port}",
                  evidence=f"{shown}{version}: {service.get('evidence', '')}",
                  remediation="Management and infrastructure services must not be reachable from the internet: "
                              "allow the port only from the admin network or VPN.")]
@@ -234,7 +235,8 @@ def http_checks(loc: str, http: dict, *, tls: bool, html_hint: bool = True) -> l
     # обе проверки - только для страницы HTML с ответом 200: заглушка 404 или редирект
     # не встраивается в чужой сайт и скриптов не исполняет, шум на них не нужен
     page = status == 200 and "html" in ctype
-    if page and "x-frame-options" not in headers and "frame-ancestors" not in csp:
+    # frame-ancestors мог остаться в обрезанном хвосте длинной CSP (discovery.CSP_LIMIT): тогда не судим
+    if page and "x-frame-options" not in headers and "frame-ancestors" not in csp and not http.get("csp_cut"):
         out.append(make("http", "http.clickjacking", "No protection against framing (clickjacking)", "low", loc,
                         remediation="Send X-Frame-Options: DENY or CSP frame-ancestors 'none'."))
     if page and not csp.strip() and not http.get("meta_csp"):

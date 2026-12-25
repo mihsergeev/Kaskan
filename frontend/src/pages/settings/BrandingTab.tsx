@@ -22,7 +22,7 @@ export function BrandingTab() {
   }, [apply, t])
 
   if (!branding) {
-    return <div className="card">{error ? <p className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}</div>
+    return <div className="card">{error ? <p role="alert" className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}</div>
   }
   return (
     <>

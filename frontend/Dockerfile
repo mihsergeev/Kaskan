@@ -1,7 +1,7 @@
-FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS build
+FROM node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 WORKDIR /build
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --no-audit --no-fund --ignore-scripts
 COPY index.html tsconfig*.json vite.config.ts ./
 COPY scripts ./scripts
 COPY public ./public
@@ -9,14 +9,20 @@ COPY src ./src
 RUN npm run lint && npm run check-i18n && npm test && npm run build
 
 FROM nginx:1.31.11-alpine3.24@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS web
-# zlib и busybox - точечно, по точной версии из подписанного репозитория Alpine (исправления
-# CVE в zlib 1.4-r0 и в busybox 1.37.0-r32, CVE-2026-140044; -r32 из репозитория уже удален,
-# поэтому -r34), без общего upgrade: SBOM ниже снимается уже с ними. Убрать ARG и пакет из
-# apk add, когда базовый образ nginx получит эту версию (или новее).
-ARG ZLIB_VERSION=1.4-r0
-ARG BUSYBOX_VERSION=1.37.0-r34
-RUN apk add --no-cache "zlib=${ZLIB_VERSION}" "busybox=${BUSYBOX_VERSION}" \
-      "busybox-binsh=${BUSYBOX_VERSION}" "ssl_client=${BUSYBOX_VERSION}"
+# zlib и busybox - точечно из подписанного репозитория Alpine, без общего upgrade: SBOM ниже
+# снимается уже с ними. Исправления CVE-2026-4738 (zlib 1.4-r0), CVE-2026-140044 (busybox
+# 1.37.0-r32), CVE-2026-124747 и CVE-2026-38755 (-r35). Не pkg=версия: Alpine держит в репозитории
+# только последнюю сборку ветки, и точная ревизия ломает сборку с нуля после следующего выпуска
+# (так -r34 сменилась на -r35). Ставим текущую сборку и проверяем нижние границы *_MIN. Убрать ARG
+# и пакет из apk add, когда базовый образ nginx получит эту версию (или новее).
+ARG ZLIB_MIN=1.4-r0
+ARG BUSYBOX_MIN=1.37.0-r35
+RUN apk add --no-cache --upgrade zlib busybox busybox-binsh ssl_client \
+    && for pv in "zlib $ZLIB_MIN" "busybox $BUSYBOX_MIN" "busybox-binsh $BUSYBOX_MIN" "ssl_client $BUSYBOX_MIN"; do \
+         set -- $pv; \
+         v=$(apk info -v 2>/dev/null | sed -n "s/^$1-\([0-9].*\)$/\1/p"); \
+         [ -n "$v" ] && [ "$(apk version -t "$v" "$2")" != "<" ] || { echo "$1 ${v:-?} < $2" >&2; exit 1; }; \
+       done
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY security-headers.conf gzip.conf /etc/nginx/
 # адрес бэкенда, токен своего прокси и закрытие порта SBOM от сети caddy (nginx.conf, include из /tmp)

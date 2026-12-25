@@ -426,6 +426,17 @@ async def test_match_tests_under_matcher_role(name, app, admin, factory, roles, 
     assert calls, "the test never ran the matcher"
 
 
+async def test_ci_stale_checks_under_matcher_role(app, factory, roles, monkeypatch):
+    """Зависшие проверки CI matcher завершает своей ролью: started_at и состояние проверки (ci_checks)."""
+    from tests import test_ci_gate
+
+    calls = []
+    real = ci.tick
+    monkeypatch.setattr(ci, "tick", lambda _f: calls.append(_f) or real(roles["matcher"]))
+    await test_ci_gate.test_stuck_running_check_fails(app, factory, monkeypatch)
+    assert calls, "the test never ran the matcher"
+
+
 # сквозные тесты Windows: MSRC читает курсор фида (feed_state) - под владельцем нехватка прав не видна
 # (рабочая панель, 15.12: «permission denied for table feed_state» у продуктов Microsoft)
 WINDOWS_MATCH_TESTS = [

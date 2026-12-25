@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { approveScans, setActiveTests, type Asset } from '../../api'
+import { ApiError, approveScans, setActiveTests, verifyAsset, type Asset, type VerifyInfo } from '../../api'
 import { useElevation } from '../../elevation'
 import { errorText } from '../../errors'
 import { fmtDate } from '../../format'
 import { useI18n } from '../../i18n'
+import { CopyBox } from './HostPanel'
 
 type Flags = Pick<Asset, 'scan_approved' | 'allow_internal'>
 
@@ -98,5 +99,104 @@ export function ActiveTests({ asset, isAdmin, onChanged }: {
       {hint && <p className="muted small">{hint}</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
     </div>
+  )
+}
+
+/** Подтверждение действует 180 дней (backend app/verify.py VERIFY_TTL), потом его повторяют той же кнопкой. */
+const VERIFY_TTL_MS = 180 * 86_400_000
+
+type VerifyMethod = 'dns' | 'http'
+
+/** Подтверждение владения: TXT-запись или файл .well-known с токеном объекта и кнопка «Проверить». Оно открывает
+ *  активные проверки без разрешения администратора (серверу по имени - только веб-порты). Проверяют оператор и
+ *  администратор (backend POST /api/assets/{id}/verify, OperatorDep), остальные видят только состояние. */
+export function VerifyOwnership({ asset, verify, canVerify, onVerified }: {
+  asset: Asset
+  verify: VerifyInfo
+  canVerify: boolean
+  onVerified: (a: Asset) => void
+}) {
+  const { t, lang } = useI18n()
+  const [busy, setBusy] = useState<VerifyMethod | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState(false)
+  if (asset.kind === 'network') return null
+  const at = asset.verified_at ? Date.parse(asset.verified_at) : NaN
+  const verified = !Number.isNaN(at) && (asset.verified_method === 'dns' || asset.verified_method === 'http')
+  const expired = verified && Date.now() - at > VERIFY_TTL_MS
+  const dnsName = verify.dns_name
+  const urls = verify.http_urls ?? []
+  if (!dnsName && urls.length === 0) return null
+
+  async function check(method: VerifyMethod) {
+    setBusy(method)
+    setError(null)
+    setDone(false)
+    try {
+      onVerified(await verifyAsset(asset.id, method))
+      setDone(true)
+    } catch (err) {
+      // токен не найден: что именно искать, зависит от способа
+      if (err instanceof ApiError && err.code === 'verify_failed' && err.reason === 'token_not_found') {
+        setError(method === 'dns'
+          ? t('TXT-запись с токеном не найдена. Новая запись видна не сразу: подождите, пока обновится DNS, и проверьте снова.')
+          : t('Файл открылся, но токена в нем нет.'))
+      } else {
+        setError(errorText(err, t))
+      }
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const method = asset.verified_method === 'dns' ? t('TXT-запись') : t('файл .well-known')
+  return (
+    <details className="verify-ownership" open={!verified || expired || undefined}>
+      <summary>
+        <strong>{t('Подтверждение владения')}</strong>{' · '}
+        {!verified ? <span className="muted">{t('не подтверждено')}</span>
+          : expired ? <span className="fact-warn">{t('истекло')}</span>
+            : <span className="fact-ok">{t('подтверждено')}</span>}
+      </summary>
+      {verified && (
+        <p className="small">
+          {t('Подтверждено: {how}, {date}.', { how: method, date: fmtDate(asset.verified_at, lang) })}
+          {expired && <> {t('Подтверждение старше 180 дней и больше не действует: проверьте еще раз.')}</>}
+        </p>
+      )}
+      <p className="muted small">
+        {t('Подтверждение открывает активные проверки без разрешения администратора и действует 180 дней. Выберите один способ.')}
+        {asset.kind === 'host' && dnsName && <> {t('Серверу по имени оно открывает только веб-порты.')}</>}
+      </p>
+      {dnsName && (
+        <div className="verify-way">
+          <p className="small">
+            {t('DNS: добавьте TXT-запись на {name} или на {alt}:', { name: dnsName, alt: `_kaskan-verify.${dnsName}` })}
+          </p>
+          <CopyBox text={verify.dns_value} />
+          {canVerify && (
+            <button type="button" className="ghost small-btn" disabled={busy !== null} onClick={() => void check('dns')}>
+              {busy === 'dns' ? t('Проверяем…') : t('Проверить TXT-запись')}
+            </button>
+          )}
+        </div>
+      )}
+      {urls.length > 0 && (
+        <div className="verify-way">
+          <p className="small">{t('Файл: разместите текст токена в файле по адресу:')}</p>
+          <ul className="small mono break">{urls.map((u) => <li key={u}>{u}</li>)}</ul>
+          <CopyBox text={verify.token} />
+          <p className="muted small">{t('Панель проверяет адреса по порядку, без переходов по переадресации. Нужен ответ 200 с токеном в первых 1024 байтах.')}</p>
+          {canVerify && (
+            <button type="button" className="ghost small-btn" disabled={busy !== null} onClick={() => void check('http')}>
+              {busy === 'http' ? t('Проверяем…') : t('Проверить файл')}
+            </button>
+          )}
+        </div>
+      )}
+      {!canVerify && <p className="muted small">{t('Проверить подтверждение может оператор или администратор.')}</p>}
+      {done && <p role="status" className="form-ok small">{t('Владение подтверждено.')}</p>}
+      {error && <p role="alert" className="form-error small">{error}</p>}
+    </details>
   )
 }

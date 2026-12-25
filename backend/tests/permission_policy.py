@@ -43,6 +43,7 @@ POLICY: dict[str, str] = {
     "GET /internal/jobs/{job_id}/wayback": "custom:scanner_auth",
     "PUT /internal/jobs/{job_id}/wayback": "custom:scanner_auth",
     "POST /internal/panel-error": "custom:scanner_auth",
+    "POST /internal/panel-error/resolve": "custom:scanner_auth",
     # SBOM образа сканера для самопроверки панели: сканер шлет при старте
     "POST /internal/selfcheck/sbom": "custom:scanner_auth",
     # auth: любой вошедший (зритель и выше). Изменения - только свои сессии, токены
@@ -180,8 +181,6 @@ POLICY: dict[str, str] = {
     "DELETE /api/assets/{asset_id}/scan-approval": "admin",
     "POST /api/assets/{asset_id}/active-tests": "admin",
     "POST /api/assets/target-check": "admin",
-    "POST /api/assets/{asset_id}/surface/add": "admin",
-    "PUT /api/connections/{conn_id}/sources": "admin",
     "GET /api/notify/channels": "admin",
     "GET /api/notify/channels/{channel_id}/deliveries": "admin",
     "GET /api/users": "admin",
@@ -191,12 +190,9 @@ POLICY: dict[str, str] = {
     "POST /api/panel-errors/resolve": "admin",
     "GET /api/settings/retention": "admin",
     "DELETE /api/assets/{asset_id}/cluster-access": "admin",
-    "POST /api/assets/{asset_id}/connections": "admin",
     "DELETE /api/connections/{conn_id}": "admin",
-    "POST /api/connections/{conn_id}/token": "admin",
     "PUT /api/settings/deep-window": "admin",
     "PUT /api/settings/scan-parallel": "admin",
-    "PUT /api/collector/ssh-from": "admin",
     # узлы проверки: как управление подключениями агентов
     "GET /api/probe-nodes": "admin",
     "PUT /api/probe-nodes/settings": "admin",
@@ -226,4 +222,11 @@ POLICY: dict[str, str] = {
     "DELETE /api/scope-rules/{rule_id}": "admin+elevated",
     "POST /api/probe-nodes": "admin+elevated",
     "POST /api/probe-nodes/{node_id}/token": "admin+elevated",
+    # объекты из поверхности одобрены действием админа; подключения коллектора и адреса, с которых
+    # серверы ходят в панель, расширяют доступ к ней - как узлы проверки
+    "POST /api/assets/{asset_id}/surface/add": "admin+elevated",
+    "PUT /api/connections/{conn_id}/sources": "admin+elevated",
+    "POST /api/assets/{asset_id}/connections": "admin+elevated",
+    "POST /api/connections/{conn_id}/token": "admin+elevated",
+    "PUT /api/collector/ssh-from": "admin+elevated",
 }

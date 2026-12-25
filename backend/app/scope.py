@@ -39,6 +39,38 @@ MAX_NETWORK_ADDRESSES = 256
 _ZERO_NET = ipaddress.ip_network("0.0.0.0/8")
 # устаревшие site-local IPv6 (RFC 3879): ipaddress считает их глобальными, по смыслу это внутренняя сеть
 _SITE_LOCAL6 = ipaddress.ip_network("fec0::/10")
+# адреса метаданных облаков вне 169.254.0.0/16 (Alibaba 100.100.100.200, Oracle 192.0.0.192, AWS по IPv6
+# fd00:ec2::254): с них берутся ключи и токены облака, это не цель скана
+METADATA = frozenset(ipaddress.ip_address(a) for a in ("100.100.100.200", "192.0.0.192", "fd00:ec2::254"))
+# IPv6 со встроенным IPv4: 6to4 (2002:a9fe:a9fe:: - это 169.254.169.254 через ретранслятор) и NAT64 (64:ff9b::/96)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def embedded_v4(ip: IPAddress) -> ipaddress.IPv4Address | None:
+    """IPv4 внутри IPv6-адреса: ::ffff:a.b.c.d, 6to4, NAT64. Нет - None."""
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+_FORBIDDEN_V4 = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "100.100.100.200/32", "192.0.0.192/32"))
+
+
+def _v6_images(net: ipaddress.IPv4Network) -> list[ipaddress.IPv6Network]:
+    """Та же IPv4-сеть внутри IPv6: 6to4 (2002:xxxx:xxxx::) и NAT64 (64:ff9b::xxxx:xxxx)."""
+    v4 = int(net.network_address)
+    return [ipaddress.IPv6Network(((0x2002 << 112) | (v4 << 80), 16 + net.prefixlen)),
+            ipaddress.IPv6Network(((0x0064FF9B << 96) | v4, 96 + net.prefixlen))]
+
+
+_FORBIDDEN_V6 = (*(ipaddress.ip_network(n) for n in ("::/128", "::1/128", "fe80::/10", "ff00::/8", "::ffff:0:0/96",
+                                                     "fd00:ec2::254/128")),
+                 *(img for net in _FORBIDDEN_V4 for img in _v6_images(net)))
 
 # Публичные суффиксы, на которые правило области «имя и поддомены» не ставится: оно открыло бы
 # чужие сайты (любой *.github.io, любой *.co.uk). Полного списка PSL в образе нет, а качать его
@@ -69,6 +101,11 @@ def ip_class(ip: IPAddress) -> str:
     """forbidden | private | public."""
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         return ip_class(ip.ipv4_mapped)
+    if ip in METADATA:
+        return "forbidden"
+    inner = embedded_v4(ip)  # 6to4 и NAT64: класс встроенного адреса, если он не публичный
+    if inner is not None and (cls := ip_class(inner)) != "public":
+        return cls
     if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
         return "forbidden"
     if ip.version == 4 and ip in _ZERO_NET:
@@ -80,11 +117,7 @@ def ip_class(ip: IPAddress) -> str:
 
 def network_class(net: IPNetwork) -> str:
     """Худший класс среди адресов подсети."""
-    if net.version == 4:
-        forbidden = [ipaddress.ip_network(n) for n in
-                     ("0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4")]
-    else:
-        forbidden = [ipaddress.ip_network(n) for n in ("::/128", "::1/128", "fe80::/10", "ff00::/8", "::ffff:0:0/96")]
+    forbidden = _FORBIDDEN_V4 if net.version == 4 else _FORBIDDEN_V6
     if any(net.overlaps(f) for f in forbidden):
         return "forbidden"
     first, last = net[0], net[-1]

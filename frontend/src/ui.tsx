@@ -1,3 +1,4 @@
+import type { KeyboardEvent, MouseEvent } from 'react'
 import type { Criticality, JobStatus, Severity } from './api'
 import { SeverityMark } from './glyphs'
 import { useI18n } from './i18n'
@@ -58,4 +59,45 @@ export function FindingCounts({ counts }: { counts: Partial<Record<Severity, num
       ))}
     </span>
   )
+}
+
+/** Номер задачи в таблице: ссылка #/scans/{id}. Обычный клик открывает окно задачи на месте (onOpen), клик
+ *  с Ctrl, Shift или средней кнопкой - в новой вкладке, как у любой ссылки. Строка таблицы тоже открывает
+ *  задачу кликом, но до строки не добраться с клавиатуры. */
+export function JobLink({ id, onOpen }: { id: number; onOpen: (id: number) => void }) {
+  const { t } = useI18n()
+  function click(e: MouseEvent<HTMLAnchorElement>) {
+    e.stopPropagation()
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    onOpen(id)
+  }
+  return <a href={`#/scans/${id}`} className="mono" onClick={click} title={t('Открыть задачу #{id}', { id })}>{id}</a>
+}
+
+/** Список не загрузился: текст ошибки и «Повторить» вместо вечной «Загрузки…». */
+export function LoadFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
+  const { t } = useI18n()
+  return (
+    <p role="alert" className="form-error">
+      {error}{' '}
+      <button type="button" className="link" onClick={onRetry}>{t('Повторить')}</button>
+    </p>
+  )
+}
+
+/** Стрелки, Home и End в списке вкладок (role="tablist"): фокус на соседнюю вкладку и ее выбор. Вешается на
+ *  сам список: onKeyDown={tabListKeys}. */
+export function tabListKeys(e: KeyboardEvent<HTMLElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+  const list = e.currentTarget
+  const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')]
+    .filter((el) => el.closest('[role="tablist"]') === list && !el.hasAttribute('disabled'))
+  const at = tabs.findIndex((el) => el === document.activeElement)
+  if (at < 0 || tabs.length < 2) return
+  e.preventDefault()
+  const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1
+    : (at + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  tabs[next].focus()
+  tabs[next].click()
 }

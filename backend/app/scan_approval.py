@@ -129,7 +129,7 @@ class _Item:
 
 def _decide(item: _Item, rules: scope.Rules) -> bool:
     a = item.asset
-    return scope.decide(item.parsed, "standard", a.verified_method in ("dns", "http"), rules, item.resolved,
+    return scope.decide(item.parsed, "standard", verify.is_verified(a), rules, item.resolved,
                         approved=a.scan_approved, allow_internal=a.allow_internal).allowed
 
 
@@ -163,7 +163,8 @@ async def migrate(db: AsyncSession) -> dict | None:
     for (a, p), res in zip(parsed, resolved, strict=True):
         is_name = p.host is not None and p.ip is None
         item = _Item(a, p, list(res), is_name and not res, False)
-        # как решала панель до обновления: только правила и подтверждение владения
+        # как решала панель до обновления: только правила и подтверждение владения (тогда - без срока
+        # подтверждения, VERIFY_TTL появился позже: здесь он не применяется)
         item.allowed_before = scope.decide(p, "standard", a.verified_method in ("dns", "http"), rules,
                                            item.resolved).allowed
         items.append(item)

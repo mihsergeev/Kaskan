@@ -178,17 +178,26 @@ async def default_sources(target: str) -> str:
     return ", ".join(dict.fromkeys(str(ip) for ip in ips))[:1000]
 
 
+_PANEL_URL = re.compile(r"https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?(/[A-Za-z0-9._~/-]*)?")
+_PANEL_URL_LOCAL = re.compile(r"http://(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?/?")
+
+
 def panel_url_ok(url: str) -> bool:
-    return bool(re.match(r"^https://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9._~/-]*)?$", url)) or bool(
-        re.match(r"^http://(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?/?$", url)
-    )
+    """Адрес панели для команд установки: имя или IPv4, IPv6 только в квадратных скобках, порт и путь без
+    знаков, особых для shell и PowerShell. Скобки - только вокруг IPv6: «[» в другом месте была бы маской."""
+    return bool(_PANEL_URL.fullmatch(url) or _PANEL_URL_LOCAL.fullmatch(url))
+
+
+def _sq(value: str) -> str:
+    """Значение в одинарных кавычках shell: внутри них ни маски ([, *, ?), ни ~, ни $ не раскрываются."""
+    return "'" + value.replace("'", "'\\''") + "'"
 
 
 def install_command(panel_url: str, mode: str, token: str) -> str:
     base = panel_url.rstrip("/")
     # свой каталог от mktemp: файл в общем каталоге мог бы заранее создать другой пользователь
     proto = "--proto =https " if base.startswith("https://") else ""
-    get = f'd=$(mktemp -d) && curl -fsSL {proto}{base}/api/collector/install.sh -o "$d/kaskan-install.sh"'
+    get = f'd=$(mktemp -d) && curl -fsSL {proto}{_sq(base + "/api/collector/install.sh")} -o "$d/kaskan-install.sh"'
     run = "sh" if mode == "once" else "sudo sh"
     # токен идет установщику через stdin: аргументы процессов (ps, /proc/<pid>/cmdline)
     # видит любой пользователь сервера. printf - встроенная команда shell, отдельного
@@ -196,7 +205,7 @@ def install_command(panel_url: str, mode: str, token: str) -> str:
     # упавшая установка выглядела бы успешной
     # пробел в начале: bash с HISTCONTROL=ignorespace или ignoreboth (по умолчанию в Debian и Ubuntu) не
     # пишет команду с токеном в историю. Где это не так, есть prompt_install_command
-    return (f" {get} && printf '%s\\n' {token} | {run} \"$d/kaskan-install.sh\" {mode} --panel {base}; "
+    return (f" {get} && printf '%s\\n' {token} | {run} \"$d/kaskan-install.sh\" {mode} --panel {_sq(base)}; "
             "rc=$?; rm -rf \"$d\"; [ \"$rc\" -eq 0 ]")
 
 
@@ -206,11 +215,15 @@ def prompt_install_command(panel_url: str, mode: str) -> str:
     stdin терминал (команда без терминала, из скрипта, читает токен из stdin как есть)."""
     base = panel_url.rstrip("/")
     proto = "--proto =https " if base.startswith("https://") else ""
-    get = f'd=$(mktemp -d) && curl -fsSL {proto}{base}/api/collector/install.sh -o "$d/kaskan-install.sh"'
+    get = f'd=$(mktemp -d) && curl -fsSL {proto}{_sq(base + "/api/collector/install.sh")} -o "$d/kaskan-install.sh"'
     run = "sh" if mode == "once" else "sudo sh"
-    ask = ("printf 'Kaskan token: ' >&2; [ -t 0 ] && stty -echo; IFS= read -r t; rc=$?; [ -t 0 ] && stty echo; "
-           "echo >&2; [ \"$rc\" -eq 0 ]")
-    return (f"{get} && {ask} && printf '%s\\n' \"$t\" | {run} \"$d/kaskan-install.sh\" {mode} --panel {base}; "
+    # Токен читается целиком внутри $(...): это одно звено цепочки &&, поэтому ошибка mktemp или curl не
+    # доходит до вопроса, а пустой или прерванный ввод - до sudo. Подоболочка возвращает эхо и при неудачном
+    # read, и по Ctrl-C (ловушка INT), а ловушка не остается в shell пользователя (bash и dash одинаково)
+    ask = ("t=$(trap '[ -t 0 ] && stty echo; echo >&2; exit 130' INT; printf 'Kaskan token: ' >&2; "
+           "[ -t 0 ] && stty -echo; IFS= read -r t; rc=$?; [ -t 0 ] && stty echo; echo >&2; "
+           "[ \"$rc\" -eq 0 ] && printf '%s' \"$t\") && [ -n \"$t\" ]")
+    return (f"{get} && {ask} && printf '%s\\n' \"$t\" | {run} \"$d/kaskan-install.sh\" {mode} --panel {_sq(base)}; "
             "rc=$?; unset t; rm -rf \"$d\"; [ \"$rc\" -eq 0 ]")
 
 
@@ -246,7 +259,7 @@ def verified_install_command(panel_url: str, mode: str, token: str, release_dir:
            " && grep ' kaskan-install.sh$' SHA256SUMS > kaskan-install.sh.sha256"
            " && sha256sum -c kaskan-install.sh.sha256")
     return (f'd=$(mktemp -d) && (cd "$d" && {get} && printf \'%s\\n\' {token} | {run} kaskan-install.sh {mode} '
-            f'--panel {base}); rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
+            f'--panel {_sq(base)}); rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
 
 
 def uninstall_command(mode: str, panel_url: str = "") -> str:
@@ -259,7 +272,7 @@ def uninstall_command(mode: str, panel_url: str = "") -> str:
         return k8s_push.uninstall_command()
     if mode == "probe":
         base = panel_url.rstrip("/")
-        return f"sudo sh {INSTALL_PATH} uninstall probe --panel {base}" if panel_url_ok(base) else ""
+        return f"sudo sh {INSTALL_PATH} uninstall probe --panel {_sq(base)}" if panel_url_ok(base) else ""
     return f"sudo sh {INSTALL_PATH} uninstall {mode}" if mode in ("ssh", "agent") else ""
 
 

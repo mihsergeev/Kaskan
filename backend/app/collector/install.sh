@@ -1,5 +1,6 @@
 #!/bin/sh
 # Kaskan: установка коллектора kaskan-agent (только чтение).
+# kaskan-install-marker 1
 #
 # Коллектор собирает версии пакетов, настройки SSH, пользователей, фаервола,
 # слушающие порты и SBOM. Он ничего не ставит и не меняет конфигурацию.
@@ -223,9 +224,17 @@ check_keys() {
 # (как versionLess у агента)
 ver_lt() {
 	awk -v a="${1#v}" -v b="${2#v}" '
+	# поля - строки цифр без ведущих нулей: сначала длина, потом сами строки ("" к строке - сравнение
+	# строковое). Числа awk (double) не различали 99999999999999999999 и 100000000000000000000
+	function digits(s) { s = "" s; sub(/^0+/, "", s); return "" s }
 	function cmp(a, b,   x, y, na, nb, n, i, p, q) {
 		na = split(a, x, /[^0-9]+/); nb = split(b, y, /[^0-9]+/); n = (na > nb) ? na : nb
-		for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p < q) return -1; if (p > q) return 1 }
+		for (i = 1; i <= n; i++) {
+			p = digits(x[i]); q = digits(y[i])
+			if (length(p) != length(q)) return (length(p) < length(q)) ? -1 : 1
+			if (p < q) return -1
+			if (p > q) return 1
+		}
 		return 0
 	}
 	function pre(v) { return match(v, /-[A-Za-z]/) ? tolower(substr(v, RSTART + 1)) : "" }
@@ -297,17 +306,39 @@ detect_arch() {
 
 # fetch URL FILE - без редиректов: токен и файлы только с указанного адреса. Предел размера -
 # с запасом над пределом архива сборки у самообновления (160 МиБ, update.go): ответ панели
-# не забьет $TMPDIR (у wget такого ключа нет)
+# не забьет $TMPDIR. У wget такого ключа нет: поток режет head, лишний байт - отказ
 FETCH_MAX=209715200
 fetch() {
 	if have curl; then
 		curl -fsS --proto "$CURL_PROTO" --max-redirs 0 --retry 2 --max-filesize "$FETCH_MAX" -o "$2" "$1"
 	elif have wget; then
-		wget -q --max-redirect=0 -O "$2" "$1"
+		wget_limited "$FETCH_MAX" "$2" -q --max-redirect=0 "$1"
 	else
 		die "нужен curl или wget"
 	fi
 }
+
+# wget_limited MAX FILE ARGS... - wget в FILE, но не больше MAX байт. Код возврата - wget, а при
+# превышении - 1 (файл тогда пустой)
+wget_limited() {
+	max=$1 out=$2
+	shift 2
+	rm -f "$out.failed"
+	{ wget "$@" -O - || : >"$out.failed"; } | head -c "$((max + 1))" >"$out"
+	if [ "$(stat -c %s "$out")" -gt "$max" ]; then
+		: >"$out"
+		rm -f "$out.failed"
+		say "ответ панели больше $max байт"
+		return 1
+	fi
+	if [ -e "$out.failed" ]; then
+		rm -f "$out.failed"
+		return 1
+	fi
+}
+
+# POST_MAX - предел ответа панели на POST (hello, enroll: строки key=value или причина отказа)
+POST_MAX=1048576
 
 # post PATH FILE OUT - POST с токеном установки. Тело ответа сохраняется и при
 # ошибке: в нем причина отказа (например, адрес сервера не разрешен).
@@ -318,7 +349,7 @@ post() {
 	POST_CODE=""
 	if have curl; then
 		POST_CODE=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
-			curl -sS -K - --proto "$CURL_PROTO" --max-redirs 0 -X POST -w '%{http_code}' \
+			curl -sS -K - --proto "$CURL_PROTO" --max-redirs 0 --max-filesize "$POST_MAX" -X POST -w '%{http_code}' \
 				-H "X-Kaskan-Request: 1" -H "Content-Type: application/json" \
 				--data-binary "@$2" -o "$3" "$PANEL$1") || return 1
 		case "$POST_CODE" in 2??) return 0 ;; *) return 1 ;; esac
@@ -326,9 +357,9 @@ post() {
 		if [ ! -f "$WORK/wgetrc" ]; then
 			(umask 077 && printf 'header = Authorization: Bearer %s\n' "$TOKEN" >"$WORK/wgetrc")
 		fi
-		wget --config="$WORK/wgetrc" -q --max-redirect=0 --content-on-error \
+		wget_limited "$POST_MAX" "$3" --config="$WORK/wgetrc" -q --max-redirect=0 --content-on-error \
 			--header="X-Kaskan-Request: 1" --header="Content-Type: application/json" \
-			--post-file="$2" -O "$3" "$PANEL$1"
+			--post-file="$2" "$PANEL$1"
 	fi
 }
 
@@ -503,9 +534,28 @@ install_binary() {
 		rm -f "$LIBEXEC/released"
 	fi
 	# сам скрипт остается рядом: им же удаляется установка (и по таймеру)
-	if [ -f "$0" ]; then
-		cp "$0" "$SELF.new" && chown 0:0 "$SELF.new" && chmod 755 "$SELF.new" && mv -f "$SELF.new" "$SELF"
+	if src=$(self_file); then
+		cp "$src" "$SELF.new" && chown 0:0 "$SELF.new" && chmod 755 "$SELF.new" && mv -f "$SELF.new" "$SELF"
 	fi
+}
+
+# self_file - путь к файлу этого установщика для копии в $SELF, иначе отказ. Запуск через stdin
+# (curl ... | sudo sh -s) дает в $0 имя оболочки: «sh» из текущего каталога - чужой файл, его не
+# копируем (он стал бы скриптом, который root запускает при удалении). Файл должен быть обычным, не
+# ссылкой, с меткой установщика, принадлежать root, этому пользователю или тому, кто вызвал sudo, и не
+# быть доступным на запись группе и остальным
+self_file() {
+	case "$0" in
+	/*) f=$0 ;;
+	*.sh) f=$PWD/$0 ;;
+	*) return 1 ;;
+	esac
+	[ -f "$f" ] && [ ! -L "$f" ] || return 1
+	grep -qx '# kaskan-install-marker 1' "$f" 2>/dev/null || return 1
+	f_uid=$(stat -c %u "$f" 2>/dev/null) && f_mode=$(stat -c %a "$f" 2>/dev/null) || return 1
+	case "$f_uid" in 0 | "$(id -u)" | "${SUDO_UID:-0}") ;; *) return 1 ;; esac
+	case "$f_mode" in *[2367]? | *[2367]) return 1 ;; esac
+	printf '%s\n' "$f"
 }
 
 has_systemd() { [ -d /run/systemd/system ] && have systemctl; }

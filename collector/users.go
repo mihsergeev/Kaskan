@@ -393,7 +393,8 @@ func collectUsers(ctx context.Context, r *Report) {
 	defer func() {
 		if skippedKeys > 0 {
 			r.addErr("authorized_keys", fmt.Errorf("%d files skipped: not owned by the user or root, "+
-				"on a virtual or network filesystem, or not read in %s", skippedKeys, userFileTimeout))
+				"a link to a file the user cannot read, on a virtual or network filesystem, or not read in %s",
+				skippedKeys, userFileTimeout))
 		}
 	}()
 	for _, e := range entries {
@@ -405,10 +406,16 @@ func collectUsers(ctx context.Context, r *Report) {
 				continue
 			}
 			seenFiles[f] = true
-			// файл, его каталоги и ссылки - в руках пользователя (readUserFile)
-			kdata, err := readUserFile(ctx, strings.TrimPrefix(f, "/"), 4<<20, uint32(e.uid))
+			// файл, его каталоги и ссылки - в руках пользователя (readUserFile). Файл в домашнем каталоге
+			// читается, только если и ссылки из него ведут внутрь этого каталога
+			home := ""
+			if pathWithin(f, filepath.Clean(e.home)) {
+				home = strings.TrimPrefix(filepath.Clean(e.home), "/")
+			}
+			kdata, err := readUserFile(ctx, strings.TrimPrefix(f, "/"), 4<<20, home, uint32(e.uid))
 			if err != nil {
-				if errors.Is(err, errSpecialFS) || errors.Is(err, errBadOwner) || errors.Is(err, context.DeadlineExceeded) {
+				if errors.Is(err, errSpecialFS) || errors.Is(err, errBadOwner) || errors.Is(err, errOutsideOfHome) ||
+					errors.Is(err, context.DeadlineExceeded) {
 					skippedKeys++
 				}
 				continue

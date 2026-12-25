@@ -95,13 +95,13 @@ async def test_node_create_permissions_and_command(app, admin):
     created = await _node(admin)
     assert created["token"].startswith("kpe_")
     assert created["command"].endswith('; rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
-    assert f'| sudo sh "$d/kaskan-install.sh" probe --panel {PANEL}' in created["command"]
+    assert f'| sudo sh "$d/kaskan-install.sh" probe --panel \'{PANEL}\'' in created["command"]
     assert " probe --panel " in created["verified_command"]
     node = created["node"]
     # на сервере могут стоять узлы нескольких панелей: удаляется только узел этой
     assert node["state"] == "pending"
     assert node["uninstall_command"] == (
-        f"sudo sh /usr/local/libexec/kaskan/kaskan-install.sh uninstall probe --panel {PANEL}")
+        f"sudo sh /usr/local/libexec/kaskan/kaskan-install.sh uninstall probe --panel '{PANEL}'")
     with_url = (await admin.get("/api/probe-nodes", params={"panel_url": PANEL + "/"})).json()
     assert with_url["nodes"][0]["uninstall_command"] == node["uninstall_command"]
     # адрес панели неизвестен или чужой - команды нет: без --panel она удалила бы узлы всех панелей

@@ -60,6 +60,10 @@ async def cached(db: AsyncSession, key: Hashable, compute: Callable[[], Awaitabl
         stats["hit"] += 1
         return value
     lock = _locks.setdefault(key, asyncio.Lock())
+    if lock.locked():
+        # тот же расчет уже идет: ждать его без открытой транзакции - очередь одинаковых запросов
+        # (обзор у всех открыт разом) не должна выбирать соединения пула
+        await db.commit()
     async with lock:
         # пока ждали, тот же расчет мог закончить другой запрос
         ok, value = _fresh(key, ver, time.monotonic(), ttl)

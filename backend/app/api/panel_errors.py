@@ -11,6 +11,7 @@ from sqlalchemy import or_, select, update
 
 from app import audit
 from app import panel_errors as pe
+from app.api.vulns import like_term
 from app.clientip import client_ip
 from app.deps import AdminDep, AuthDep, DbDep
 from app.models import PanelError
@@ -107,7 +108,7 @@ async def list_errors(_: AdminDep, db: DbDep, state: str = "open", source: str =
     if source in pe.SOURCES:
         query = query.where(PanelError.source == source)
     if q.strip():
-        like = f"%{q.strip()[:100]}%"
+        like = f"%{like_term(q.strip()[:100])}%"
         query = query.where(or_(PanelError.message.ilike(like), PanelError.action.ilike(like),
                                 PanelError.username.ilike(like), PanelError.detail.ilike(like)))
     rows = list(await db.scalars(query.order_by(PanelError.last_at.desc()).limit(SHOWN + 1)))

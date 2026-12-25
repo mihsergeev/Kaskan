@@ -222,8 +222,9 @@ async def test_stale_or_k8s_agent_snapshot_is_not_used(app, admin, factory, monk
     await services.tick(factory)
     snap = await _snapshot(factory, a["id"], [("os", "deb", "nginx", "1.30.9-1~noble")])
     async with factory() as db:
-        await db.execute(update(HostSnapshot).where(HostSnapshot.id == snap).values(
-            collected_at=utcnow() - services.AGENT_FRESH - timedelta(days=1)))
+        # свежесть - по времени приема (received_at), а не по часам агента
+        old = utcnow() - services.AGENT_FRESH - timedelta(days=1)
+        await db.execute(update(HostSnapshot).where(HostSnapshot.id == snap).values(collected_at=old, received_at=old))
         await db.commit()
     await _scan(app, factory, a["id"], [_svc("")])
     assert await services.tick(factory) == 1

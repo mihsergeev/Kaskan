@@ -111,6 +111,25 @@ async def test_panel_installer_adds_only_its_own_key(app, client, tmp_path, monk
 
 
 # ---------------------------------------------------------------- проверенный способ: команда
+def test_commands_quote_panel_url():
+    """Регрессия: адрес панели шел в shell без кавычек, а panel_url_ok пропускал [ ] в любом месте. Квадратные
+    скобки IPv6 shell раскрыл бы как маску по файлам текущего каталога. Теперь адрес в одинарных кавычках, а
+    скобки допускаются только вокруг IPv6."""
+    url = "https://[2001:db8::1]:8443"
+    commands = (service.install_command(url, "agent", TOKEN), service.prompt_install_command(url, "agent"),
+                service.verified_install_command(url, "agent", TOKEN, RELEASE_DIR),
+                service.uninstall_command("probe", url))
+    for command in commands:
+        assert f"--panel '{url}'" in command, command
+        assert url in [w for c in _simple_commands(command) for w in c], command
+    assert f"curl -fsSL --proto =https '{url}/api/collector/install.sh' " in commands[0]
+    for bad in ("https://p[1].example.invalid", "https://p.example.invalid/[a]", "https://p.example.invalid/a'b",
+                "https://p.example.invalid/$(id)", "https://[p.example.invalid]", "http://example.invalid"):
+        assert not service.panel_url_ok(bad), bad
+    for good in (PANEL, url, "https://p.example.invalid:8443/kaskan~1", "https://192.0.2.10", "http://127.0.0.1:18141"):
+        assert service.panel_url_ok(good), good
+
+
 @pytest.mark.parametrize("mode", ["ssh", "agent", "once"])
 def test_verified_command_takes_installer_from_release(mode):
     command = service.verified_install_command(PANEL, mode, TOKEN, RELEASE_DIR)

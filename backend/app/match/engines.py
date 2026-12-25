@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 from app.match import versions
+from app.match.names import srpm_name
 from app.match.osv_engine import Match, vuln_id_of
 
 VULNDB = Path(os.environ.get("KASKAN_VULNDB_DIR", "/vulndb"))
@@ -32,6 +33,13 @@ TRIVY_TYPES = {
     "rust-binary": "rust-crate", "cargo": "rust-crate",
     "gemspec": "gem", "bundler": "gem", "composer": "php-composer",
 }
+# Класс os-pkgs Trivy: тип результата (семейство ОС) -> тип пакета. Не Alpine и не Debian/Ubuntu - пакеты rpm
+# (redhat, centos, rocky, alma, oracle, amazon, fedora, photon, cbl-mariner, azurelinux, sles, opensuse.*, slem):
+# раньше все они шли как deb, и одна CVE пакета RHEL у Grype и Trivy становилась двумя находками.
+TRIVY_APK_OS = {"alpine", "wolfi", "chainguard", "minimos"}
+TRIVY_DEB_OS = {"debian", "ubuntu", "echo"}
+# Пакеты ОС, место находки которых - исходный пакет без версии (как у OSV): rpm:glibc, а не rpm:glibc-common@2.34-100
+OS_PKG_TYPES = ("deb", "apk", "rpm")
 SEVERITY = {"critical": "critical", "high": "high", "medium": "medium", "low": "low",
             "negligible": "info", "unknown": "", "": ""}
 
@@ -40,7 +48,8 @@ class EngineError(RuntimeError):
     pass
 
 
-_TYPE_COMPARE = {"deb": versions.dpkg_compare, "apk": versions.apk_compare, "python": versions.pep440_compare,
+_TYPE_COMPARE = {"deb": versions.dpkg_compare, "apk": versions.apk_compare, "rpm": versions.rpm_compare,
+                 "python": versions.pep440_compare,
                  "npm": versions.semver_compare, "go-module": versions.semver_compare}
 
 
@@ -269,7 +278,8 @@ def _grype_match(m: dict) -> Match | None:
         return None
     related = [str(r.get("id")) for r in m.get("relatedVulnerabilities") or [] if r.get("id")]
     upstream = next((str(u.get("name")) for u in a.get("upstreams") or [] if u.get("name")), "")
-    os_pkg = ptype in ("deb", "apk")
+    os_pkg = ptype in OS_PKG_TYPES
+    # upstream - исходный пакет: Source у deb, имя из SOURCERPM у rpm (glibc для glibc-common), без версии
     src = upstream or name
     key = f"{ptype}:{src}" if os_pkg else f"{ptype}:{name}@{version}"
     fix = v.get("fix") or {}
@@ -319,6 +329,16 @@ def parse_trivy(doc: dict, binary_to_source: dict[str, str] | None = None) -> li
     return out
 
 
+def trivy_os_type(rtype: str) -> str:
+    """Тип пакета ОС по типу результата Trivy (семейству ОС): apk, deb или rpm."""
+    r = rtype.lower()
+    if r in TRIVY_APK_OS:
+        return "apk"
+    if r in TRIVY_DEB_OS:
+        return "deb"
+    return "rpm"
+
+
 def _trivy_match(cls: str, rtype: str, v: dict, binary_to_source: dict[str, str] | None) -> Match | None:
     os_pkg = cls == "os-pkgs"
     name = str(v.get("PkgName") or "")
@@ -327,8 +347,12 @@ def _trivy_match(cls: str, rtype: str, v: dict, binary_to_source: dict[str, str]
     if not name or not vid:
         return None
     if os_pkg:
-        ptype = "apk" if rtype == "alpine" else "deb"
-        src = (binary_to_source or {}).get(name) or str(v.get("SrcName") or "") or name
+        ptype = trivy_os_type(rtype)
+        src = (binary_to_source or {}).get(name) or ""
+        if src and ptype == "rpm":
+            # агент пишет SOURCERPM с версией (glibc-2.34-100.el9), Trivy и Grype - имя без нее
+            src = srpm_name(src)
+        src = src or str(v.get("SrcName") or "") or name
         key = f"{ptype}:{src}"
     else:
         ptype = TRIVY_TYPES.get(rtype, rtype)

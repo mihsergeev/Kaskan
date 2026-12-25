@@ -252,6 +252,38 @@ async def test_agent_versions_from_packages_images_and_sbom(app, admin, factory,
         assert await services.agent_versions(db, await db.get(Asset, host["id"]), {"nginx"}) == {}
 
 
+
+async def test_agent_versions_last_received_snapshot(app, admin, factory, monkeypatch):
+    """Регрессия: последний снимок брался по collected_at, свежесть - тоже по нему. Время сбора присылает агент:
+    с отстающими на неделю часами свежий снимок считался старым, а прежний снимок - последним."""
+    site = await make_asset(admin, "site", "https://lag.example.invalid", "lag-site")
+    host = await make_asset(admin, "host", "192.0.2.81", "lag-host")
+    now = utcnow()
+    async with factory() as db:
+        old = HostSnapshot(asset_id=host["id"], mode="agent", collected_at=now - timedelta(days=1), report={},
+                           received_at=now - timedelta(days=1))
+        db.add(old)
+        await db.flush()
+        lag = HostSnapshot(asset_id=host["id"], mode="agent", collected_at=now - timedelta(days=9), report={})
+        db.add(lag)
+        await db.flush()
+        db.add_all([HostPackage(asset_id=host["id"], snapshot_id=old.id, origin="os", type="deb", name="nginx",
+                                version="1.20.0-1"),
+                    HostPackage(asset_id=host["id"], snapshot_id=lag.id, origin="os", type="deb", name="nginx",
+                                version="1.31.9-1~trixie")])
+        await db.commit()
+
+    async def fake_load(db):
+        return site_links.Links(by_site={site["id"]: [site_links.Link(site["id"], host["id"])]},
+                                names={host["id"]: ("lag-host", "192.0.2.81")})
+
+    monkeypatch.setattr(site_links, "load", fake_load)
+    from app.models import Asset
+    async with factory() as db:
+        got = await services.agent_versions(db, await db.get(Asset, site["id"]), {"nginx"})
+        assert got == {"nginx": [("1.31.9", "package nginx 1.31.9-1~trixie on lag-host")]}
+
+
 # ---------------------------------------------------------------- сайт за CDN
 
 def _tls(ip: str, rule: str = "testssl.TLS1") -> dict:

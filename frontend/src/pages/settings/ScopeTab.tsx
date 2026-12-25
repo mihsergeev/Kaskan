@@ -96,7 +96,7 @@ export function ScopeTab({ me }: { me: Me }) {
         {t('Обычно они не нужны: активные проверки разрешаются на карточке объекта. Правило разрешает их для всех объектов в подсети или домене, например подсеть для обнаружения хостов. Правило CIDR разрешает и внутренние адреса, доменное - только публичные адреса домена и поддоменов. Служебные адреса (localhost, link-local, метаданные облака) запрещены всегда.')}
       </p>
       {isAdmin && <ScopeRuleForm onAdded={reload} />}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {rules === null ? <p className="muted">{t('Загрузка…')}</p> : rules.length === 0 ? (
         <p className="muted">{t('Правила пока не добавлены.')}</p>
       ) : (
@@ -162,7 +162,7 @@ export function DeepWindowCard({ me }: { me: Me }) {
           <button type="submit" disabled={value === saved}>{t('Сохранить')}</button>
         </form>
       ) : <p className="mono">{saved} UTC</p>}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
     </div>
   )
 }
@@ -210,7 +210,7 @@ export function ScanParallelCard({ me }: { me: Me }) {
           ))}
         </div>
       ) : <p className="mono">{saved ?? '-'}</p>}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
     </div>
   )
 }

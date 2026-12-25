@@ -202,3 +202,36 @@ async def test_ubuntu_basis_lifecycle_and_human_decision(app, admin, factory):
     assert stats["reopened"] == 1 and rows["CVE-2099-0001"].status == "open"
     assert evs3[f.id][-1] == ("status:not_affected->open", "Ubuntu")
     assert rows["CVE-2099-0002"].status == "accepted"
+
+
+async def test_items_over_limit_are_not_fixed(app, admin, factory):
+    """Регрессия: элементы сверх limit отбрасывались молча, и их открытые находки закрывались как «исправленные»
+    (скан с 2000+ находок закрывал хвост, следующий открывал его заново - события и уведомления по кругу)."""
+    from sqlalchemy import select
+
+    from app import findings
+    from app.models import Job
+
+    a = await make_asset(admin, "host", "192.0.2.123", "limit-host")
+    items = [{"source": "http", "rule_id": f"http.check_{i}", "title": f"Check {i}", "severity": "low",
+              "location": f"https://192.0.2.123/{i}"} for i in range(4)]
+
+    async def run(raw, limit):
+        async with factory() as db:
+            job = Job(asset_id=a["id"], kind="external", profile="standard", status="succeeded")
+            db.add(job)
+            await db.flush()
+            stats = await findings.ingest(db, job, raw, ["http"], limit=limit)
+            await db.commit()
+        async with factory() as db:
+            rows = (await db.scalars(select(Finding).where(Finding.asset_id == a["id"]))).all()
+        return stats, {f.rule_id: f.status for f in rows}
+
+    stats, rows = await run(items, 10)
+    assert stats["new"] == 4 and set(rows.values()) == {"open"}
+    # те же 4 находки, но запись - только первых двух: остальные найдены, их не закрывать
+    stats, rows = await run(items, 2)
+    assert stats["fixed"] == 0 and set(rows.values()) == {"open"}
+    # то, чего в прогоне нет вовсе, закрывается как раньше
+    stats, rows = await run([items[0], items[1], items[3]], 2)
+    assert stats["fixed"] == 1 and rows["http.check_2"] == "fixed" and rows["http.check_3"] == "open"

@@ -49,7 +49,7 @@ func TestReadUserFileRefusesSpecialFiles(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := readUserFile(ctx, "home/u/.ssh/authorized_keys", 4<<20)
+			_, err := readUserFile(ctx, "home/u/.ssh/authorized_keys", 4<<20, "")
 			done <- err
 		}()
 		select {
@@ -67,7 +67,7 @@ func TestReadUserFileRefusesSpecialFiles(t *testing.T) {
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
 		t.Skip("mkfifo:", err)
 	}
-	if _, err := readUserFile(ctx, "home/f/.ssh/authorized_keys", 4<<20); !errors.Is(err, errNotRegular) {
+	if _, err := readUserFile(ctx, "home/f/.ssh/authorized_keys", 4<<20, ""); !errors.Is(err, errNotRegular) {
 		t.Fatalf("fifo: %v", err)
 	}
 
@@ -76,14 +76,14 @@ func TestReadUserFileRefusesSpecialFiles(t *testing.T) {
 	if err := os.WriteFile(big, bytes.Repeat([]byte("x"), 5<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20); err != nil || len(data) != 1<<20 {
+	if data, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20, ""); err != nil || len(data) != 1<<20 {
 		t.Fatalf("big file: %d bytes, %v", len(data), err)
 	}
 	// обычный файл - целиком
 	if err := os.WriteFile(big, []byte("ssh-ed25519 AAAA test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20); err != nil || string(data) != "ssh-ed25519 AAAA test\n" {
+	if data, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20, ""); err != nil || string(data) != "ssh-ed25519 AAAA test\n" {
 		t.Fatalf("regular file: %q %v", data, err)
 	}
 
@@ -95,10 +95,10 @@ func TestReadUserFileRefusesSpecialFiles(t *testing.T) {
 	if err := os.Chown(big, 4242, 4242); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20, 1001); !errors.Is(err, errBadOwner) {
+	if _, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20, "", 1001); !errors.Is(err, errBadOwner) {
 		t.Fatalf("file of another user: %v", err)
 	}
-	if _, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20, 4242); err != nil {
+	if _, err := readUserFile(ctx, "home/b/.ssh/authorized_keys", 1<<20, "", 4242); err != nil {
 		t.Fatalf("file of its user: %v", err)
 	}
 }

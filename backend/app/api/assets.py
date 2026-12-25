@@ -23,6 +23,7 @@ from app import (
     verify,
     vuln_overview,
 )
+from app.api.vulns import like_term
 from app.clientip import client_ip
 from app.deps import AdminDep, AdminElevatedDep, AuthDep, DbDep, OperatorDep
 from app.models import Asset, AssetGroup, ClusterAccess, Finding, HostConnection, Job
@@ -47,7 +48,7 @@ from app.schemas import (
     VerifyIn,
     VerifyInfo,
 )
-from app.sessions import utcnow
+from app.sessions import Auth, utcnow
 
 router = APIRouter(tags=["assets"])
 
@@ -158,7 +159,8 @@ def scope_hint(asset: Asset, rules: scope.Rules) -> str:
         parsed = targets.parse_asset(asset)
     except targets.TargetError:
         return "none"
-    verified = asset.verified_method in ("dns", "http")
+    # подтверждение владения - с его сроком (verify.VERIFY_TTL), как при запуске скана (jobs)
+    verified = verify.is_verified(asset)
     if parsed.host is not None and parsed.ip is None:
         if asset.scan_approved:
             return "approved"
@@ -247,8 +249,10 @@ async def _out(db: AsyncSession, assets: list[Asset]) -> list[AssetOut]:
     return out
 
 
-async def _get(db: AsyncSession, asset_id: int) -> Asset:
-    asset = await db.get(Asset, asset_id)
+async def _get(db: AsyncSession, asset_id: int, *, lock: bool = False) -> Asset:
+    """lock - строка объекта FOR UPDATE до конца транзакции: изменение объекта не должно разойтись с
+    параллельным решением админа (одобрение, DAST, доступ к кластеру берут ту же блокировку)."""
+    asset = await db.get(Asset, asset_id, with_for_update=lock or None, populate_existing=lock)
     if asset is None:
         raise errors.fail(errors.NOT_FOUND, status.HTTP_404_NOT_FOUND)
     return asset
@@ -283,6 +287,31 @@ def _parse(kind: str, raw: str) -> targets.Parsed:
         raise errors.fail(errors.BAD_TARGET, status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 
 
+def _parse_asset(asset: Asset) -> targets.Parsed:
+    """Сохраненная цель, которую разбор больше не принимает (правила разбора стали строже), - 422, а не 500."""
+    try:
+        return targets.parse_asset(asset)
+    except targets.TargetError as exc:
+        raise errors.fail(errors.BAD_TARGET, status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+
+
+def _approval(auth: Auth, allow_internal: bool | None) -> bool:
+    """Выдает ли запрос разрешение активных проверок (при создании объекта или смене его цели).
+
+    Разрешение выдает только админ и, как кнопка «Разрешить проверки», с подтверждением пароля: угнанной
+    сессии админа мало, чтобы открыть сканирование произвольной цели или внутренней сети. Без свежего
+    подтверждения - elevation_required: интерфейс спросит пароль и повторит запрос. Объект оператора
+    ждет решения админа. (Токенам API запись объектов закрыта, app/tokens.py.)"""
+    if auth.user.role != "admin":
+        if allow_internal:
+            # разрешает активные проверки только админ: объект оператора ждет его решения
+            raise errors.fail(errors.FORBIDDEN, status.HTTP_403_FORBIDDEN)
+        return False
+    if not auth.elevated():
+        raise errors.fail(errors.ELEVATION_REQUIRED, status.HTTP_403_FORBIDDEN)
+    return True
+
+
 @router.get("/assets", response_model=list[AssetOut])
 async def list_assets(
     _: AuthDep, db: DbDep,
@@ -295,8 +324,8 @@ async def list_assets(
     if ungrouped and group_id is not None:
         raise errors.fail(errors.CONFLICT, status.HTTP_422_UNPROCESSABLE_CONTENT)
     stmt = select(Asset).order_by(Asset.name, Asset.id)
-    if q:
-        like = f"%{q.lower()}%"
+    if q and (term := like_term(q.lower())):
+        like = f"%{term}%"
         stmt = stmt.where(func.lower(Asset.name).like(like) | func.lower(Asset.target).like(like))
     if kind:
         stmt = stmt.where(Asset.kind == kind)
@@ -338,10 +367,7 @@ async def check_targets(body: TargetCheckIn, _: AdminDep) -> TargetCheckOut:
 @router.post("/assets", response_model=AssetOut, status_code=status.HTTP_201_CREATED)
 async def create_asset(body: AssetIn, request: Request, auth: OperatorDep, db: DbDep) -> AssetOut:
     parsed = _parse(body.kind, body.target)
-    is_admin = auth.user.role == "admin"
-    if body.allow_internal and not is_admin:
-        # разрешает активные проверки только админ: объект оператора ждет его решения
-        raise errors.fail(errors.FORBIDDEN, status.HTTP_403_FORBIDDEN)
+    approve = _approval(auth, body.allow_internal)
     if body.group_id is not None and body.group_name is not None:
         raise errors.fail(errors.CONFLICT, status.HTTP_422_UNPROCESSABLE_CONTENT)
     group_id, created_group = None, None
@@ -353,8 +379,8 @@ async def create_asset(body: AssetIn, request: Request, auth: OperatorDep, db: D
         group_id=group_id, tags=sorted(set(body.tags)), owner=body.owner.strip(), notes=body.notes,
         verify_token=secrets.token_urlsafe(24), created_by=auth.user.username,
     )
-    if is_admin:
-        # объект админа одобрен сразу; внутренняя сеть - только по его явной галочке
+    if approve:
+        # объект админа (с подтверждением пароля) одобрен сразу; внутренняя сеть - только по его явной галочке
         scan_approval.approve(asset, auth.user.username, await _allow_internal(parsed, body.allow_internal))
     db.add(asset)
     try:
@@ -387,23 +413,28 @@ async def update_asset(asset_id: int, body: AssetPatch, request: Request, auth: 
     if body.group_name is not None and (body.clear_group or body.group_id is not None):
         raise errors.fail(errors.CONFLICT, status.HTTP_422_UNPROCESSABLE_CONTENT)
     assign_group = body.clear_group or body.group_id is not None or body.group_name is not None
+    if body.allow_internal and auth.user.role != "admin":
+        raise errors.fail(errors.FORBIDDEN, status.HTTP_403_FORBIDDEN)
     if assign_group:
         await asset_groups.lock_membership(db)
-    is_admin = auth.user.role == "admin"
-    if body.allow_internal and not is_admin:
-        raise errors.fail(errors.FORBIDDEN, status.HTTP_403_FORBIDDEN)
-    asset = await _get(db, asset_id)
+    # Строка объекта - FOR UPDATE: без блокировки смена цели A -> B, прочитавшая объект до одобрения
+    # админом (approve_scans держит ту же блокировку), не видела одобрения, не снимала его и переносила
+    # на цель B.
+    asset = await _get(db, asset_id, lock=True)
     parsed = _parse(asset.kind, body.target) if body.target is not None else None
     if asset.system and parsed is not None and parsed.target != asset.target:
         # адрес объекта самой панели зарезервирован (app/selfcheck): по нему ничего не сканируется
         raise errors.fail(errors.SYSTEM_ASSET, status.HTTP_409_CONFLICT)
+    retarget = parsed is not None and parsed.target != asset.target
+    # до изменений: без подтверждения пароля админ получает elevation_required и повторяет запрос
+    approve = _approval(auth, body.allow_internal) if retarget else False
     group_id, created_group = None, None
     approval: str | None = None
     active_off = ""
     if assign_group and not body.clear_group:
         group_id, created_group = await _group_for_asset(db, body.group_id, body.group_name)
     changed: list[str] = []
-    if parsed is not None and parsed.target != asset.target:
+    if retarget:
         # Токен кластера и подключения сервера выданы под старый адрес: с новой
         # целью они ушли бы на другой сервер (оператор мог бы так увести токен
         # кластера, который задает только админ). Настраиваются заново.
@@ -419,9 +450,9 @@ async def update_asset(asset_id: int, body: AssetPatch, request: Request, auth: 
         changed.append("target")
         # активные проверки (DAST) включали для старого адреса: для нового их включают заново
         active_off = scan_approval.disable_active(asset)
-        # разрешение выдано под старый адрес: смена адреса админом - новое разрешение,
-        # оператором - объект снова ждет решения админа
-        if is_admin:
+        # разрешение выдано под старый адрес: смена адреса админом (с подтверждением пароля) - новое
+        # разрешение, оператором или токеном - объект снова ждет решения админа
+        if approve:
             scan_approval.approve(asset, auth.user.username, await _allow_internal(parsed, body.allow_internal))
             approval = "asset_scan_approve"
         elif asset.scan_approved:
@@ -463,7 +494,7 @@ async def update_asset(asset_id: int, body: AssetPatch, request: Request, auth: 
 
 @router.delete("/assets/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_asset(asset_id: int, request: Request, auth: OperatorDep, db: DbDep) -> None:
-    asset = await _get(db, asset_id)
+    asset = await _get(db, asset_id, lock=True)
     if asset.system:
         # объект самой панели создает бэкенд, и он вернулся бы при следующем старте
         raise errors.fail(errors.SYSTEM_ASSET, status.HTTP_409_CONFLICT)
@@ -537,10 +568,7 @@ async def approve_scans(asset_id: int, body: ScanApprovalIn, request: Request, a
         raise errors.fail(errors.NOT_FOUND, status.HTTP_404_NOT_FOUND)
     if asset.system:
         raise errors.fail(errors.SYSTEM_ASSET, status.HTTP_409_CONFLICT)
-    try:
-        parsed = targets.parse_asset(asset)
-    except targets.TargetError as exc:
-        raise errors.fail(errors.BAD_TARGET, status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    parsed = _parse_asset(asset)
     scan_approval.approve(asset, auth.user.username, await _allow_internal(parsed, body.allow_internal))
     await db.commit()
     await audit.record(db, auth.user.username, "asset_scan_approve", selfcheck.audit_target(asset),
@@ -617,7 +645,10 @@ async def check_scope(asset_id: int, _: AuthDep, db: DbDep,
                       profile: str = Query("standard", pattern="^(passive|standard|deep)$")) -> ScopeCheckOut:
     """Можно ли сейчас проверять объект этим профилем (со свежим DNS) и как подтвердить владение."""
     asset = await _get(db, asset_id)
-    parsed, decision = await jobs.decide_for(asset, profile, await jobs.load_rules(db))
+    try:
+        parsed, decision = await jobs.decide_for(asset, profile, await jobs.load_rules(db))
+    except targets.TargetError as exc:
+        raise errors.fail(errors.BAD_TARGET, status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     return ScopeCheckOut(profile=profile, allowed=decision.allowed, reason=decision.reason,
                          ips=decision.ips[:64], verify=_verify_info(asset, parsed))
 
@@ -625,7 +656,7 @@ async def check_scope(asset_id: int, _: AuthDep, db: DbDep,
 @router.post("/assets/{asset_id}/verify", response_model=AssetOut)
 async def verify_asset(asset_id: int, body: VerifyIn, request: Request, auth: OperatorDep, db: DbDep) -> AssetOut:
     asset = await _get(db, asset_id)
-    parsed = targets.parse_asset(asset)
+    parsed = _parse_asset(asset)
     if asset.kind == "network":
         raise errors.fail(errors.VERIFY_FAILED, reason="network_use_scope")
     checked_target, checked_token = asset.target, asset.verify_token

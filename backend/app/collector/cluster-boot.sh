@@ -5,7 +5,9 @@
 #   - подпись манифеста одним из ключей ниже (ключ из ответа панели не берется);
 #   - версию не старше той, что была у панели при выдаче манифеста (FLOOR_*),
 #     и min_version из подписанного манифеста: откат на старую сборку отклоняется,
-#     пересборка той же версии принимается, только если выпущена не раньше;
+#     пересборка той же версии принимается, только если выпущена не раньше. Порог не растет:
+#     достигнутую версию хранить негде (emptyDir живет не дольше пода, к API init-контейнер не
+#     ходит), поднять его - новый манифест (ограничение описано в руководстве);
 #   - дату выпуска: не старше 180 дней и не из будущего;
 #   - размер и SHA-256 бинарника по манифесту и версию, которую он называет.
 # Нужны sh, wget, openssl 3, sha256sum и gzip (образ alpine/openssl).
@@ -27,12 +29,33 @@ die() {
 	exit 1
 }
 
-# ver_lt A B - A младше B: числовые поля по порядку (как install.sh и агент)
+# ver_lt A B - A младше B: числовые поля по порядку, 0.9.1 < 0.10.0. Пред-выпуск (дефис и буква:
+# 1.0.0-rc1) младше выпуска с теми же числами, цифры после дефиса (0.12.0-1) - пересборка, новее
+# (как ver_lt в install.sh, versionLess у агента и version_less панели)
 ver_lt() {
-	awk -v a="${1#v}" -v b="${2#v}" 'BEGIN {
+	awk -v a="${1#v}" -v b="${2#v}" '
+	# поля - строки цифр без ведущих нулей: сначала длина, потом сами строки ("" к строке - сравнение
+	# строковое). Числа awk (double) не различали 99999999999999999999 и 100000000000000000000
+	function digits(s) { s = "" s; sub(/^0+/, "", s); return "" s }
+	function cmp(a, b,   x, y, na, nb, n, i, p, q) {
 		na = split(a, x, /[^0-9]+/); nb = split(b, y, /[^0-9]+/); n = (na > nb) ? na : nb
-		for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p < q) exit 0; if (p > q) exit 1 }
-		exit 1
+		for (i = 1; i <= n; i++) {
+			p = digits(x[i]); q = digits(y[i])
+			if (length(p) != length(q)) return (length(p) < length(q)) ? -1 : 1
+			if (p < q) return -1
+			if (p > q) return 1
+		}
+		return 0
+	}
+	function pre(v) { return match(v, /-[A-Za-z]/) ? tolower(substr(v, RSTART + 1)) : "" }
+	function core(v) { return match(v, /-[A-Za-z]/) ? substr(v, 1, RSTART - 1) : v }
+	function tag(v) { return match(v, /^[a-z]*/) ? substr(v, 1, RLENGTH) : "" }
+	BEGIN {
+		r = cmp(core(a), core(b)); if (r != 0) exit (r < 0 ? 0 : 1)
+		pa = pre(a); pb = pre(b)
+		if (pa == "" || pb == "") exit ((pa != "" && pb == "") ? 0 : 1)
+		if (tag(pa) != tag(pb)) exit (tag(pa) < tag(pb) ? 0 : 1)
+		exit (cmp(pa, pb) < 0 ? 0 : 1)
 	}'
 }
 
@@ -60,13 +83,16 @@ fi
 
 rm -rf "$W"
 mkdir -p "$W"
+# fetch PATH FILE MAX - не больше MAX байт: ответ панели не забьет emptyDir /tmp (у busybox wget
+# предела размера нет). Лишний байт сверх MAX - отказ
 fetch() {
-	wget -q -T 60 -O "$2" "$PANEL/api/collector/$1" || die "не удалось скачать $1 с $PANEL"
+	rm -f "$2.failed"
+	{ wget -q -T 60 -O - "$PANEL/api/collector/$1" || : >"$2.failed"; } | head -c "$(($3 + 1))" >"$2"
+	[ ! -e "$2.failed" ] || die "не удалось скачать $1 с $PANEL"
+	[ "$(wc -c <"$2")" -le "$3" ] || die "$1 с панели больше $3 байт"
 }
-fetch manifest.txt "$W/manifest.txt"
-fetch manifest.sig "$W/manifest.sig"
-[ "$(wc -c <"$W/manifest.txt")" -le 4096 ] || die "манифест больше 4 КБ"
-[ "$(wc -c <"$W/manifest.sig")" -le 512 ] || die "подпись больше 512 байт"
+fetch manifest.txt "$W/manifest.txt" 4096
+fetch manifest.sig "$W/manifest.sig" 512
 [ "$(head -n 1 "$W/manifest.txt")" = "kaskan-agent-manifest 1" ] || die "панель отдала не манифест сборок"
 base64 -d <"$W/manifest.sig" >"$W/manifest.sig.bin" 2>/dev/null || die "подпись повреждена"
 
@@ -112,7 +138,8 @@ LINE=$(grep "^linux-$ARCH " "$W/manifest.txt") || die "в манифесте н�
 WANT=$(echo "$LINE" | cut -d' ' -f2)
 SIZE=$(echo "$LINE" | cut -d' ' -f3)
 case "$SIZE" in '' | *[!0-9]*) die "в манифесте неверный размер сборки" ;; esac
-fetch "download/$ARCH" "$W/agent.gz"
+# архив сборки - не больше предела самообновления агента (maxBinaryGz в update.go)
+fetch "download/$ARCH" "$W/agent.gz" 167772160
 gzip -dc <"$W/agent.gz" | head -c $((SIZE + 1)) >"$W/kaskan-agent" || die "архив сборки поврежден"
 [ "$(wc -c <"$W/kaskan-agent")" -eq "$SIZE" ] || die "размер сборки не совпал с подписанным манифестом"
 GOT=$(sha256sum "$W/kaskan-agent" | cut -d' ' -f1)

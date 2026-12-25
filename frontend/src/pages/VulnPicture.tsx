@@ -11,6 +11,7 @@ import { pluralKey } from '../format'
 import { TASK_FORMS, VULN_FORMS } from './assets/assetCounts'
 import { useI18n } from '../i18n'
 import { Icon } from '../icons'
+import { tabListKeys } from '../ui'
 import {
   ASSETS_SHOWN, browserStorage, groupRows, IMPORTANT_SHOWN, itemsWord, matrix, readView, rowAssets, rowItems,
   saveView, URGENT, type ColumnKey, type ItemsWord, type WhatView,
@@ -85,6 +86,13 @@ function split(total: number, packages: number, pkgHref: string, scanHref: strin
   }
 }
 
+const TREND_TITLE_FORMS = ['К исправлению на конец каждого дня за {n} день, с текущим приоритетом',
+  'К исправлению на конец каждого дня за {n} дня, с текущим приоритетом',
+  'К исправлению на конец каждого дня за {n} дней, с текущим приоритетом'] as const
+const TREND_SAME_FORMS = ['за {n} день без изменений', 'за {n} дня без изменений', 'за {n} дней без изменений'] as const
+const TREND_UP_FORMS = ['за {n} день: +{d}', 'за {n} дня: +{d}', 'за {n} дней: +{d}'] as const
+const TREND_DOWN_FORMS = ['за {n} день: −{d}', 'за {n} дня: −{d}', 'за {n} дней: −{d}'] as const
+
 export function VulnPicture({ data }: { data: VulnOverview }) {
   const { t, lang } = useI18n()
   const many = (n: number, forms: readonly [string, string, string]) => t(pluralKey(n, lang, forms), { n })
@@ -92,6 +100,9 @@ export function VulnPicture({ data }: { data: VulnOverview }) {
   const first = data.fix[0] ?? 0
   const last = data.fix[data.fix.length - 1] ?? 0
   const delta = last - first
+  // «за 1 день», «за 3 дня», «за 14 дней»: n - дней в ряду
+  const days = (forms: readonly [string, string, string], d?: number) =>
+    t(pluralKey(data.fix.length, lang, forms), { n: data.fix.length, d: d ?? 0 })
   // задачи к исправлению; до 0.11.0 API их не отдавал - тогда число уязвимостей, как раньше
   const tasks = typeof data.tasks === 'number'
   // задачи вне счета: «запланировать» и «низкий приоритет»; старый API - число уязвимостей, как раньше
@@ -123,12 +134,9 @@ export function VulnPicture({ data }: { data: VulnOverview }) {
     <section className="card ov-panel vp" aria-labelledby="vp-title">
       <div className="card-head">
         <h2 id="vp-title" className="card-title-icon"><Icon name="package" />{t('Общая картина уязвимостей')}</h2>
-        <span className="muted small vp-trend"
-          title={t('К исправлению на конец каждого дня за {n} дней, с текущим приоритетом', { n: data.fix.length })}>
+        <span className="muted small vp-trend" title={days(TREND_TITLE_FORMS)}>
           {data.fix.length > 1 && <Trend values={data.fix} />}
-          {delta === 0 ? t('за {n} дней без изменений', { n: data.fix.length })
-            : delta > 0 ? t('за {n} дней: +{d}', { n: data.fix.length, d: delta })
-              : t('за {n} дней: −{d}', { n: data.fix.length, d: -delta })}
+          {delta === 0 ? days(TREND_SAME_FORMS) : delta > 0 ? days(TREND_UP_FORMS, delta) : days(TREND_DOWN_FORMS, -delta)}
         </span>
       </div>
       <p className="muted small vp-lead">
@@ -185,9 +193,9 @@ function WhatToDo({ data }: { data: VulnOverview }) {
       <div className="vp-what-head">
         <h3 className="vp-sub" id="vp-what-title">{t('Что сделать')}</h3>
         {!empty && (
-          <div className="segmented" role="tablist" aria-labelledby="vp-what-title">
+          <div className="segmented" role="tablist" aria-labelledby="vp-what-title" onKeyDown={tabListKeys}>
             {tabs.map(([v, label]) => (
-              <button key={v} type="button" role="tab" id={`vp-tab-${v}`} aria-selected={view === v}
+              <button key={v} type="button" role="tab" id={`vp-tab-${v}`} aria-selected={view === v} tabIndex={view === v ? 0 : -1}
                 aria-controls="vp-what-panel" className={view === v ? 'seg seg-active' : 'seg'} onClick={() => pick(v)}>
                 {t(label)}
               </button>

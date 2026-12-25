@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 from kaskan_scanner import fingerprint
 from kaskan_scanner.findings import make
-from kaskan_scanner.guard import Guard
+from kaskan_scanner.guard import Guard, bracket
 from kaskan_scanner.text import clean
 
 SOURCE = "edge"
@@ -543,7 +543,7 @@ def winbox_findings(ip: str, items: list[dict], public: bool) -> list[dict]:
     title, severity, description, remediation = RULES["winbox"]
     if not web:
         severity = "medium"  # только раскладка портов, RouterOS не подтвержден ответом веб-порта
-    return [make(SOURCE, "edge.winbox", title, severity, f"{ip}:8291",
+    return [make(SOURCE, "edge.winbox", title, severity, f"{bracket(ip)}:8291",
                  evidence="port 8291 (Winbox) accepts connections and is silent; " + "; ".join(more)
                           + "; the Winbox protocol was not used",
                  description=description, remediation=remediation)]

@@ -5,12 +5,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Служба агента на Linux: конфиг, каталог состояния systemd и своя сборка.
@@ -31,18 +35,44 @@ func configPermMask(path string) os.FileMode {
 	return 0o077
 }
 
+// maxAgentConfig - предел конфига: адрес панели, токен и выключатель - сотни байт
+const maxAgentConfig = 64 << 10
+
+// loadAgentConfig читает конфиг с токеном: без перехода по ссылке (O_NOFOLLOW), только обычный файл,
+// владелец - root или пользователь этого процесса (как StrictModes у sshd), права - по fstat того же
+// дескриптора, что читается. Раньше права проверялись по os.Stat пути (по ссылке), а читался файл
+// отдельным открытием: ссылку или файл можно было подменить между проверкой и чтением.
 func loadAgentConfig(path string) (agentConfig, error) {
 	var cfg agentConfig
-	st, err := os.Stat(path)
+	// O_NONBLOCK: FIFO на месте конфига не вешает открытие (ниже он отвергается как не обычный файл)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return cfg, err
+		if errors.Is(err, unix.ELOOP) {
+			return cfg, fmt.Errorf("%s is a symlink: refusing to read the config through it", path)
+		}
+		return cfg, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	if st.Mode().Perm()&configPermMask(path) != 0 {
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return cfg, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return cfg, fmt.Errorf("%s is not a regular file", path)
+	}
+	if st.Uid != 0 && int(st.Uid) != os.Geteuid() {
+		return cfg, fmt.Errorf("%s must be owned by root (owner uid %d)", path, st.Uid)
+	}
+	if os.FileMode(st.Mode).Perm()&configPermMask(path) != 0 {
 		return cfg, fmt.Errorf("%s must not be readable by group or others (chmod 600)", path)
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, maxAgentConfig+1))
 	if err != nil {
 		return cfg, err
+	}
+	if len(data) > maxAgentConfig {
+		return cfg, fmt.Errorf("%s is larger than %d bytes", path, maxAgentConfig)
 	}
 	err = json.Unmarshal(data, &cfg)
 	return cfg, err

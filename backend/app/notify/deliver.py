@@ -60,6 +60,8 @@ DIGEST_LINES = 15
 # сколько курсор ждет событие с пропущенным номером (транзакция с ним еще может закончиться)
 GAP_WAIT = timedelta(minutes=10)
 DIGEST_FETCH = 2000
+# событий в одной сводке: больше - сводка за сутки берет первые, курсор встает после них (остальное - в следующую)
+DIGEST_MAX = 20000
 SENT_KINDS = ("alert", "group", "bundle")
 
 SEV_LABEL = {
@@ -353,9 +355,7 @@ async def _digest(db: AsyncSession, http: httpx.AsyncClient, ch: NotifyChannel, 
     due = now.hour == ch.digest_hour and (ch.last_digest_at is None or ch.last_digest_at.date() < now.date())
     if not due:
         return 0
-    rows = (await db.scalars(select(Alert).where(Alert.id > ch.digest_alert_id).order_by(Alert.id)
-                             .limit(DIGEST_FETCH))).all()
-    picked = [a for a in rows if digest_for(ch, a)]
+    picked, edge = await _digest_rows(db, ch)
     if picked or ch.mode == "digest":  # в режиме smart пустая сводка не шлется
         names = await _names(db, picked)
         lang = ch.language
@@ -372,11 +372,37 @@ async def _digest(db: AsyncSession, http: httpx.AsyncClient, ch: NotifyChannel, 
         ch.last_ok_at, ch.last_error, ch.fail_count = now, "", 0
         _log(db, ch, "digest", "ok", now=now)
     ch.last_digest_at = now
-    if rows:
-        ch.digest_alert_id = rows[-1].id
+    if edge > ch.digest_alert_id:
+        ch.digest_alert_id = edge
         if ch.mode == "digest":
-            ch.last_alert_id = rows[-1].id
+            ch.last_alert_id = max(ch.last_alert_id, edge)
     return len(picked)
+
+
+def digest_filter(ch: NotifyChannel) -> list:
+    """Условия digest_for, которые можно проверить в SQL: скрытые, важность и виды событий. Выбор KEV (kev_scope)
+    зависит от details - его проверяет digest_for после выборки."""
+    low = SEVERITY_RANK.get(ch.min_severity, 0)
+    # smart: в сводке только несрочное (срочное ушло сразу)
+    high = SEVERITY_RANK[URGENT] if ch.mode == "smart" else max(SEVERITY_RANK.values()) + 1
+    conds = [Alert.muted.is_(False), Alert.severity.in_([s for s, r in SEVERITY_RANK.items() if low <= r < high])]
+    if ch.kinds:
+        conds.append(Alert.kind.in_(list(ch.kinds)))
+    return conds
+
+
+async def _digest_rows(db: AsyncSession, ch: NotifyChannel) -> tuple[list[Alert], int]:
+    """События сводки после digest_alert_id и новый курсор. Фильтр - в SQL, выборка - страницами: раньше бралось
+    DIGEST_FETCH событий подряд всех видов, и при потоке событий сводка отставала на сутки за сутками."""
+    edge = int(await db.scalar(select(func.coalesce(func.max(Alert.id), 0))) or 0)
+    picked: list[Alert] = []
+    last = ch.digest_alert_id
+    while last < edge and len(picked) < DIGEST_MAX:
+        page = (await db.scalars(select(Alert).where(Alert.id > last, Alert.id <= edge, *digest_filter(ch))
+                                 .order_by(Alert.id).limit(DIGEST_FETCH))).all()
+        picked += [a for a in page if digest_for(ch, a)]
+        last = page[-1].id if len(page) == DIGEST_FETCH else edge
+    return picked, last
 
 
 async def _instant(db: AsyncSession, http: httpx.AsyncClient, ch: NotifyChannel, panel_url: str,

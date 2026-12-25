@@ -98,14 +98,15 @@ def safe_cell(v) -> str:
     s = " ".join(v) if isinstance(v, list) else ("" if v is None else str(v))
     # Excel с русской локалью делит строку по ";" и кавычки CSV при этом не
     # соблюдает: кусок после ";" внутри значения становится отдельной ячейкой.
-    # Формулу в начале такого куска тоже гасим апострофом.
-    s = _AFTER_SEMICOLON.sub(r";\1'\2", s)
+    # Формулу в начале такого куска тоже гасим апострофом. То же после табуляции и перевода строки:
+    # без соблюдения кавычек это начало новой ячейки или строки.
+    s = _AFTER_SEPARATOR.sub(r"\1\2'\3", s)
     if s and (s[0] in "=+-@\t\r" or s[0] == "\x00"):
         return "'" + s
     return s
 
 
-_AFTER_SEMICOLON = re.compile(r";([\s\"']*)([=+\-@])")
+_AFTER_SEPARATOR = re.compile(r"([;\t\r\n])([\s\"']*)([=+\-@])")
 
 
 def to_csv(items: list[dict]) -> str:

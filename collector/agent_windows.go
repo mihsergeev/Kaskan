@@ -146,8 +146,11 @@ func loadAgentConfig(path string) (agentConfig, error) {
 const configAccessMask = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.GENERIC_ALL |
 	windows.GENERIC_READ | windows.GENERIC_WRITE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.DELETE
 
-// checkConfigACL - аналог «chmod 600» на Windows: владелец и все разрешающие записи DACL - только
+// checkConfigACL - аналог «chmod 600» на Windows: владелец - только SYSTEM или Administrators (так его ставят
+// install.ps1, установщик exe и запись конфига самообновлением, writeConfig), разрешающие записи DACL - только
 // SYSTEM, Administrators, учетка процесса и служба kaskan-agent. Ссылки (reparse point) не принимаются.
+// Раньше владельцем допускались и служба, и учетка процесса: владелец может сменить DACL, а служба
+// должна только читать конфиг.
 func checkConfigACL(path string) error {
 	attrs, err := windows.GetFileAttributes(windows.StringToUTF16Ptr(path))
 	if err != nil {
@@ -163,8 +166,12 @@ func checkConfigACL(path string) error {
 	}
 	allowed := trustedConfigSIDs()
 	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !sidIn(owner, allowed) {
-		return fmt.Errorf("%s must be owned by Administrators or SYSTEM", path)
+	if err != nil || owner == nil || !sidIn(owner, configOwnerSIDs()) {
+		who := "unknown"
+		if err == nil && owner != nil {
+			who = sidName(owner)
+		}
+		return fmt.Errorf("%s must be owned by Administrators or SYSTEM (owner: %s): reinstall with install.ps1", path, who)
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil || dacl == nil {
@@ -194,13 +201,20 @@ func checkConfigACL(path string) error {
 	return nil
 }
 
-func trustedConfigSIDs() []*windows.SID {
+// configOwnerSIDs - допустимые владельцы конфига: SYSTEM и Administrators
+func configOwnerSIDs() []*windows.SID {
 	var out []*windows.SID
 	for _, s := range []string{"S-1-5-18", "S-1-5-32-544"} {
 		if sid, err := windows.StringToSid(s); err == nil {
 			out = append(out, sid)
 		}
 	}
+	return out
+}
+
+// trustedConfigSIDs - кому DACL конфига может давать доступ: владельцы, служба kaskan-agent и учетка процесса
+func trustedConfigSIDs() []*windows.SID {
+	out := configOwnerSIDs()
 	if sid, _, _, err := windows.LookupSID("", `NT SERVICE\`+serviceName); err == nil {
 		out = append(out, sid)
 	}

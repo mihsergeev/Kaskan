@@ -73,8 +73,16 @@ function Fallback({ onRetry }: { onRetry: () => void }) {
   )
 }
 
+type BoundaryProps = {
+  children: ReactNode
+  resetKey?: string
+  /** что показать вместо упавшего блока; по умолчанию - сообщение о странице. Мелким блокам шапки (поиск,
+   *  меню, очередь) - null: сбой одного из них не должен закрывать панель целиком */
+  fallback?: ReactNode
+}
+
 /** Сбой отрисовки: вместо пустого экрана - сообщение и запись в журнал. */
-export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string }, { failed: boolean; key?: string }> {
+export class ErrorBoundary extends Component<BoundaryProps, { failed: boolean; key?: string }> {
   state: { failed: boolean; key?: string } = { failed: false }
 
   static getDerivedStateFromError() {
@@ -92,7 +100,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
   }
 
   render() {
-    if (this.state.failed) return <Fallback onRetry={() => this.setState({ failed: false })} />
+    if (this.state.failed) {
+      return this.props.fallback !== undefined ? this.props.fallback : <Fallback onRetry={() => this.setState({ failed: false })} />
+    }
     return this.props.children
   }
 }

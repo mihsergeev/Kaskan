@@ -143,3 +143,22 @@ async def test_list_facts_query_count_is_constant(app, admin, factory):
     # в выборке из одного сервера нет сайтов и кластеров, поэтому их запросы пропускаются
     # (имена из журналов сертификатов, срок домена, доступ к кластеру)
     assert n_many <= n_few + 3, (n_few, n_many)
+
+
+async def test_latest_snapshot_is_the_last_received(app, admin, factory):
+    """Регрессия: факты брались из снимка с наибольшим collected_at - время сбора присылает агент: с отстающими
+    часами (или после их перевода назад) в списке оставался прежний снимок."""
+    host = await make_asset(admin, "host", "192.0.2.22", "srv-22")
+    now = utcnow()
+    async with factory() as db:
+        db.add(HostSnapshot(asset_id=host["id"], mode="agent", collected_at=now,
+                            report={"host": {"os": {"pretty_name": "Ubuntu 24.04 LTS"}},
+                                    "docker": {"containers": [{}] * 3}}))
+        await db.flush()
+        # следующий отчет: часы сервера перевели на сутки назад
+        db.add(HostSnapshot(asset_id=host["id"], mode="agent", collected_at=now - dt.timedelta(days=1),
+                            report={"host": {"os": {"pretty_name": "Ubuntu 26.04 LTS"}},
+                                    "docker": {"containers": [{}]}}))
+        await db.commit()
+    facts = (await admin.get(f"/api/assets/{host['id']}")).json()["facts"]
+    assert facts["os_name"] == "Ubuntu 26.04 LTS" and facts["containers"] == 1

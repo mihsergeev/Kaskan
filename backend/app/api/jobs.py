@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app import audit, errors, jobs, schedule_hint
+from app import audit, errors, jobs, schedule_hint, targets
 from app.clientip import client_ip
 from app.deps import AdminDep, AuthDep, DbDep, OperatorDep
 from app.models import AppSetting, Asset, Job, Schedule
@@ -59,6 +59,10 @@ async def create_job(asset_id: int, body: JobIn, request: Request, auth: Operato
     except jobs.JobError as exc:
         await db.rollback()
         raise _job_error(exc) from None
+    except targets.TargetError as exc:
+        # сохраненная цель, которую разбор больше не принимает: 422, а не 500
+        await db.rollback()
+        raise errors.fail(errors.BAD_TARGET, status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     await db.commit()
     await audit.record(db, auth.user.username, "job_create", f"{asset.kind}:{asset.target}",
                        f"{body.kind}/{body.profile} #{job_id}", client_ip(request))
@@ -166,6 +170,13 @@ async def run_now(job_id: int, request: Request, auth: AdminDep, db: DbDep) -> J
 
 
 # ---------------------------------------------------------------- расписания
+def _check_profile(kind: str, profile: str) -> None:
+    """Глубокий профиль - только у внешнего скана, как при постановке задачи (jobs.enqueue). Иначе
+    расписание создавалось молча, а каждый его запуск отказывал с bad_profile."""
+    if profile == "deep" and kind != "external":
+        raise errors.fail("bad_profile")
+
+
 async def _schedule_out(db, sch: Schedule) -> ScheduleOut:
     out = ScheduleOut.model_validate(sch)
     asset = await db.get(Asset, sch.asset_id)
@@ -188,6 +199,7 @@ async def list_schedules(_: AuthDep, db: DbDep, asset_id: int | None = None) -> 
 
 @router.post("/schedules", response_model=ScheduleOut, status_code=status.HTTP_201_CREATED)
 async def create_schedule(body: ScheduleIn, request: Request, auth: OperatorDep, db: DbDep) -> ScheduleOut:
+    _check_profile(body.kind, body.profile)
     asset = await _asset(db, body.asset_id)
     if asset.system:
         raise errors.fail(errors.SYSTEM_ASSET, status.HTTP_409_CONFLICT)
@@ -209,6 +221,7 @@ async def update_schedule(schedule_id: int, body: SchedulePatch, request: Reques
     if sch is None:
         raise errors.fail(errors.NOT_FOUND, status.HTTP_404_NOT_FOUND)
     if body.profile is not None:
+        _check_profile(sch.kind, body.profile)
         sch.profile = body.profile
     if body.interval_minutes is not None:
         sch.interval_minutes = body.interval_minutes

@@ -186,8 +186,9 @@ do_snapshot() {
 	done
 	# брошенные временные снимки от прерванных запусков
 	find "$snaps" -mindepth 1 -maxdepth 1 -type d -name '.tmp-*' -mmin +120 -exec rm -rf {} +
-	# 4. не похожее на бэкап панели - в журнал: так видно мусор от взломанной панели
-	arrived -regextype posix-extended ! -regex '.*/kaskan-[0-9]{8}-[0-9]{6}[.]dump[.]sealed' -printf 'kaskan-backup-target: посторонний файл incoming/%P (%s байт)\n' | head -n 20 >&2
+	# 4. не похожее на бэкап панели - в журнал: так видно мусор от взломанной панели. Больше 20
+	#    файлов - head закрывает канал раньше find, и под pipefail это не должно ронять ротацию
+	arrived -regextype posix-extended ! -regex '.*/kaskan-[0-9]{8}-[0-9]{6}[.]dump[.]sealed' -printf 'kaskan-backup-target: посторонний файл incoming/%P (%s байт)\n' | head -n 20 >&2 || true
 }
 
 do_status() {

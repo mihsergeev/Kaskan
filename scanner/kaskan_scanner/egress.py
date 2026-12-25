@@ -11,7 +11,8 @@ blocked. Соединение установилось или пришел от�
 open: фаервола нет или он без правил для моста сканера. Тайм-аут и остальное - unknown (у хоста не в
 облаке метаданных нет, пакет просто теряется).
 
-open пишется в журнал ошибок панели (ERROR -> panel_errors), не чаще раза в INTERVAL.
+open пишется в журнал ошибок панели (ERROR -> panel_errors), не чаще раза в INTERVAL. Успешная проверка
+закрывает эту ошибку в журнале (POST /internal/panel-error/resolve): фаервол поставили - ошибка уходит сама.
 """
 
 import asyncio
@@ -20,12 +21,15 @@ import errno
 import ipaddress
 import logging
 
+from kaskan_scanner import panel_errors
+
 log = logging.getLogger("kaskan.scanner.egress")
 
 METADATA = ("169.254.169.254", 80)
 GATEWAY_PORT = 9  # discard: на хосте его обычно никто не слушает, sshd и журналы входа не задеваются
 TIMEOUT = 3.0
 INTERVAL = 6 * 3600
+ACTION = "scanner egress self-check"  # действие ошибки в журнале панели (его же закрывает успешная проверка)
 ROUTE = "/proc/net/route"
 
 
@@ -85,7 +89,9 @@ async def watch(interval: float = INTERVAL) -> None:
                 log.error("egress firewall is not active for the scanner: metadata %s:%s %s, gateway %s:%s %s. "
                           "Install it on the host: ops/egress-firewall.sh --install",
                           *METADATA, got["metadata"], got["gateway_ip"] or "-", GATEWAY_PORT, got["gateway"],
-                          extra={"panel_action": "scanner egress self-check"})
+                          extra={"panel_action": ACTION})
             else:
                 log.info("egress self-check: metadata %s, gateway %s", got["metadata"], got["gateway"])
+                # фаервол на месте: прежняя ошибка в журнале панели закрывается (иначе висела бы до разбора вручную)
+                panel_errors.resolve(ACTION)
         await asyncio.sleep(interval)

@@ -214,8 +214,9 @@ class Host:
         return f"{TYPE}:{slug}"[:300]
 
 
-def host_of(report: dict) -> tuple[Host | None, str]:
-    """(Windows сервера, причина, если продукт не определен) по отчету снимка (dict)."""
+def host_of(report: dict, collected_at: datetime | None = None) -> tuple[Host | None, str]:
+    """(Windows сервера, причина, если продукт не определен) по отчету снимка (dict). collected_at - время сбора снимка,
+    прижатое панелью при приеме (HostSnapshot.collected_at): для дня последней загрузки (boot_day)."""
     win = report.get("windows") if isinstance(report.get("windows"), dict) else {}
     host = report.get("host") if isinstance(report.get("host"), dict) else {}
     try:
@@ -227,7 +228,7 @@ def host_of(report: dict) -> tuple[Host | None, str]:
     itype = str(win.get("installation_type") or "")
     hotfixes = {str(h.get("id") or "").upper() for h in win.get("hotfixes") or [] if isinstance(h, dict)} - {""}
     if build < WIN10_BUILD:
-        return _legacy_host(build, itype, win, host, hotfixes, boot_day(report))
+        return _legacy_host(build, itype, win, host, hotfixes, boot_day(report, collected_at))
     # без UBR сборка 10.0.<build>.0 ниже любого исправления: были бы все CVE окна сразу
     if not ubr:
         return None, "Windows UBR is not known"
@@ -249,12 +250,13 @@ def host_of(report: dict) -> tuple[Host | None, str]:
                 pending_reboot=bool(host.get("reboot_required"))), ""
 
 
-def boot_day(report: dict) -> date | None:
-    """День последней загрузки по отчету: collected_at - host.uptime_s (UTC); не известно - None."""
+def boot_day(report: dict, collected_at: datetime | None = None) -> date | None:
+    """День последней загрузки: время сбора - host.uptime_s (UTC); не известно - None. Время сбора - прижатое панелью
+    при приеме (collected_at снимка: не из будущего); report.collected_at - как прислал агент, только без него."""
     host = report.get("host") if isinstance(report.get("host"), dict) else {}
     try:
         up = int(host.get("uptime_s") or 0)
-        at = datetime.fromisoformat(str(report.get("collected_at") or ""))
+        at = collected_at or datetime.fromisoformat(str(report.get("collected_at") or ""))
     except (TypeError, ValueError):
         return None
     if up <= 0 or up > 20 * 365 * 86400:

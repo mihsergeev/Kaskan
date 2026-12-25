@@ -3,8 +3,8 @@
 Панель для поиска уязвимостей в своих сайтах и серверах, пока ими не
 воспользовался кто-то другой. Ставится у себя. [English](README.md).
 
-> **Статус: 0.11.0, до релиза.** Все запланированные возможности готовы и прошли
-> security-ревью. Релиз 1.0 выйдет после приемочной проверки владельцем.
+> **Статус: стабильные выпуски.** Выпуски и их изменения - в [CHANGELOG.md](CHANGELOG.md) и на
+> странице релизов GitHub.
 
 **[Справка для пользователя](docs/guide.ru.md)**: что делает каждый раздел панели и как им
 пользоваться. Та же справка встроена в панель (меню шестеренки, «Справка», и «?» рядом с
@@ -21,7 +21,7 @@
   сеть». Loopback, link-local и адреса метаданных облака не трогаются никогда.
 - **Внешний скан.** DNS, порты (в глубоком профиле - все 65535), продукт и версия
   каждой открытой службы с поиском CVE, TLS (testssl.sh), заголовки и утечки HTTP, Nuclei
-  без навязчивых шаблонов, настройки SSH (ssh-audit). Профили: быстрый,
+  без навязчивых шаблонов, настройки SSH (ssh-audit). Профили: пассивный,
   стандартный и глубокий. Есть расписания и окно времени для глубокого скана.
 - **Внутри серверов.** Подписанный коллектор только для чтения (`kaskan-agent`)
   собирает пакеты, службы, пользователей, SSH, Docker и данные для проверок
@@ -106,28 +106,91 @@
 
 **Перед установкой проверьте [системные требования](docs/guide.ru.md#requirements):** 2 vCPU,
 4 ГБ памяти и 30 ГБ SSD для объектов до 20, 4 vCPU, 8 ГБ и 60-80 ГБ для объектов до 100,
-Linux x86_64 с Docker и Compose v2.
+Linux x86_64 с Docker Engine и Compose v2. Команды ниже выполняются от root (Docker нужен root или
+группа `docker`, скриптам `ops/` и правилам хоста - root); каталог установки в этом README -
+`/opt/kaskan`.
 
 ```sh
+git clone https://github.com/mihsergeev/Kaskan.git /opt/kaskan
+cd /opt/kaskan
+git checkout vX.Y.Z      # тег последнего выпуска; в его .env.example уже KASKAN_VERSION=X.Y.Z
 cp .env.example .env
-# задайте KASKAN_VERSION, KASKAN_ADMIN_PASSWORD, KASKAN_DB_PASSWORD,
-# KASKAN_SCANNER_TOKEN и KASKAN_SECRET_KEY (openssl rand -hex 32),
-# и пароли ролей сервисов (см. «Роли в базе» ниже)
 chmod 600 .env
+# каждому секрету - свое случайное значение
+for k in KASKAN_DB_PASSWORD KASKAN_DB_PASSWORD_FEEDS KASKAN_DB_PASSWORD_MATCHER \
+         KASKAN_DB_PASSWORD_NOTIFIER KASKAN_SCANNER_TOKEN KASKAN_SECRET_KEY; do
+  sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env
+done
+editor .env              # KASKAN_ADMIN_PASSWORD: не короче 10 символов, нужен для первого старта
+```
+
+До первого запуска поставьте [правила хоста для выхода наружу](#правила-хоста-для-выхода-наружу)
+(сканер проверяет их при старте), затем запустите панель:
+
+```sh
+ops/egress-firewall.sh --install
 docker compose up -d
 ```
 
-Панель слушает `127.0.0.1:8080`. Публикация с TLS и списком разрешенных адресов
-за [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy):
-
-```sh
-docker compose -f compose.yml -f compose.caddy.yml up -d
-```
+Панель слушает `127.0.0.1:8080`. Войдите, включите 2FA и добавьте объект. Для объектов,
+добавленных администратором, активные проверки доступны сразу. Доступ к серверам, кластеры,
+оповещения и токены API настраиваются в интерфейсе.
 
 `KASKAN_SECRET_KEY` шифрует секреты, которые панель хранит в базе: свой SSH-ключ,
 токены кластеров, учетные данные каналов оповещений и секреты 2FA. Храните ключ
 отдельно от резервных копий базы. Копия без ключа эти секреты не раскрывает, но
 без ключа их и не восстановить.
+
+На машине с 4 ГБ уменьшите пределы памяти в `.env`. Это потолки, а не резерв, и вместе они
+допускают около 11,75 ГБ; предел поменьше перезапускает один разросшийся сервис, а не уводит хост
+в своп. Например, `KASKAN_MEM_SCANNER=1500m` с одной одновременной проверкой (настройки),
+`KASKAN_MEM_FEEDS=1g`, `KASKAN_MEM_DB=1g`, и добавьте своп: matcher, пока работают Grype и Trivy,
+занимает до 3 ГБ.
+
+```sh
+fallocate -l 4G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab   # своп остается после перезагрузки
+```
+
+### Публикация с TLS за Caddy
+
+`compose.caddy.yml` публикует панель через
+[caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy) с сертификатом Let's
+Encrypt и списком разрешенных адресов. Caddy работает один на хост, в своем контейнере в сети
+`caddy`. Порты 80 и 443 должны быть доступны из интернета: Let's Encrypt проверяет домен по HTTP на
+порту 80, прежде чем выдать сертификат. Если трафик контейнеров на хосте фильтрует ufw (например, с
+ufw-docker), откройте их для Caddy, иначе сертификат не выпустится:
+`ufw route allow proto tcp from any to any port 80,443`.
+
+```sh
+docker network create caddy
+docker run -d --name caddy --restart unless-stopped --network caddy \
+  -p 80:80 -p 443:443 -e CADDY_INGRESS_NETWORKS=caddy \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro -v caddy_data:/data \
+  lucaslorentz/caddy-docker-proxy:2.13.1-alpine@sha256:3e6cf4a6382da0cd14108a69929d7f8cc59e9a59cae4c9795071fa392ffa8036
+```
+
+Затем допишите в `.env` и запустите панель с обоими файлами:
+
+```sh
+cat >> .env <<ENV
+COMPOSE_FILE=compose.yml:compose.caddy.yml
+KASKAN_DOMAIN=kaskan.example.com
+# адреса, которым панель открыта; пусто - никому (пути коллектора остаются открыты)
+KASKAN_ALLOW_IPS=203.0.113.10 198.51.100.0/24
+KASKAN_EDGE_TOKEN=$(openssl rand -hex 32)
+ENV
+sed -i 's|^KASKAN_PANEL_URL=.*|KASKAN_PANEL_URL=https://kaskan.example.com|' .env
+docker compose up -d
+```
+
+`COMPOSE_FILE` держите в `.env`: тогда любая следующая команда `docker compose` берет оба файла.
+Без него обычный `docker compose up -d` возвращает фронтенд на `127.0.0.1:8080` и снимает метки
+Caddy - сайт пропадает. `KASKAN_EDGE_TOKEN` обязателен: сеть Caddy общая с чужими контейнерами, и
+фронтенд принимает из нее только запросы с токеном, который ставит Caddy.
 
 ### Роли в базе
 
@@ -136,7 +199,13 @@ docker compose -f compose.yml -f compose.caddy.yml up -d
 пишет базу уязвимостей, `kaskan_matcher` читает снимки и пакеты серверов и пишет сопоставления и
 находки, `kaskan_notifier` читает события и каналы и пишет состояние доставки. Взломанный сервис
 не получает ни учеток и сессий, ни чужих данных, ни секретов каналов, ни SSH-ключа панели. Каждой
-роли нужен свой пароль в `.env` (16-128 символов, не равный `KASKAN_DB_PASSWORD`):
+роли нужен свой пароль в `.env` (16-128 символов, не равный `KASKAN_DB_PASSWORD`). Быстрый старт их
+задает; новая установка без них не стартует. Задайте их до первого запуска: без них бэкенд сначала
+создает таблицы, а затем останавливается с ошибкой, где названы недостающие переменные, и так же
+останавливается при каждом перезапуске, пока их нет в `.env` (после этого - `docker compose up -d`,
+ничего чистить не нужно). Установка до 0.11 без них работает и дальше (сервисы
+ходят в базу учеткой `kaskan` с полными правами, «Настройки -> Система» предупреждает), пока
+пароли не добавлены:
 
 ```sh
 for s in FEEDS MATCHER NOTIFIER; do
@@ -149,10 +218,8 @@ docker compose up -d
 ```
 
 При каждом старте бэкенд создает недостающие роли, ставит пароли и выдает ровно те права, что
-перечислены в `backend/app/dbroles.py`, раньше, чем стартуют сервисы. Без этих паролей сервисы
-ходят в базу учеткой `kaskan` с полными правами, как до 0.11, а раздел «Настройки -> Система»
-показывает предупреждение. Учетке `kaskan` нужно право создавать роли, в контейнере `db` из
-комплекта оно есть.
+перечислены в `backend/app/dbroles.py`, раньше, чем стартуют сервисы. Учетке `kaskan` нужно право
+создавать роли, в контейнере `db` из комплекта оно есть.
 
 ### Правила хоста для выхода наружу
 
@@ -165,9 +232,42 @@ ops/egress-firewall.sh --install       # правила, юнит systemd, по�
 editor /etc/kaskan/egress-allow.conf && systemctl restart kaskan-egress-firewall
 ```
 
-Дальше войдите, включите 2FA и добавьте объект. Для объектов, добавленных
-администратором, активные проверки доступны сразу. Доступ к серверам, кластеры, оповещения и
-токены API настраиваются в интерфейсе.
+Строка сети открывает эту сеть, но не сам хост, даже если его адрес в нее входит. Чтобы сканировать
+хост панели или ходить на него, добавьте его адрес отдельной строкой, например
+`scanner-host 10.20.30.5/32`. Если правила ставятся на уже работающую панель, перезапустите сканер
+(`docker compose restart scanner`): он проверяет правила при старте.
+
+## Обновление
+
+Сначала прочитайте изменения выпуска в [CHANGELOG.md](CHANGELOG.md), затем:
+
+```sh
+cd /opt/kaskan
+ops/backup.sh                          # свежий бэкап текущей версии
+git fetch --tags && git checkout vX.Y.Z
+ops/egress-firewall.sh --install       # обновить установленную копию правил хоста
+sed -i 's/^KASKAN_VERSION=.*/KASKAN_VERSION=X.Y.Z/' .env
+docker compose pull                    # образы выпуска: backend, frontend, scanner и db
+docker compose up -d                   # бэкенд выполняет миграции
+docker compose ps                      # все сервисы работают, backend healthy
+```
+
+Юнит systemd, хук Docker и таймер запускают копию в `/usr/local/sbin`, а не скрипт из каталога
+установки, поэтому без `--install` действуют правила старой версии (`ops/egress-firewall.sh --check`,
+пока копия устарела, завершается с кодом 4).
+
+Откат - на прежнюю версию вместе с бэкапом, сделанным до обновления: схема базы новой версии со
+старым кодом не работает.
+
+```sh
+git checkout vA.B.C
+sed -i 's/^KASKAN_VERSION=.*/KASKAN_VERSION=A.B.C/' .env
+ops/restore.sh --no-start backups/kaskan-YYYYMMDD-HHMMSS.dump.sealed
+docker compose pull && docker compose up -d
+```
+
+`--no-start` оставляет службы остановленными после восстановления, чтобы новая версия снова не
+провела миграции на восстановленной базе; `docker compose up -d` затем запускает прежнюю версию.
 
 ## Установка коллектора
 
@@ -178,6 +278,28 @@ editor /etc/kaskan/egress-allow.conf && systemctl restart kaskan-egress-firewall
 свой код. **Быстрая** берет скрипт с самой панели и доверяет ей. Отпечатки ключей подписи,
 проверка `SHA256SUMS.sig` и что делать, если панель взломана, - в
 [SECURITY.md](SECURITY.md#collector-install-and-signing-keys).
+
+Сборки коллектора панель раздает из `KASKAN_COLLECTOR_DIST` (по умолчанию `./collector-dist`). В
+каждом выпуске на GitHub они лежат архивом `kaskan-collector-dist-X.Y.Z.tar.gz`, манифесты подписаны
+ключом выпуска, поэтому с ними работает и проверенная установка:
+
+```sh
+cd /opt/kaskan
+mkdir -p collector-dist
+tar -xzf kaskan-collector-dist-X.Y.Z.tar.gz -C collector-dist
+```
+
+Бэкенд подхватывает сборки без перезапуска. Без сборок окно подключения скажет, что коллектор
+недоступен (`no_dist`). Берите архив того же выпуска, что `KASKAN_VERSION`.
+
+Сборки проверяются ключом выпуска из `KASKAN_COLLECTOR_PUBKEY`. В `.env.example` он есть с 1.1.0, но у
+установки, обновленной с 1.0.x, в `.env` остается прежнее пустое значение, и окно скажет `no_pubkey`.
+Скопируйте ключ из `.env.example` и пересоздайте бэкенд - после изменения `.env` это нужно:
+
+```sh
+sed -i "s|^KASKAN_COLLECTOR_PUBKEY=$|$(grep '^KASKAN_COLLECTOR_PUBKEY=' .env.example)|" .env
+docker compose up -d backend
+```
 
 ## Бэкапы
 
@@ -194,8 +316,13 @@ editor /etc/kaskan/egress-allow.conf && systemctl restart kaskan-egress-firewall
 
 Панель показывает статус в «Настройки → Бэкапы» и поднимает тревогу, если
 удачного бэкапа нет 48 часов. `ops/restore-test.sh` восстанавливает свежий бэкап
-в одноразовую базу и сверяет ее с рабочей (запускайте раз в месяц);
-`ops/restore.sh ФАЙЛ` восстанавливает панель после страховочного бэкапа.
+в одноразовую базу и сверяет ее с рабочей (запускайте раз в месяц).
+`ops/restore.sh ФАЙЛ` восстанавливает панель: делает страховочный бэкап текущей базы
+(вне ротации, так что восстанавливаемый файл не удаляется), останавливает службы,
+пересоздает схему `public` и заливает дамп одной транзакцией (при любой ошибке база
+остается как была), затем запускает службы; бэкенд доводит восстановленную схему
+миграциями до своей версии. Бэкап старой версии восстанавливается и в новую. Как
+вернуться на саму старую версию - в разделе [Обновление](#обновление).
 
 Сервер для копии готовит `ops/backup-target-setup.sh --key panel.pub --from <IP панели>` (от root,
 на нем самом): ключ панели там только дописывает новые файлы, снимки и ротацию раз в час делает
@@ -206,7 +333,7 @@ editor /etc/kaskan/egress-allow.conf && systemctl restart kaskan-egress-firewall
 
 ## Стек
 
-PostgreSQL 19, Python 3.14 + FastAPI + SQLAlchemy, React 19 + TypeScript + Vite,
+PostgreSQL 19, Python 3.15 + FastAPI + SQLAlchemy, React 19 + TypeScript + Vite,
 nginx, Go для коллектора. Базовые образы закреплены по дайджесту,
 Python-зависимости ставятся из lock-файла с хэшами, инструменты сканера
 закреплены по версии и SHA-256.

@@ -24,7 +24,7 @@ export function VulnModal({ id, onClose, onOpenAsset }: { id: string; onClose: (
 
   return (
     <Modal title={id} onClose={onClose} wide>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {!v ? (!error && <p className="muted">{t('Загрузка…')}</p>) : (
         <>
           {v.title && <p><strong>{v.title}</strong></p>}

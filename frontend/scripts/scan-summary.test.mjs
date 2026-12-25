@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   coverageGaps, durationParts, familyName, mailView, nucleiView, productViews, sourceStage, stageTimes, storageHits,
-  waybackView, jsapiView,
+  waybackView, jsapiView, scanLimits,
 } from '../src/pages/scans/scanSummary.ts'
 
 const HOSTILE = '<img src=x onerror=alert(1)>'
@@ -241,4 +241,21 @@ test('api paths from the site JavaScript: counts and checked paths, findings fir
   assert.deepEqual(coverageGaps({ profile: 'standard', timings: { 'web jsapi': 12 }, coverage: [], errors: [] }),
     [{ source: 'jsapi', reason: 'partial' }])
   assert.deepEqual(coverageGaps({ profile: 'standard', timings: { 'web jsapi': 12 }, coverage: ['jsapi'], errors: [] }), [])
+})
+
+test('scan limits: web ports only, unroutable addresses, dropped and shortened findings', () => {
+  // field names as the scanner writes them (external.py, discovery.py, findings.py)
+  assert.equal(scanLimits({ profile: 'standard', errors: [] }), null)
+  assert.equal(scanLimits(undefined), null)
+  assert.equal(scanLimits({ web_only: 'yes', skipped_ips: 'x', truncated: [], trimmed: 7 }), null)
+  assert.deepEqual(scanLimits({ web_only: true }), { webOnly: true, skippedIps: [], dropped: 0, droppedSources: [], trimmed: false })
+  const all = scanLimits({
+    skipped_ips: ['2001:db8::1', 5, '', HOSTILE], trimmed: 'description',
+    truncated: { dropped: 12, sources: ['nuclei', null, 'webcrawl'], why: 'more than 300 findings' },
+  })
+  assert.deepEqual(all.skippedIps, ['2001:db8::1', HOSTILE])
+  assert.equal(all.dropped, 12)
+  assert.deepEqual(all.droppedSources, ['nuclei', 'webcrawl'])
+  assert.equal(all.trimmed, true)
+  assert.equal(scanLimits({ skipped_ips: Array.from({ length: 100 }, (_, i) => `192.0.2.${i}`) }).skippedIps.length, 64)
 })

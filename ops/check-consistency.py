@@ -39,7 +39,7 @@ def main() -> int:
         print("версии расходятся", file=sys.stderr)
         return 1
     print(f"ok: {distinct.pop()}")
-    return check_guides() | check_trivy() | check_signing_keys() | check_k8s_parity()
+    return check_guides() | check_trivy() | check_templates() | check_signing_keys() | check_k8s_parity()
 
 
 def check_signing_keys() -> int:
@@ -53,7 +53,12 @@ def check_signing_keys() -> int:
     if not backend or backend != agent:
         print("collector/signing-keys.txt и backend/app/collector/signing-keys.txt расходятся", file=sys.stderr)
         return 1
-    print(f"ok: ключи подписи агента и установщика совпадают ({len(backend)})")
+    # .env.example несет ключ выпуска: им панель проверяет сборки kaskan-collector-dist из GitHub-релиза
+    m = re.search(r"^KASKAN_COLLECTOR_PUBKEY=(\S*)$", read(".env.example"), re.M)
+    if not m or m.group(1) not in backend:
+        print(f".env.example: KASKAN_COLLECTOR_PUBKEY={m.group(1) if m else '?'} не из signing-keys.txt", file=sys.stderr)
+        return 1
+    print(f"ok: ключи подписи агента и установщика совпадают ({len(backend)}), ключ выпуска в .env.example")
     return 0
 
 
@@ -88,6 +93,21 @@ def check_trivy() -> int:
         print("Trivy закреплен по-разному в Dockerfile", file=sys.stderr)
         return 1
     print(f"ok: Trivy {next(iter(pins.values()))[0]} одинаково закреплен в {len(TRIVY_FILES)} Dockerfile")
+    return 0
+
+
+def check_templates() -> int:
+    """Шаблоны Nuclei закреплены дважды: в образе сканера (scanner/Dockerfile) и в источнике feeds, который
+    кладет их в общий том (TEMPLATES_PINNED). Версия и SHA-256 архива должны совпадать."""
+    docker = read("scanner/Dockerfile")
+    image = tuple((m.group(1) if (m := re.search(rf"^ARG {name}=(\S+)", docker, re.M)) else "")
+                  for name in ("TEMPLATES_VERSION", "TEMPLATES_SHA256"))
+    m = re.search(r'^TEMPLATES_PINNED = \("([^"]+)", "([0-9a-f]{64})"\)', read("backend/app/feeds/sources.py"), re.M)
+    feeds = m.groups() if m else ("", "")
+    if not all(image) or image != feeds:
+        print(f"шаблоны Nuclei: scanner/Dockerfile {image}, backend/app/feeds/sources.py {feeds}", file=sys.stderr)
+        return 1
+    print(f"ok: шаблоны Nuclei {image[0]} одинаково закреплены в образе сканера и в feeds")
     return 0
 
 

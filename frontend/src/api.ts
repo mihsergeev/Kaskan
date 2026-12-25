@@ -354,11 +354,24 @@ export type AssetInput = AssetGroupInput & {
   notes: string
 }
 
+/** Как подтвердить владение (backend schemas.VerifyInfo): TXT-запись на имени и файл .well-known с токеном. */
+export type VerifyInfo = {
+  token: string
+  /** имя для TXT-записи; null - цель задана IP-адресом, подтверждение через DNS невозможно */
+  dns_name: string | null
+  /** значение TXT-записи: kaskan-verify=<токен> */
+  dns_value: string
+  /** адреса файла /.well-known/kaskan-verify.txt по порядку проверки */
+  http_urls: string[]
+}
+
 export type ScopeCheck = {
   profile: Profile
   allowed: boolean
   reason: string
   ips: string[]
+  /** как подтвердить владение; необязательное - ответ другой сборки не должен ронять карточку */
+  verify?: VerifyInfo
 }
 
 export type Job = {
@@ -447,6 +460,12 @@ export type DiscoveryResult = {
   errors?: string[]
   tools?: Record<string, string>
   findings_stats?: { new?: number; updated?: number; reopened?: number; fixed?: number; invalid?: number; skipped?: number }
+  // ограничения скана (scanner external.py, discovery.py, findings.py): только веб-порты, адреса без маршрута,
+  // отброшенные сверх предела находки, сокращенные тексты находок
+  web_only?: boolean
+  skipped_ips?: string[]
+  truncated?: { dropped?: number; sources?: string[]; why?: string }
+  trimmed?: string
   // активные проверки веб-приложения (DAST): есть, только если они были включены в задаче
   active?: { pages?: number; urls?: number; fuzzed?: number; skipped?: string[]; error?: string }
   // как проверяли (внешний скан): секунды по этапам, отбор шаблонов Nuclei, почта, продуктовые проверки
@@ -604,6 +623,9 @@ export const showSettingsPreview = () => api<ShowPreview>('/api/show-settings/pr
 export const listShowOverrides = () => api<ShowOverride[]>('/api/show-overrides')
 export const checkScope = (id: number, profile: Profile = 'standard') =>
   api<ScopeCheck>(`/api/assets/${id}/scope?profile=${profile}`)
+/** Подтвердить владение: панель ищет токен в TXT-записи (dns) или в файле .well-known (http). Оператор и админ. */
+export const verifyAsset = (id: number, method: 'dns' | 'http') =>
+  post<Asset>(`/api/assets/${id}/verify`, { method }).then(shapeAsset)
 
 /** runNow - глубокий скан сразу, не дожидаясь ночного окна (только админ) */
 export const runJob = (assetId: number, profile: Profile, kind: JobKind = 'external', runNow = false) =>
@@ -1057,6 +1079,9 @@ export type ConnectionCreated = {
   token: string
   command: string
   verified_command?: string
+  /** быстрый способ без токена в команде: shell спрашивает токен без эха, в историю попадает только команда;
+   *  пусто - старая панель или помощник в кластере */
+  prompt_command?: string
   /** установка агента Windows одной командой PowerShell для всех версий, токен внутри; пусто - на панели нет
    *  сборки для Windows (и у режимов, кроме agent) */
   windows_command?: string
@@ -2127,6 +2152,8 @@ export type ExportPreview = {
   rows: Record<string, string | number | string[] | null>[]
   total: number
   limited: boolean
+  // в области больше объектов, чем входит в выгрузку: выгружены первые 20 000 по имени (поле новое)
+  truncated?: boolean
 }
 export const exportPreview = (scope: ReportScope, id: number | null, kind: string, status: string) =>
   api<ExportPreview>(`/api/exports/preview?${scopeQuery(scope, id)}&kind=${kind}&status=${status}`)

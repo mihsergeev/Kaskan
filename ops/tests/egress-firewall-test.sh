@@ -33,6 +33,10 @@ FW="$HERE/../egress-firewall.sh"
 WORK=$(mktemp -d)
 mkdir -p /run/netns
 mount -t tmpfs tmpfs /run/netns
+# установленная копия скрипта (--install) хоста не видна: своя пустая /usr/local/sbin
+SELF=/usr/local/sbin/kaskan-egress-firewall
+mkdir -p /usr/local/sbin
+mount -t tmpfs tmpfs /usr/local/sbin
 NSS="scan notify web sapi other wan"
 cleanup() {
 	for n in $NSS; do ip netns del "$n" 2>/dev/null || true; done
@@ -98,9 +102,11 @@ ip -n wan -6 route add fd00::/16 via fd00:99::1
 TARGETS="10.0.0.5 10.0.0.53 169.254.169.254 100.64.1.1 10.20.30.40 198.51.100.7 203.0.113.10"
 for a in $TARGETS; do ip -n wan addr add "$a/32" dev lo; done
 ip -n wan -6 addr add 2001:db8::10/128 dev lo nodad
-# свои адреса хоста: публичный и резолвер на lo (как резолвер WSL)
+# свои адреса хоста: публичный, резолвер на lo (как резолвер WSL) и адрес внутри сети,
+# открытой сканеру файлом исключений (хост в проверяемой сети)
 ip addr add 203.0.113.200/32 dev lo
 ip addr add 10.53.53.53/32 dev lo
+ip addr add 10.20.30.1/32 dev lo
 
 listen() { # ns-or-host port
 	if [ "$1" = host ]; then
@@ -128,7 +134,7 @@ expect() { # open|closed ns addr port
 for ns in scan notify other; do conn "$ns" 2001:db8::10 80 || true; done
 
 echo "== без правил все доступно (стенд рабочий)"
-for a in 10.0.0.5 169.254.169.254 10.20.30.40 203.0.113.10 203.0.113.200 172.30.1.1; do
+for a in 10.0.0.5 169.254.169.254 10.20.30.40 203.0.113.10 203.0.113.200 172.30.1.1 10.20.30.1; do
 	expect open scan "$a" 80
 done
 expect open scan 2001:db8::10 80
@@ -162,6 +168,8 @@ expect open scan 203.0.113.10 80   # публичный документацио
 # сам хост: адрес моста и публичный адрес хоста
 expect closed scan 172.30.1.1 80
 expect closed scan 203.0.113.200 80
+# адрес хоста внутри открытой сканеру сети: исключение открывает пересылку, а не сам хост
+expect closed scan 10.20.30.1 80
 # DNS только к резолверам
 expect open scan 10.0.0.53 53
 expect closed scan 10.0.0.53 80
@@ -239,6 +247,18 @@ expect open scan 10.0.0.5 80
 "$FW" --apply --quiet
 expect closed scan 10.0.0.5 80
 
+echo "== адрес хоста открывается только явной ролью scanner-host"
+echo "scanner-host 10.20.30.1/32" >>"$CONF"
+"$FW" --apply --quiet
+expect open scan 10.20.30.1 80
+expect closed scan 203.0.113.200 80
+expect closed notify 10.20.30.1 80
+expect closed scan 10.0.0.5 80
+sed -i '$d' "$CONF"
+"$FW" --apply --quiet
+expect closed scan 10.20.30.1 80
+expect open scan 10.20.30.40 80
+
 echo "== файл исключений с записью для группы не применяется"
 chmod 0664 "$CONF"
 code=0
@@ -266,6 +286,33 @@ echo "== другой префикс мостов не трогает kaskan-*"
 expect open scan 10.0.0.5 80
 expect open sapi 172.30.7.1 80
 "$FW" --remove --quiet
+
+echo "== установленная копия старее скрипта: --check и --apply об этом говорят"
+"$FW" --apply --quiet
+code=0
+"$FW" --check >"$WORK/out" 2>&1 || code=$?
+[ "$code" = 0 ] && ok "копии нет: --check код 0" || bad "копии нет: --check код $code"
+install -m 0755 "$FW" "$SELF"
+code=0
+"$FW" --check >"$WORK/out" 2>&1 || code=$?
+if [ "$code" = 0 ] && ! grep -q -- "--install" "$WORK/out"; then ok "копия совпадает: --check код 0"; else bad "копия совпадает: --check код $code"; fi
+# старая копия: та же логика, другое содержимое (как после обновления без --install)
+echo "# old" >>"$SELF"
+code=0
+"$FW" --check >"$WORK/out" 2>&1 || code=$?
+[ "$code" = 4 ] && ok "копия устарела: --check код 4" || bad "копия устарела: --check код $code, ждали 4"
+grep -q -- "$SELF .*--install" "$WORK/out" && ok "--check советует --install" || bad "нет совета --install: $(cat "$WORK/out")"
+code=0
+"$FW" --apply --quiet 2>"$WORK/err" || code=$?
+[ "$code" = 0 ] && ok "--apply из каталога: код 0" || bad "--apply из каталога: код $code"
+grep -q -- "$SELF .*--install" "$WORK/err" && ok "--apply предупреждает о старой копии" || bad "--apply без предупреждения: $(cat "$WORK/err")"
+code=0
+"$SELF" --check >"$WORK/out" 2>&1 || code=$?
+if [ "$code" = 0 ] && ! grep -q -- "--install" "$WORK/out"; then ok "сама копия себя не сравнивает"; else bad "запуск копии: код $code"; fi
+code=0
+"$SELF" --apply --quiet 2>"$WORK/err" || code=$?
+if [ "$code" = 0 ] && [ ! -s "$WORK/err" ]; then ok "копия (таймер) применяет без предупреждения"; else bad "копия: код $code, $(cat "$WORK/err")"; fi
+rm -f "$SELF"
 
 echo "== --remove"
 "$FW" --apply --quiet

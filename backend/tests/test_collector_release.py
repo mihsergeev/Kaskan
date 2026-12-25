@@ -14,6 +14,8 @@ import base64
 import gzip
 import hashlib
 import shlex
+import subprocess
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -76,7 +78,7 @@ def test_manifest_min_version(tmp_path):
     assert d.ok and d.min_version == "0.12.0" and d.version == "0.13.0"
 
 
-@pytest.mark.parametrize(("a", "b", "less"), [
+VERSION_CASES = [
     ("0.9.1", "0.10.0", True), ("0.10.0", "0.9.1", False), ("0.12.0", "0.12.0", False), ("0.12", "0.12.0", False),
     ("v0.12.0", "0.13", True), ("dev", "0.1.0", True), ("", "0.0.1", True), ("0.12.0", "0.12.0-1", True),
     ("0.12.0", "0.12.1", True), ("1.0.0", "", False), ("99999999999999999999.0", "100000000000000000000.0", True),
@@ -85,9 +87,34 @@ def test_manifest_min_version(tmp_path):
     ("1.0.0-rc1", "1.0.0", True), ("1.0.0", "1.0.0-rc1", False), ("0.12.0", "1.0.0-rc1", True),
     ("1.0.0-rc1", "0.12.0", False), ("1.0.0-rc1", "1.0.0-rc2", True), ("1.0.0-beta.2", "1.0.0-rc.1", True),
     ("1.0.0-alpha", "1.0.0-beta", True), ("1.0.0-RC1", "1.0.0-rc1", False), ("1.0.0-rc1", "1.0.0-1", True),
-])
+]
+
+
+@pytest.mark.parametrize(("a", "b", "less"), VERSION_CASES)
 def test_version_less_matches_agent(a, b, less):
     assert dist.version_less(a, b) is less
+
+
+def _shell_ver_lt(name: str) -> str:
+    text = (Path(dist.__file__).parent / name).read_text(encoding="utf-8")
+    start = text.index("ver_lt() {")
+    return text[start:text.index("\n}\n", start) + 3]
+
+
+@needs_sh
+@pytest.mark.parametrize("script", ["install.sh", "cluster-boot.sh"])
+def test_shell_ver_lt_matches_agent(script):
+    """ver_lt установщика и init-контейнера помощника в кластере - та же семантика, что у агента и панели.
+    Регрессия: в cluster-boot.sh пред-выпуск не учитывался, 1.0.0-rc1 не считалась младше 1.0.0, и откат на rc
+    проходил мимо FLOOR_VERSION и min_version."""
+    func = _shell_ver_lt(script)
+    lines = "".join(f'ver_lt {shlex.quote(a)} {shlex.quote(b)} && echo 1 || echo 0\n' for a, b, _ in VERSION_CASES)
+    r = subprocess.run(["/bin/sh", "-c", func + "\n" + lines], capture_output=True, text=True, timeout=60,  # noqa: S603
+                       check=True)
+    got = r.stdout.split()
+    assert len(got) == len(VERSION_CASES), r.stderr
+    wrong = [(a, b) for (a, b, less), g in zip(VERSION_CASES, got, strict=True) if (g == "1") is not less]
+    assert not wrong, wrong
 
 
 @needs_sh

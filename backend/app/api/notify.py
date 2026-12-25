@@ -267,7 +267,9 @@ async def list_watch(_: AuthDep, db: DbDep) -> list[WatchOut]:
 @router.post("/notify/watch", response_model=WatchOut, status_code=status.HTTP_201_CREATED)
 async def add_watch(body: WatchIn, request: Request, auth: OperatorDep, db: DbDep) -> WatchOut:
     term = " ".join(body.term.split())
-    if "%" in term or "_" in term.replace("-", ""):
+    # радар экранирует слово в LIKE (notify.watch.like_escape), «_» - обычный символ (mod_ssl); «%» и обратная косая
+    # черта в слове не нужны, а косая черта в конце слова раньше роняла проход радара (22025)
+    if "%" in term or "\\" in term:
         raise errors.fail("bad_term")
     if await db.scalar(select(func.count()).select_from(WatchTerm)) >= 200:
         raise errors.fail("too_many_terms")
@@ -483,11 +485,12 @@ def _surface_host(raw: str) -> targets.Parsed:
 
 
 @router.post("/assets/{asset_id}/surface/add", response_model=SurfaceAddOut)
-async def add_surface(asset_id: int, body: SurfaceAddIn, request: Request, auth: AdminDep,
+async def add_surface(asset_id: int, body: SurfaceAddIn, request: Request, auth: AdminElevatedDep,
                       db: DbDep) -> SurfaceAddOut:
     """Добавить отмеченные имена поверхности объектами-сайтами.
 
-    Как создание сайта админом (POST /api/assets): объект одобрен его действием, внутренней сети нет -
+    Как создание сайта админом (POST /api/assets): объект одобрен его действием, поэтому - с подтверждением
+    пароля, как «Разрешить проверки». Внутренней сети нет -
     имя с частным адресом пропускается (такой объект добавляют формой с галочкой внутренней сети).
     Родитель - сайт (имена из журналов сертификатов) или кластер (имена из маршрутов). Непубличное имя
     кластера (wildcard, .test, .local) не добавляется. Группа, критичность, владелец и метки - как у

@@ -176,6 +176,31 @@ async def test_scanner_error_needs_scanner_token_and_limits_fields(app, admin, f
     assert await _rows(factory) == []
 
 
+async def test_scanner_resolves_its_egress_error_when_check_passes(app, admin, factory):
+    """Самопроверка фаервола выхода снова прошла: открытая ошибка этого сканера закрывается. Ошибка другого
+    сканера и другие ошибки остаются, закрыть можно только действия из списка."""
+    egress = "egress firewall is not active for the scanner: metadata 169.254.169.254:80 open, gateway - unknown"
+    async with scanner_client(app) as sc:
+        # тексты разные: одинаковые ошибки складываются в одну строку
+        for runner, gw in (("scan-1", "unknown"), ("scan-2", "open")):
+            await sc.post("/internal/panel-error", json={"runner": runner, "action": "scanner egress self-check",
+                                                          "message": egress.replace("unknown", gw)})
+        await sc.post("/internal/panel-error", json={"runner": "scan-1", "action": "tool nuclei", "message": "boom"})
+        r = await sc.post("/internal/panel-error/resolve", json={"runner": "scan-1",
+                                                                  "action": "scanner egress self-check"})
+        assert r.status_code == 200 and r.json() == {"resolved": 1}
+        assert (await sc.post("/internal/panel-error/resolve",
+                              json={"runner": "scan-1", "action": "tool nuclei"})).status_code == 400
+    async with make_client(app) as c:
+        assert (await c.post("/internal/panel-error/resolve",
+                             json={"runner": "scan-1", "action": "scanner egress self-check"})).status_code == 401
+    rows = {(r.action, r.detail.split("\n", 1)[0]): r for r in await _rows(factory)}
+    done = rows[("scanner egress self-check", "Сканер: scan-1")]
+    assert done.resolved and done.resolved_by == "scanner" and done.resolved_at is not None
+    assert not rows[("scanner egress self-check", "Сканер: scan-2")].resolved
+    assert not rows[("tool nuclei", "Сканер: scan-1")].resolved
+
+
 async def test_scanner_error_rate_limit(app, factory, monkeypatch):
     from app.api import internal
 

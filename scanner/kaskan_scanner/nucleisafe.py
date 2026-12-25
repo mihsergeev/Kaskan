@@ -112,11 +112,22 @@ def template_severity(text: str) -> str:
 
 # ---------------------------------------------------------------- признаки
 _METHOD = re.compile(r"^\s*(?:-\s+)?method\s*:\s*['\"]?([A-Za-z]+)", re.M)
+# метод из переменной (method: "{{method}}", «{{verb}} /x HTTP/1.1»): какой уйдет - не видно, считается изменяющим
+_METHOD_VAR = re.compile(r"^\s*(?:-\s+)?method\s*:\s*['\"]?\{\{"
+                         r"|^\s*(?:-\s*\|?\+?\s*)?['\"]?\{\{[^}\n]*\}\}\s+\S+\s+HTTP/[\d.]+", re.M)
+# подмена метода заголовком или параметром (X-HTTP-Method-Override: DELETE, _method=PUT): сервер выполнит его
+_METHOD_OVERRIDE = re.compile(r"\bx-(?:http-)?method(?:-override)?[ \t]*:[ \t]*['\"]?([A-Za-z{][\w{}]*)"
+                              r"|(?:^|[?&\s\"'{,])_method[ \t]*(?:=|[\"'][ \t]*:)[ \t]*[\"']?([A-Za-z{][\w{}]*)",
+                              re.I | re.M)
 _RAW_LINE = re.compile(r"^\s*(?:-\s*\|?\+?\s*)?([A-Z]{3,12})\s+(\S+)\s+HTTP/[\d.]+\s*$", re.M)
+# raw-запрос одной строкой в кавычках: - "POST /x HTTP/1.1\r\nHost: ..." (и строка запроса после \n внутри нее)
+_RAW_INLINE = re.compile(r"""(?:^\s*(?:-\s+)?['"]|\\n)([A-Z]{3,12})\s+(\S+?)\s+HTTP/[\d.]+(?=\\r|\\n|['"]|\s*$)""",
+                         re.M)
 _PATH = re.compile(r"\{\{(?:BaseURL|RootURL|Hostname)\}\}([^\s\"'\n]*)")
 # методы, которые ничего не меняют (PROPFIND, SEARCH, REPORT - чтение WebDAV)
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE", "PROPFIND", "SEARCH", "REPORT", "CONNECT"})
 WRITE_METHODS = frozenset({"PUT", "DELETE", "PATCH", "MKCOL", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK", "MERGE"})
+VAR_METHOD = "{{VAR}}"  # метод из переменной шаблона
 
 # Запись в базу: INSERT, UPDATE ... SET, DELETE FROM, DDL, права, запись файла из СУБД, команды и настройки СУБД
 SQL_WRITE = re.compile(
@@ -132,11 +143,18 @@ UPLOAD = re.compile(r"content-disposition\s*:\s*form-data[^\n]*\bfilename\s*=", 
 # Запись файла кодом или командой на цели (перенаправление вывода в файл, утилиты записи)
 FILE_WRITE = re.compile(
     r"\b(?:file_put_contents|fwrite|fputs|move_uploaded_file|FileOutputStream|FileWriter|Files\.write"
-    r"|writeFileSync|writeFile|WriteAllText|Set-Content|Out-File|BufferedWriter)\b"
+    r"|writeFileSync|writeFile|WriteAllText|WriteAllBytes|WriteAllLines|Set-Content|Add-Content|Out-File|Remove-Item"
+    r"|BufferedWriter|appendFileSync|appendFile|createWriteStream|File\.write|File\.delete|copyFileSync|renameSync"
+    r"|rmSync|unlinkSync)\b"
+    r"|\b(?:unlink|rmdir|rename|symlink)\s*\("
     r"|(?:^|[\s;|&`$(=])(?:echo|printf|print|cat|type|ls|id|whoami|ps|uname|ifconfig|ipconfig|dir|env|set)\b"
     r"[^\n|;&<]{0,200}?>{1,2}\s*[\w.$/\\{}-]*[/\\.{][\w./\\{}-]+"
-    r"|(?:^|[\s;|&`$(=])(?:wget|tee|touch|mkdir|rmdir|chmod|chown|useradd|adduser|crontab|rm\s+-\w+|mv|cp)"
-    r"\s+[\w./{}$-]", re.I | re.M)
+    r"|(?:^|[\s;|&`$(=])(?:wget|tee|touch|mkdir|rmdir|chmod|chown|useradd|adduser|crontab|rm(?:\s+-\w+)*|mv|cp"
+    r"|del|erase|xcopy|icacls|schtasks|reg\s+(?:add|delete))\s+[\w./\\{}$\"'%-]"
+    r"|(?:^|[\s;|&`$(=])curl\b[^\n|;&]{0,200}?\s(?:-\w*o|--output|-O|--remote-name)\b"
+    r"|\bcertutil\b[^\n]{0,100}?-urlcache|(?:^|[\s;|&`$(=])sed\s+(?:-\w+\s+)*-i"
+    r"|(?:^|[\s;|&`$(=])dd\s[^\n]{0,100}?\bof=|\bbitsadmin\b[^\n]{0,100}?/transfer"
+    r"|\bInvoke-WebRequest\b[^\n]{0,200}?-OutFile", re.I | re.M)
 # Учетные данные: Basic с готовой парой, поле пароля с заданным значением, логин и пароль в переменных, перебор
 BASIC_LITERAL = re.compile(r"\bbasic\s+(?!\{\{)[A-Za-z0-9+/]{6,}=*", re.I)
 BASIC_CALL = re.compile(r"base64\(\s*['\"](?!\{\{)[^'\"{}\n]+:[^'\"{}\n]*['\"]\s*\)", re.I)
@@ -170,6 +188,7 @@ _ABS_URL = re.compile(r"^https?://(?!\{\{(?:BaseURL|RootURL|Hostname|Host|FQDN|i
 _SELF_CONTAINED = re.compile(r"^self-contained[ \t]*:[ \t]*['\"]?true\b", re.M | re.I)
 _PATH_KEY = re.compile(r"^[ \t]*(?:-[ \t]+)?path[ \t]*:[ \t]*$")
 _LIST_ITEM = re.compile(r"^[ \t]*-[ \t]+['\"]?(\S+?)['\"]?[ \t]*$")
+_PATH_INLINE = re.compile(r"^[ \t]*(?:-[ \t]+)?path[ \t]*:[ \t]*(\S.*?)[ \t]*$")
 # network: команды записи и входа (Redis, memcached, FTP, SMTP, ZooKeeper...) - подсказка для разбора
 NET_WRITE = re.compile(
     r"(?:^|[\r\n\"']|\\r\\n|\\n)\s*(?:set|setex|setnx|mset|hset|lpush|rpush|sadd|zadd|del|flushall|flushdb"
@@ -181,29 +200,54 @@ _NET_DATA = re.compile(r"^\s*(?:-\s+)?data\s*:\s*(.*)$", re.M)
 _TRIVIAL_DATA = re.compile(r"""^['"]?(?:\\r|\\n|\s)*['"]?$|^['"]?0+['"]?$""")
 
 
+def _raw_lines(req: str) -> list[tuple[str, str]]:
+    """(метод, адрес) строк raw-запросов: отдельной строкой и внутри строки в кавычках."""
+    return _RAW_LINE.findall(req) + _RAW_INLINE.findall(req)
+
+
 def _methods(req: str) -> set[str]:
-    return {m.upper() for m in _METHOD.findall(req)} | {m for m, _ in _RAW_LINE.findall(req)}
+    found = {m.upper() for m in _METHOD.findall(req)} | {m for m, _ in _raw_lines(req)}
+    if _METHOD_VAR.search(req):
+        found.add(VAR_METHOD)
+    for header, param in _METHOD_OVERRIDE.findall(req):
+        value = header or param
+        found.add(VAR_METHOD if "{" in value else value.upper())
+    return found
 
 
 def _paths(req: str) -> list[str]:
-    return [p for _, p in _RAW_LINE.findall(req)] + _PATH.findall(req)
+    return [p for _, p in _raw_lines(req)] + _PATH.findall(req)
 
 
-def _external(req: str) -> str:
-    """Абсолютный адрес с заданным хостом в строке raw-запроса или в списке path: запрос уйдет не на объект."""
-    for _, target in _RAW_LINE.findall(req):
-        if _ABS_URL.match(target):
-            return target[:100]
+def _path_items(req: str) -> list[str]:
+    """Адреса из path: списком строк ниже ключа, списком в строку (path: ["a", "b"]) или одной строкой."""
+    out: list[str] = []
     lines = req.split("\n")
     for i, line in enumerate(lines):
+        inline = _PATH_INLINE.match(line)
+        if inline:
+            value = inline.group(1).strip()
+            items = value[1:-1].split(",") if value.startswith("[") and value.endswith("]") else [value]
+            out += [x.strip().strip("'\"") for x in items if x.strip()]
+            continue
         if not _PATH_KEY.match(line):
             continue
         for nxt in lines[i + 1:]:
             item = _LIST_ITEM.match(nxt)
             if not item:
                 break
-            if _ABS_URL.match(item.group(1)):
-                return item.group(1)[:100]
+            out.append(item.group(1))
+    return out
+
+
+def _external(req: str) -> str:
+    """Абсолютный адрес с заданным хостом в строке raw-запроса или в path: запрос уйдет не на объект."""
+    for _, target in _raw_lines(req):
+        if _ABS_URL.match(target):
+            return target[:100]
+    for target in _path_items(req):
+        if _ABS_URL.match(target):
+            return target[:100]
     return ""
 
 
@@ -270,7 +314,7 @@ def signals(text: str) -> dict[str, str]:
                 found[name] = ev
     if re.search(r"^(?:http|requests)\s*:", req, re.M):
         if changing := sorted(_methods(req) - SAFE_METHODS):
-            found["write-method" if set(changing) & WRITE_METHODS else "post"] = ",".join(changing)
+            found["write-method" if set(changing) & (WRITE_METHODS | {VAR_METHOD}) else "post"] = ",".join(changing)
         found |= _content_signals(req, dec)
         actions = [p for p in _paths(req) if GET_ACTION.search(unquote_plus(p))]
         if actions and not changing:

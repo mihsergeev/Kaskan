@@ -48,7 +48,7 @@ export function UsersTab({ me }: { me: Me }) {
         <h3>{t('Пользователи')}</h3>
         <button onClick={() => setCreating(true)}>{t('Добавить пользователя')}</button>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {users === null ? (
         <p className="muted">{t('Загрузка…')}</p>
       ) : (
@@ -178,7 +178,7 @@ function CreateUserModal({ onClose, onDone }: { onClose: () => void; onDone: () 
             onChange={(e) => setPassword(e.target.value)} required />
         </label>
         <p className="muted small">{t('Передайте пароль пользователю отдельно, он сменит его в профиле.')}</p>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={onClose}>{t('Отмена')}</button>
           <button type="submit" disabled={busy}>{t('Создать')}</button>
@@ -217,7 +217,7 @@ function ResetPasswordModal({ user, onClose }: { user: User; onClose: () => void
             onChange={(e) => setPassword(e.target.value)} autoFocus required />
         </label>
         <p className="muted small">{t('Все сессии пользователя будут закрыты.')}</p>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={onClose}>{t('Отмена')}</button>
           <button type="submit" disabled={busy}>{t('Сохранить')}</button>

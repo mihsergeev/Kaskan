@@ -1076,11 +1076,13 @@ async def agent_versions(db: AsyncSession, asset: Asset | None,
     host_ids = sorted({link.host_id for link in links.by_site.get(asset.id, [])})
     if not host_ids:
         return {}
+    # последний принятый снимок (id) и его свежесть по времени приема: collected_at присылает агент, у него могут быть
+    # неверные часы - снимок «из будущего» оставался бы последним и свежим
     snaps = (await db.execute(
-        select(HostSnapshot.id, HostSnapshot.asset_id, HostSnapshot.collected_at)
+        select(HostSnapshot.id, HostSnapshot.asset_id, HostSnapshot.received_at)
         .where(HostSnapshot.asset_id.in_(host_ids), HostSnapshot.mode != "k8s")
         .ext(distinct_on(HostSnapshot.asset_id))
-        .order_by(HostSnapshot.asset_id, HostSnapshot.collected_at.desc()))).all()
+        .order_by(HostSnapshot.asset_id, HostSnapshot.id.desc()))).all()
     # старый снимок не убирает «вероятно затронут»: сервер могли обновить или откатить после него
     since = utcnow() - AGENT_FRESH
     snaps = [(sid, aid) for sid, aid, at in snaps if at is not None and at >= since]
@@ -1215,13 +1217,14 @@ async def agent_resolve(db: AsyncSession, asset: Asset | None, services: list[Se
         return
     if not names:
         return
-    # последний снимок сервера, не кластера (k8s: узлы кластера, а не процессы этого сервера)
+    # последний принятый снимок сервера (id; свежесть - по received_at, а не по часам агента), не кластера
+    # (k8s: узлы кластера, а не процессы этого сервера)
     snaps = (await db.execute(
-        select(HostSnapshot.id, HostSnapshot.asset_id, HostSnapshot.collected_at, HostSnapshot.report["listening"],
+        select(HostSnapshot.id, HostSnapshot.asset_id, HostSnapshot.received_at, HostSnapshot.report["listening"],
                HostSnapshot.report[("docker", "containers")])
         .where(HostSnapshot.asset_id.in_(sorted(names)), HostSnapshot.mode != "k8s")
         .ext(distinct_on(HostSnapshot.asset_id))
-        .order_by(HostSnapshot.asset_id, HostSnapshot.collected_at.desc()))).all()
+        .order_by(HostSnapshot.asset_id, HostSnapshot.id.desc()))).all()
     if not snaps:
         return
     since = utcnow() - AGENT_FRESH

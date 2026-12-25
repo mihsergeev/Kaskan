@@ -26,6 +26,10 @@
   status_by - оператор, доказательство и копии компонента в decision). Решение держится, пока копии
   компонента те же (версия deb-владельца, пути); другая версия, исчезнувшая или новая копия - снова
   open с событием и причиной. Решения Ubuntu и VEX его не перебивают.
+- Не проверенные прогоном места (unchecked) не закрываются. Место может быть не проверено целиком (все
+  источники: порт без ответа HTTP) или только одним источником, а внутри него - отдельными правилами
+  (unchecked_by: шаблоны nuclei network, которые на порту упали по сети). Так неполный проход одного
+  инструмента не держит открытыми находки других источников на том же месте (parse_unchecked).
 """
 
 import hashlib
@@ -197,9 +201,69 @@ async def _relocate(db: AsyncSession, job: Job, wanted: set[str], sources: list[
     return out
 
 
+# Не проверено источником: (источник, начало места, начала правил). Пустые правила - все правила источника на месте.
+# Правило совпадает, если rule_id равен началу или продолжает его после «:» (nuclei.exposed-redis -
+# nuclei.exposed-redis и nuclei.exposed-redis:<matcher>).
+UncheckedBy = tuple[str, str, tuple[str, ...]]
+MAX_UNCHECKED = 2000  # мест (и записей по источнику) из итога сканера
+MAX_UNCHECKED_RULES = 500  # правил в одной записи по источнику; больше - вся запись без правил (все правила)
+
+
+def _place(value: object) -> str | None:
+    return value[:300] if isinstance(value, str) and value.strip() else None
+
+
+def parse_unchecked(result: dict) -> tuple[tuple[str, ...], tuple[UncheckedBy, ...]]:
+    """Не проверенные места из итога сканера: (для всех источников, по источникам).
+
+    Два формата, оба понятны:
+    - старый: result["unchecked"] - список начал мест, не проверенных ни одним источником;
+    - после 1.1.0: result["unchecked_by"] = {"all": [места], "sources": [{"source", "place", "rules"?}]}. Если поле
+      есть, unchecked не читается: там сканер оставляет объединение всех мест для бэкенда 1.1.0 и раньше.
+    Запись по источнику без правил или с испорченными правилами держит все находки источника на месте;
+    без понятного источника - все находки места (лишний раз не закрыть надежнее, чем закрыть ложно)."""
+    scoped = result.get("unchecked_by")
+    if not isinstance(scoped, dict):
+        raw = result.get("unchecked") if isinstance(result.get("unchecked"), list) else []
+        return tuple(dict.fromkeys(p for u in raw[:MAX_UNCHECKED] if (p := _place(u)))), ()
+    raw_all = scoped.get("all") if isinstance(scoped.get("all"), list) else []
+    every = [p for u in raw_all[:MAX_UNCHECKED] if (p := _place(u))]
+    by: list[UncheckedBy] = []
+    raw_by = scoped.get("sources") if isinstance(scoped.get("sources"), list) else []
+    for e in raw_by[:MAX_UNCHECKED]:
+        if not isinstance(e, dict) or (place := _place(e.get("place"))) is None:
+            continue
+        source = e.get("source")
+        if not isinstance(source, str) or not source.strip() or len(source) > 64:
+            every.append(place)
+            continue
+        rules = e.get("rules")
+        ok = (isinstance(rules, list) and len(rules) <= MAX_UNCHECKED_RULES
+              and all(isinstance(r, str) and 0 < len(r.strip()) and len(r) <= 300 for r in rules))
+        by.append((source, place, tuple(dict.fromkeys(rules)) if ok else ()))
+    return tuple(dict.fromkeys(every)), tuple(dict.fromkeys(by))
+
+
+def _held_by(unchecked_by: tuple[UncheckedBy, ...] | list[UncheckedBy]) -> Callable[[str, str, str], bool]:
+    """Проверка «не проверено источником» для (источник, правило, место)."""
+    index: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    for source, place, rules in unchecked_by:
+        index.setdefault(source, []).append((place, rules))
+
+    def held(source: str, rule_id: str, location: str) -> bool:
+        for place, rules in index.get(source, ()):
+            if location.startswith(place) and (
+                    not rules or any(rule_id == r or rule_id.startswith(r + ":") for r in rules)):
+                return True
+        return False
+
+    return held
+
+
 async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str], *,
                  sources: list[str] | None = None, limit: int = MAX_PER_JOB,
                  seen_every: timedelta | None = None, unchecked: tuple[str, ...] = (),
+                 unchecked_by: tuple[UncheckedBy, ...] = (),
                  over_limit: frozenset[str] = frozenset(),
                  moved: Callable[[str], str | None] | None = None,
                  gone_note: Callable[[Finding], str | None] | None = None) -> dict:
@@ -210,6 +274,8 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
 
     unchecked - начала мест (location), которые этот прогон не проверял, хотя источник покрыт:
     их открытые находки не закрываются (образ, SBOM которого еще в очереди или не собрался).
+    unchecked_by - то же для одного источника и, если правила заданы, только для этих правил (parse_unchecked):
+    шаблон nuclei network упал на порту - не закрываются только его находки там, а не находки всех источников.
 
     over_limit - отпечатки находок, которые прогон нашел, но не записал (сверх предела matcher):
     они не закрываются, остальные закрываются как обычно.
@@ -247,6 +313,13 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
         seen.add(fp)
         prepared.append((item, fp, {k: getattr(item, k) for k in _FIELDS}))
     seen |= over_limit  # найдены, но не записаны: не «исправлены»
+    # то же - элементы сверх limit: прогон их нашел, а закрыть их как «исправленные» значило бы потерять
+    # открытые находки при каждом большом прогоне (и открыть заново при следующем меньшем)
+    for raw in raw_items[limit:]:
+        if isinstance(raw, dict):
+            src, rule, loc = raw.get("source"), raw.get("rule_id"), raw.get("location", "")
+            if isinstance(src, str) and isinstance(rule, str) and isinstance(loc, str):
+                seen.add(fingerprint(src, rule, loc))
     if moved is not None:
         relocated = await _relocate(db, job, {fp for _, fp, _ in prepared}, sources, moved, now)
         if relocated["moved"] or relocated["merged"]:
@@ -255,7 +328,7 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
     # шаг 1: строки объекта без блокировки и без длинных текстов
     cols = [Finding.id, Finding.fingerprint, Finding.status, Finding.source, Finding.status_note, Finding.status_by,
             Finding.last_job_id, Finding.last_seen_at, Finding.first_seen_at, Finding.fix_seen_at, Finding.due_at,
-            Finding.location, Finding.decision,
+            Finding.location, Finding.decision, Finding.rule_id,
             *[getattr(Finding, k) for k in _FIELDS if k not in _HASHED],
             *[func.md5(getattr(Finding, k)).label(f"{k}_md5") for k in _HASHED]]
     query = select(*cols).where(Finding.asset_id == job.asset_id)
@@ -263,6 +336,10 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
         query = query.where(Finding.source.in_(sources))
     light = {r.fingerprint: r for r in (await db.execute(query)).all()}
     covered = set(coverage)
+    held_by = _held_by(unchecked_by)
+
+    def held(r) -> bool:
+        return r.location.startswith(unchecked) or held_by(r.source, r.rule_id, r.location)
     # решения «исправлено поставщиком»: копии компонента сейчас против копий на момент решения
     decided = {fp: r for fp, r in light.items() if r.decision is not None and r.status == NOT_AFFECTED}
     revoke: dict[str, str] = {}
@@ -284,7 +361,7 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
     # не найдены этим прогоном: закроются, если источник отработал
     dirty += [r.id for fp, r in light.items()
               if fp not in seen and r.status in ("open", NOT_AFFECTED) and r.source in covered
-              and not r.location.startswith(unchecked)]
+              and not held(r)]
     del light
 
     # шаг 2: блокировка и запись только строк, где есть что менять; один порядок блокировок у всех
@@ -385,7 +462,7 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
     for fp, f in existing.items():
         # not_affected по VEX или Ubuntu тоже закрывается: пакета с уязвимостью больше нет
         if (fp not in seen and f.status in ("open", NOT_AFFECTED) and f.source in covered
-                and not f.location.startswith(unchecked)):
+                and not held(f)):
             gone = ((gone_note(f) if gone_note is not None else None) or "not found by the scan") + (
                 "; vendor fix decision dropped" if f.decision is not None else "")
             f.status, f.fixed_at, f.decision = "fixed", now, None

@@ -526,10 +526,8 @@ def _endpoint_key(path: str) -> str:
 
 # Адреса из архива, в отличие от ссылок сайта, бывают вызовами действий (/api/lights/turn_off, /cron/run): такие
 # старые эндпоинты и адреса с параметрами не запрашиваем вовсе - панель ничего не меняет на объекте
-ACTION = re.compile(r"(?:^|[/_.=&?-])(?:turn[-_]?(?:on|off)|start|stop|restart|kill|exec(?:ute)?|run|send|create|"
-                    r"update|set|add|insert|write|save|upload|import|cancel|approve|confirm|pay|transfer|"
-                    r"unsubscribe|subscribe|activate|deactivate|install|flush|clear|wipe|toggle|trigger|sync|"
-                    r"cron|edit|move|copy|rename|post|submit|order|checkout)(?:$|[/_.=&?-])", re.I)
+# (слова действий - общий фильтр crawl.ACTION, адреса с параметрами - crawl.changes)
+ACTION = crawl.ACTION
 
 
 def pick(rows: list[Row], on_port: Callable[[Row], bool], *, limit: int = MAX_CANDIDATES,
@@ -581,13 +579,13 @@ def scripts(rows: list[Row], on_port: Callable[[Row], bool], *, limit: int = MAX
 
 def params(rows: list[Row], on_port: Callable[[Row], bool], *, limit: int = MAX_PARAMS) -> list[str]:
     """Адреса с параметрами для DAST: путь?запрос, один на эндпоинт (путь и имена параметров), без статики и ссылок,
-    которые могут что-то изменить (crawl.SKIP)."""
+    которые могут что-то изменить (crawl.changes: пути, слова действий, значения параметров вроде ?op=del)."""
     out: dict[tuple, str] = {}
     for row in rows:
         if not on_port(row) or not row.query or STATIC.search(row.path.lower()) or JS_NAME.search(row.path.lower()):
             continue
         url = f"{row.path}?{row.query}"
-        if crawl.SKIP.search(url) or ACTION.search(url) or CMS_ADMIN.search(row.path.lower()):
+        if crawl.changes(url) or CMS_ADMIN.search(row.path.lower()):
             continue
         out.setdefault(crawl.endpoint_key("http://h" + url), url)
     return sorted(out.values())[:limit]

@@ -74,17 +74,26 @@ func TestPolledSince(t *testing.T) {
 	since := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	build := strings.Repeat("a", 64)
 	note := func(b, at string) []byte { return []byte(`{"build":"` + b + `","version":"0.11.0","at":"` + at + `"}`) }
-	if !polledSince(note(build, "2026-12-14T10:00:05Z"), build, since) {
+	if !polledSince(note(build, "2026-12-14T10:00:05Z"), build, since, 42) {
 		t.Fatal("a poll of the new build after the restart must count")
 	}
-	if !polledSince(note(build, "2026-12-14T09:59:59Z"), build, since) {
+	if !polledSince(note(build, "2026-12-14T09:59:59Z"), build, since, 42) {
 		t.Fatal("one second of rounding is allowed")
 	}
 	for _, data := range [][]byte{note(build, "2026-12-14T09:58:00Z"), note(strings.Repeat("b", 64), "2026-12-14T10:01:00Z"),
 		note(build, "soon"), []byte("{"), nil} {
-		if polledSince(data, build, since) {
+		if polledSince(data, build, since, 42) {
 			t.Fatalf("%s must not count", data)
 		}
+	}
+	// отметку записал процесс службы, за которым следит SCM; другой процесс (ручной запуск exe, прежний
+	// процесс) не в счет. Регрессия: здоровье после обновления доверяло poll.json без связи с SCM
+	withPID := []byte(`{"build":"` + build + `","at":"2026-12-14T10:00:05Z","pid":42}`)
+	if !polledSince(withPID, build, since, 42) {
+		t.Fatal("a poll of the service process must count")
+	}
+	if polledSince(withPID, build, since, 43) {
+		t.Fatal("a poll of another process must not count")
 	}
 }
 
@@ -98,12 +107,12 @@ func TestWaitServiceStable(t *testing.T) {
 	}
 	// вышла на связь не сразу, но до конца окна
 	calls := 0
-	late := func() bool { calls++; return calls >= 3 }
+	late := func(pid uint32) bool { calls++; return pid == 42 && calls >= 3 }
 	if err := waitServiceStable(ctx, 40*time.Millisecond, 5*time.Millisecond, steady(42), late); err != nil {
 		t.Fatal(err)
 	}
 	// работает, но на связь не вышла: откат
-	err := waitServiceStable(ctx, 20*time.Millisecond, 5*time.Millisecond, steady(42), func() bool { return false })
+	err := waitServiceStable(ctx, 20*time.Millisecond, 5*time.Millisecond, steady(42), func(uint32) bool { return false })
 	if err == nil || !strings.Contains(err.Error(), "did not reach the panel") {
 		t.Fatalf("got %v", err)
 	}

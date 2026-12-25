@@ -101,7 +101,8 @@ export function connStateView(c: HostConnection, t: T, lang: Lang, now = Date.no
       return { tone, text: c.mode === 'ssh' ? t('ошибка сбора: {e}', { e: err }) : t('ошибка: {e}', { e: err }),
         hint: c.mode === 'ssh'
           ? t('Панель не смогла собрать данные по SSH: проверьте, что сервер доступен и учетка kaskan-audit на месте.')
-          : c.last_error.startsWith('ip_denied:') ? t('Разрешите адрес в настройках подключения или проверьте, через какой адрес сервер выходит в интернет.') : '' }
+          : c.last_error.startsWith('ip_denied:') ? t('Разрешите адрес в настройках подключения или проверьте, через какой адрес сервер выходит в интернет.')
+            : c.last_error.startsWith('cluster_busy:') ? t('Прежний под помощника еще на связи. Если помощник переехал на узел с другим адресом выхода, регистрация пройдет сама, когда прежний под перестанет опрашивать панель.') : '' }
     case 'requested':
       return { tone, text: t('сбор запрошен {time}', { time: timeText(c.state_since, lang, now) }), hint: '' }
     case 'stale':

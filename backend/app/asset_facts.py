@@ -142,11 +142,11 @@ async def load(db: AsyncSession, assets: list[Asset]) -> dict[int, AssetFacts]:
             mode, c, st = max(items, key=lambda x: (conn_status.RANK[x[2].tone], x[0] == "agent"))
             facts[asset_id].collector_state = CollectorStateOut(connection_id=c.id, mode=mode, code=st.code,
                                                                 tone=st.tone, since=st.since)
-        # id последнего снимка по индексу (asset_id, collected_at), из него - только короткие факты
-        # (summary, app/snapshot_facts.py): большой report в списке не читается
+        # последний принятый снимок (id, а не collected_at от агента: его часы могут врать), из него - только короткие
+        # факты (summary, app/snapshot_facts.py): большой report в списке не читается
         latest = (
             select(HostSnapshot.id).where(HostSnapshot.asset_id.in_(hosts))
-            .ext(distinct_on(HostSnapshot.asset_id)).order_by(HostSnapshot.asset_id, HostSnapshot.collected_at.desc())
+            .ext(distinct_on(HostSnapshot.asset_id)).order_by(HostSnapshot.asset_id, HostSnapshot.id.desc())
             .subquery()
         )
         rows = await db.execute(

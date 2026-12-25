@@ -28,7 +28,7 @@ async def test_crawl_collects_scripts_and_bodies(monkeypatch):
     pages = {"/": '<a href="/about">a</a><script src="/main.js"></script>',
              "/about": '<script src="/about.js"></script><script src="/main.js"></script>'}
 
-    async def fake_get(guard, ip, port, path, host, tls, server_name=None):
+    async def fake_get(guard, ip, port, path, host, tls, server_name=None, limit=0):
         body = pages.get(path)
         return (200, {"content-type": "text/html"}, body) if body else (404, {"content-type": "text/html"}, "")
 
@@ -37,6 +37,23 @@ async def test_crawl_collects_scripts_and_bodies(monkeypatch):
     _urls, stats = await crawl.crawl(Guard(["192.0.2.10"]), "192.0.2.10", 80, None, False, max_pages=10,
                                      budget_s=10, bodies=bodies)
     assert stats["scripts"] == ["/main.js", "/about.js"] and set(bodies) == {"/", "/about"}
+
+
+async def test_crawl_reads_the_whole_page_up_to_max_body(monkeypatch):
+    """Обход разбирает страницу до crawl.MAX_BODY (512 КБ), а не до 64 КБ по умолчанию у http_get: ссылки и
+    скрипты в конце большой страницы не теряются (регрессия ревью)."""
+    page = "<p>" + "x" * (200 * 1024) + '</p><a href="/late?q=1">l</a><script src="/late.js"></script>'
+
+    async def fake_get(guard, ip, port, path, host, tls, server_name=None, limit=fingerprint.MAX_READ):
+        body = page if path == "/" else ""
+        return (200, {"content-type": "text/html"}, body[:limit]) if body else (404, {}, "")
+
+    monkeypatch.setattr(crawl.fingerprint, "http_get", fake_get)
+    bodies: dict[str, str] = {}
+    urls, stats = await crawl.crawl(Guard(["192.0.2.10"]), "192.0.2.10", 80, None, False, max_pages=3,
+                                    budget_s=10, bodies=bodies)
+    assert "http://192.0.2.10:80/late?q=1" in urls and stats["scripts"] == ["/late.js"]
+    assert len(bodies["/"]) == len(page)
 
 
 def test_find_secrets_and_placeholders():

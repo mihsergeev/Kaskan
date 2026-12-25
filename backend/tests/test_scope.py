@@ -54,9 +54,27 @@ def test_parse_rejects(kind, raw, code):
     ("10.1.2.3", "private"), ("172.20.0.5", "private"), ("10.20.30.120", "private"),
     ("100.64.0.1", "private"), ("fd00::5", "private"), ("192.0.2.1", "private"),
     ("8.8.8.8", "public"), ("2a00:1450:4001::1", "public"),
+    # метаданные облаков вне 169.254/16 и метаданные через 6to4 (ревью сканера)
+    ("100.100.100.200", "forbidden"), ("192.0.0.192", "forbidden"), ("fd00:ec2::254", "forbidden"),
+    ("2002:a9fe:a9fe::", "forbidden"), ("2002:a9fe:a9fe:1::5", "forbidden"), ("2002:7f00:1::", "forbidden"),
+    ("2002:c0a8:101::1", "private"), ("100.100.100.201", "private"), ("fd00:ec2::253", "private"),
 ])
 def test_ip_class(addr, cls):
     assert ip_class(ip(addr)) == cls
+
+
+@pytest.mark.parametrize("net,cls", [
+    ("100.100.100.0/24", "forbidden"), ("100.100.100.200/32", "forbidden"), ("192.0.0.0/24", "forbidden"),
+    ("fd00:ec2::/112", "forbidden"), ("2002:a9fe:a9fe::/48", "forbidden"), ("2002:a9fe::/32", "forbidden"),
+    ("2002:7f00::/24", "forbidden"), ("2002::/16", "forbidden"), ("64:ff9b::a9fe:0/112", "forbidden"),
+    ("100.100.101.0/24", "private"), ("fd00:ec3::/64", "private"), ("8.8.8.0/24", "public"),
+])
+def test_network_class_metadata(net, cls):
+    assert scope.network_class(ipaddress.ip_network(net)) == cls
+    # и правило области на такую подсеть не создается
+    if cls == "forbidden" and not net.startswith("2002::"):
+        with pytest.raises(ValueError, match="forbidden_network"):
+            scope.parse_rule("cidr", net)
 
 
 def host(raw):

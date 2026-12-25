@@ -25,7 +25,7 @@ tar -xzf "$work/src.tar.gz" -C "$work/src" --strip-components=1
 cp "$here/go.mod" "$here/go.sum" "$work/src/"
 export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 # go install, а не go run: go run заменяет код возврата 3 («найдены уязвимости») на 1
-GOBIN="$work/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GOBIN="$work/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 cd "$work/src"
 go mod download
 go mod verify

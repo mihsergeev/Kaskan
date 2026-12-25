@@ -1,7 +1,8 @@
 """Граница скана и прием итога сканера (ревью 15.12.2026, пакет 4).
 
 - большой итог (много находок) сдается сжатым в /finish-gz, а не роняет задачу result_too_large;
-- места, которые сканер не проверил (unchecked), не закрывают прошлые находки;
+- места, которые сканер не проверил (unchecked), не закрывают прошлые находки; после 1.1.0 - по источнику и правилам
+  (unchecked_by): неполный nuclei network не держит находки своей проверки сканера на том же порту;
 - подтвержденное владение дает серверу по имени только веб-порты и истекает;
 - собственные адреса панели сервер и подсеть не сканируют;
 - правило области на публичный суффикс не ставится, fec0::/10 - внутренняя сеть;
@@ -78,6 +79,32 @@ async def test_large_result_is_accepted_gzipped(app, admin):
     assert (await _finish(app, spec, result, packed=True)).json() == {"accepted": False}
 
 
+async def test_finish_checks_size_before_parsing(app, admin):
+    """/finish без Content-Length (chunked) больше MAX_RESULT - 413 до разбора тела; кривой JSON и глубокая
+    вложенность - 400, задача остается в работе."""
+    a = await _server(admin)
+    spec = await _claim(app, admin, a["id"])
+    big = json.dumps({"runner": "s1", "status": "succeeded",
+                      "result": {"profile": "standard", "findings": [], "pad": "a" * (600 * 1024)}}).encode()
+
+    async def chunks():
+        for i in range(0, len(big), 64 * 1024):
+            yield big[i:i + 64 * 1024]
+
+    async with scanner_client(app) as s:
+        r = await s.post(f"/internal/jobs/{spec['id']}/finish", content=chunks(),
+                         headers={"content-type": "application/json"})
+        assert r.status_code == 413
+        r = await s.post(f"/internal/jobs/{spec['id']}/finish", content=b"[" * 100_000 + b"]" * 100_000,
+                         headers={"content-type": "application/json"})
+        assert r.status_code == 400
+        r = await s.post(f"/internal/jobs/{spec['id']}/finish", content=b"not json",
+                         headers={"content-type": "application/json"})
+        assert r.status_code == 400
+    job = (await admin.get(f"/api/jobs/{spec['id']}")).json()
+    assert job["status"] == "running"
+
+
 async def test_finish_gz_rejects_bomb_and_garbage(app, admin):
     a = await _server(admin)
     spec = await _claim(app, admin, a["id"])
@@ -128,6 +155,87 @@ async def test_unchecked_of_wrong_type_is_ignored(app, admin):
     assert r.json() == {"accepted": True}
     rows = _by_rule((await admin.get("/api/findings?status=all")).json())
     assert rows["http.hsts_missing"]["status"] == "fixed"
+
+
+REDIS_PLACE = "10.20.30.121:6379"
+REDIS_SERVICE = {"source": "service", "rule_id": "service.redis_noauth", "title": "Redis without authentication",
+                 "severity": "critical", "location": REDIS_PLACE}
+REDIS_NUCLEI = {"source": "nuclei_network", "rule_id": "nuclei.exposed-redis",
+                "title": "Redis Server - Unauthenticated Access", "severity": "high", "location": REDIS_PLACE}
+OTHER_NUCLEI = {"source": "nuclei_network", "rule_id": "nuclei.CVE-2004-0656:banner", "title": "Old banner",
+                "severity": "medium", "location": REDIS_PLACE}
+REDIS_COVERAGE = ["service", "nuclei_network"]
+
+
+async def _redis_rescan(app, admin, unchecked: dict) -> dict:
+    """Первый скан находит три находки на порту Redis, второй (пароль поставлен) - ни одной, с unchecked из
+    аргумента. Статусы находок по правилам после второго."""
+    a = await _server(admin)
+    spec = await _claim(app, admin, a["id"])
+    await _finish(app, spec, {"profile": "standard", "findings": [REDIS_SERVICE, REDIS_NUCLEI, OTHER_NUCLEI],
+                              "coverage": REDIS_COVERAGE, "hosts": []})
+    spec = await _claim(app, admin, a["id"])
+    r = await _finish(app, spec, {"profile": "standard", "findings": [], "coverage": REDIS_COVERAGE, "hosts": [],
+                                  **unchecked})
+    assert r.json() == {"accepted": True}
+    return {k: v["status"] for k, v in _by_rule((await admin.get("/api/findings?status=all")).json()).items()}
+
+
+async def test_unchecked_by_source_closes_other_sources_and_templates(app, admin):
+    """Регрессия e2e 1.1.0: после requirepass шаблоны nuclei network, упавшие на порту Redis по таймауту, не держат
+    открытыми находку своей проверки сканера (service) и exposed-redis, который отработал. Держится только находка
+    упавшего шаблона (с суффиксом матчера). unchecked (все места, для бэкенда 1.1.0 и раньше) при unchecked_by
+    не читается."""
+    got = await _redis_rescan(app, admin, {
+        "unchecked": [REDIS_PLACE],
+        "unchecked_by": {"all": [], "sources": [{"source": "nuclei_network", "place": REDIS_PLACE,
+                                                 "rules": ["nuclei.CVE-2004-0656", "nuclei.mongodb-unauth"]}]}})
+    assert got == {"service.redis_noauth": "fixed", "nuclei.exposed-redis": "fixed",
+                   "nuclei.CVE-2004-0656:banner": "open"}
+
+
+async def test_unchecked_by_source_without_rules_holds_the_whole_source(app, admin):
+    got = await _redis_rescan(app, admin, {"unchecked_by": {"sources": [
+        {"source": "nuclei_network", "place": REDIS_PLACE}]}})
+    assert got == {"service.redis_noauth": "fixed", "nuclei.exposed-redis": "open",
+                   "nuclei.CVE-2004-0656:banner": "open"}
+
+
+async def test_unchecked_by_all_holds_every_source(app, admin):
+    got = await _redis_rescan(app, admin, {"unchecked_by": {"all": ["10.20.30.121:63"], "sources": []}})
+    assert set(got.values()) == {"open"}
+
+
+async def test_old_scanner_unchecked_list_still_holds_every_source(app, admin):
+    """Сканер 1.1.0 и раньше шлет только список мест: на них не закрывается ничего, как раньше."""
+    got = await _redis_rescan(app, admin, {"unchecked": [REDIS_PLACE]})
+    assert set(got.values()) == {"open"}
+
+
+async def test_unchecked_by_malformed_entries_err_on_the_safe_side(app, admin):
+    """Испорченные правила - весь источник на месте, без понятного источника - все источники места; запись без места
+    и не словарь пропускаются."""
+    got = await _redis_rescan(app, admin, {"unchecked_by": {"sources": [
+        {"source": "nuclei_network", "place": REDIS_PLACE, "rules": "nuclei.CVE-2004-0656"}, 7, {"source": "x"}]}})
+    assert got == {"service.redis_noauth": "fixed", "nuclei.exposed-redis": "open",
+                   "nuclei.CVE-2004-0656:banner": "open"}
+
+
+async def test_unchecked_by_entry_without_source_holds_every_source(app, admin):
+    got = await _redis_rescan(app, admin, {"unchecked_by": {"sources": [{"source": 5, "place": REDIS_PLACE}]}})
+    assert set(got.values()) == {"open"}
+
+
+def test_parse_unchecked_formats():
+    from app.findings import parse_unchecked
+    assert parse_unchecked({}) == ((), ())
+    assert parse_unchecked({"unchecked": ["a:1", "a:1", "", 5]}) == (("a:1",), ())
+    assert parse_unchecked({"unchecked": ["a:1"], "unchecked_by": {"all": ["b:2"], "sources": [
+        {"source": "nuclei", "place": "http://b:80", "rules": ["nuclei.x", "nuclei.x"]},
+        {"source": "nuclei", "place": "http://b:80", "rules": ["nuclei.x", 3]}]}}) == (
+        ("b:2",), (("nuclei", "http://b:80", ("nuclei.x",)), ("nuclei", "http://b:80", ())))
+    # unchecked_by не словарь - старый формат
+    assert parse_unchecked({"unchecked": ["a:1"], "unchecked_by": ["b:2"]}) == (("a:1",), ())
 
 
 # ---------------------------------------------------------------- подтверждение владения

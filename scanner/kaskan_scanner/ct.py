@@ -26,7 +26,6 @@ CAA при выпуске, поэтому это либо выпуск в обх
 """
 
 import asyncio
-import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -36,7 +35,7 @@ import httpx
 from kaskan_scanner import discovery
 from kaskan_scanner.findings import make
 from kaskan_scanner.mail import FAIL, OK, Dns
-from kaskan_scanner.text import clean
+from kaskan_scanner.text import clean, json_loads
 
 SOURCE = "ct"
 CRTSH_URL = "https://crt.sh/"
@@ -127,12 +126,17 @@ async def fetch(host: str) -> list[dict] | None:
                 status, body = await _get(client, host)
         if body is None:
             return None
-        rows = json.loads(body)
-    except (httpx.HTTPError, ValueError, TimeoutError):
+        # ответ до CRTSH_MAX_BYTES: разбор в потоке (не держит цикл событий), глубина вложенности ограничена
+        rows = await asyncio.to_thread(_parse, body)
+    except (httpx.HTTPError, ValueError, RecursionError, TimeoutError):
         return None
     if not isinstance(rows, list):
         return None
     return [r for r in rows[:MAX_ROWS] if isinstance(r, dict)]
+
+
+def _parse(body: bytes):
+    return json_loads(body.decode("utf-8", "replace"))
 
 
 def _in_domain(name: str, host: str) -> bool:

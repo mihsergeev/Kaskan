@@ -115,7 +115,8 @@ export function SearchPalette({ me, sections, onGo, onClose }: {
       ...local,
       ...shown.assets.map((a) => ({
         key: `a:${a.id}`, group: 'assets' as const, title: a.name,
-        sub: [a.target, ...a.tags.map((tag) => `#${tag}`)].join(' · '),
+        // теги приходят с сервера: null у объекта без тегов не должен ронять поиск
+        sub: [a.target, ...(Array.isArray(a.tags) ? a.tags : []).map((tag) => `#${tag}`)].join(' · '),
         // объект на паузе находится всегда: в его карточке паузу и снимают
         badge: <>{a.paused && <span className="pill pill-muted" title={t('Объект на паузе: находки и оповещения не показываются')}>{t('пауза')}</span>}<span className="pill">{t(a.system === 'panel' ? 'Эта панель' : KIND_LABEL[a.kind])}</span></>,
         hash: `/assets/${a.id}`,

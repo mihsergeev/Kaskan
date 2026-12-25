@@ -1179,6 +1179,32 @@ async def test_osv_incremental_keeps_cursor_on_advisory_error(app, tmp_path):
             await sources.osv(ctx(app, http, tmp_path, cursor=cursor, feeds_osv_ecosystems="Debian"))
 
 
+async def test_osv_incremental_drops_removed_advisory(app, tmp_path):
+    """Регрессия: бюллетень из modified_id.csv, которого больше нет в бакете (404), пропускался, и его диапазоны
+    оставались до полной загрузки - то есть навсегда, пока изменений меньше порога полной загрузки."""
+    factory = app.state.session_factory
+    await add_server(factory, "debian", "12", n=32)
+    gone = osv_doc("DEBIAN-CVE-2099-0321", "Debian:12")
+    kept = osv_doc("DEBIAN-CVE-2099-0322", "Debian:12")
+    handler = osv_handler({"Debian": [gone, kept]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        _, cursor = await sources.osv(ctx(app, http, tmp_path, feeds_osv_ecosystems="Debian"))
+    _, advisories, _ = await osv_state(factory)
+    assert {gone["id"], kept["id"]} <= advisories
+    fresh = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+
+    def removed(request: httpx.Request):
+        if request.url.path.endswith("/modified_id.csv"):
+            return httpx.Response(200, text=f"{fresh},{gone['id']}\n2020-01-01T00:00:00Z,OLD\n")
+        return httpx.Response(404)  # и сам бюллетень, и все прочее
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(removed)) as http:
+        await sources.osv(ctx(app, http, tmp_path, cursor=cursor, feeds_osv_ecosystems="Debian"))
+    by_eco, advisories, _ = await osv_state(factory)
+    assert gone["id"] not in advisories and kept["id"] in advisories
+    assert gone["id"] not in by_eco.get("Debian:12", set())
+
+
 def test_parse_cve_record_keeps_platforms():
     """Платформы affected сохраняются (программы Windows против CVE только для других ОС), пустые - без ключа."""
     doc = cve_doc("CVE-2025-22230")

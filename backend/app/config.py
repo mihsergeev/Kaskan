@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # frontend/package.json и package-lock.json, KASKAN_VERSION в .env.example и в CHANGELOG.md,
 # ops/check-consistency.py сверяет все места в CI. Исправления между выпусками - пересборки
 # той же версии: их отличает номер сборки (/api/health, поле build).
-VERSION = "1.0.1"
+VERSION = "1.1.1"
 
 
 class Settings(BaseSettings):
@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # По ним справа налево берется адрес клиента из X-Forwarded-For. Все, что
     # левее, прислал сам клиент. 0 = заголовок не смотреть.
     trusted_proxy_hops: int = 1
+    # Чьему X-Forwarded-For верить: имена и адреса (подсети) своих прокси перед бэкендом через
+    # запятую, плюс loopback. По умолчанию nginx фронтенда - сервис frontend compose (app/clientip.py).
+    trusted_proxies: str = "frontend"
 
     # Публичный адрес панели. По схеме решаем, ставить ли кукам флаг Secure.
     panel_url: str = ""

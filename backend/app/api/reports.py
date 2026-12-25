@@ -29,18 +29,19 @@ def _via(auth) -> str:
     return f" via token {auth.token.name}" if auth.token is not None else ""
 
 
-def _file(body: str, media: str, name: str) -> Response:
+def _file(body: str, media: str, name: str, extra: dict[str, str] | None = None) -> Response:
     return Response(body.encode("utf-8"), media_type=media, headers={
         "Content-Disposition": f'attachment; filename="{name}"',
         "X-Content-Type-Options": "nosniff",
         # отчет нельзя открыть как страницу панели: песочница без скриптов
         "Content-Security-Policy": CSP + "; frame-ancestors 'none'; sandbox",
+        **(extra or {}),
     })
 
 
-async def _assets(db, scope: str, scope_id: int | None):
+async def _assets(db, scope: str, scope_id: int | None, limit: int = reports.MAX_ASSETS + 1):
     try:
-        return await reports.resolve_scope(db, scope, scope_id)
+        return await reports.resolve_scope(db, scope, scope_id, limit)
     except reports.ScopeError as exc:
         code = status.HTTP_404_NOT_FOUND if str(exc) == "not_found" else status.HTTP_400_BAD_REQUEST
         raise errors.fail(str(exc), code) from None
@@ -208,6 +209,8 @@ async def report_preview(_: AuthDep, db: DbDep, scope: Scope = "all", id: int | 
     Одинакова для всех ролей и токенов (видят все объекты), поэтому кэшируется по параметрам и версии
     данных (app/datacache.py): повторный обзор не считает ее заново, любое изменение данных - считает."""
     await _assets(db, scope, id)
+    if scope == "all":
+        id = None  # noqa: A001 - у всей панели id не учитывается: разные id не плодят записи кэша и расчеты
     data = await datacache.cached(db, ("report_preview", scope, id, lang, muted),
                                   lambda: reports.preview(db, scope, id, include_muted=muted, lang=lang))
     return ReportPreviewOut(**data)
@@ -218,14 +221,25 @@ class ExportPreviewOut(BaseModel):
     rows: list[dict]
     total: int
     limited: bool
+    # в области больше объектов, чем входит в выгрузку (reports.EXPORT_MAX_ASSETS): выгружены первые по имени
+    truncated: bool = False
+
+
+async def _export_assets(db, scope: str, scope_id: int | None):
+    """Объекты выгрузки: не отчетный предел MAX_ASSETS (выгрузка молча теряла находки объектов после 500-го),
+    а свой, с явным признаком обрезки."""
+    assets, title = await _assets(db, scope, scope_id, reports.EXPORT_MAX_ASSETS + 1)
+    truncated = len(assets) > reports.EXPORT_MAX_ASSETS
+    return assets[:reports.EXPORT_MAX_ASSETS], title, truncated
 
 
 @router.get("/exports/preview", response_model=ExportPreviewOut)
 async def export_preview(_: AuthDep, db: DbDep, scope: Scope = "all", id: int | None = None, kind: Kind = "all",
                          status_: Status = Query("open", alias="status"), muted: bool = False) -> ExportPreviewOut:
     """Первые строки выгрузки находок (длинные поля обрезаны) и число строк."""
-    assets, _title = await _assets(db, scope, id)
-    return ExportPreviewOut(**await export.preview(db, assets, kind, status_, include_muted=muted))
+    assets, _title, truncated = await _export_assets(db, scope, id)
+    return ExportPreviewOut(**await export.preview(db, assets, kind, status_, include_muted=muted),
+                            truncated=truncated)
 
 
 @router.get("/exports/findings")
@@ -233,16 +247,19 @@ async def export_findings(request: Request, auth: AuthDep, db: DbDep,
                           format: Literal["csv", "json", "sarif"] = "csv", scope: Scope = "all",
                           id: int | None = None, kind: Kind = "all",
                           status_: Status = Query("open", alias="status"), muted: bool = False) -> Response:
-    assets, title = await _assets(db, scope, id)
+    assets, title, truncated = await _export_assets(db, scope, id)
     items = await export.rows(db, assets, kind, status_, include_muted=muted)
     stamp = utcnow().strftime("%Y%m%d-%H%M")
     name = f"kaskan-findings-{scope}{'-' + str(id) if id else ''}-{stamp}"
     await audit.record(db, auth.user.username, "export_findings", f"{scope}:{id or ''}",
-                       f"{format} {kind} {len(items)}{' +muted' if muted else ''}{_via(auth)}", client_ip(request))
+                       f"{format} {kind} {len(items)}{' +muted' if muted else ''}{' truncated' if truncated else ''}"
+                f"{_via(auth)}", client_ip(request))
+    # у CSV и SARIF нет места для meta: обрезка области видна в заголовке ответа
+    extra = {"X-Kaskan-Truncated": "1"} if truncated else None
     if format == "csv":
-        return _file(export.to_csv(items), "text/csv; charset=utf-8", name + ".csv")
+        return _file(export.to_csv(items), "text/csv; charset=utf-8", name + ".csv", extra)
     if format == "json":
         meta = {"scope": scope, "scope_name": title, "kind": kind, "status": status_, "include_muted": muted,
-                "generated_at": utcnow().isoformat()}
-        return _file(export.to_json(items, meta), "application/json", name + ".json")
-    return _file(export.to_sarif(items), "application/sarif+json", name + ".sarif")
+                "generated_at": utcnow().isoformat(), "assets": len(assets), "truncated": truncated}
+        return _file(export.to_json(items, meta), "application/json", name + ".json", extra)
+    return _file(export.to_sarif(items), "application/sarif+json", name + ".sarif", extra)

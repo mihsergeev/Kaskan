@@ -54,7 +54,7 @@ export function FeedsTab({ me }: { me: Me }) {
       <p className="muted small">
         {t('База обновляется в фоне сервисом feeds. Ошибка одного источника не мешает остальным; при ошибке источник повторяется в течение часа.')}
       </p>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {feeds === null ? <p className="muted">{t('Загрузка…')}</p> : (
         <div className="table-wrap">
           <table className="data feeds">

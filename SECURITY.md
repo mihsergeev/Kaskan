@@ -91,12 +91,20 @@ vulnerability" on the repository's Security tab) rather than opening a public is
 - **Client addresses come from your proxies only.** uvicorn does not trust
   `X-Forwarded-For`; the panel takes the client address from the header by the number
   of its own proxies (`KASKAN_TRUSTED_PROXY_HOPS`), so a client cannot pick a new
-  address for every sign-in attempt. Sign-in limits count IPv6 clients per /64.
+  address for every sign-in attempt. The header is accepted only on connections from the
+  frontend's nginx (`KASKAN_TRUSTED_PROXIES`, the `frontend` service by default): the
+  scanner, feeds, matcher and notifier reach the backend directly on their internal
+  networks, and a forged header from them changes neither the audit log nor the sign-in
+  and collector address checks. Sign-in limits count IPv6 clients per /64.
 
 ## Known limitations
 
-- All services share one PostgreSQL role. Separate roles with minimal grants for
-  `feeds`, `matcher` and `notifier` are planned.
+- The backend and migrations connect as `kaskan`, the superuser the PostgreSQL image
+  creates (`POSTGRES_USER`): the backend creates the service roles and reads its own SBOM
+  with `pg_read_file`. `feeds`, `matcher` and `notifier` use their own roles with minimal
+  grants (`backend/app/dbroles.py`). A new installation does not start without their
+  passwords; an installation from before 0.11 without them still runs these services as
+  `kaskan` and shows a warning under Settings, System until the passwords are set.
 - The quick collector install (`curl` of the script from the panel) trusts the
   panel: a compromised panel can serve its own script. Use the verified install
   below for servers where that matters.
@@ -428,7 +436,11 @@ What to do:
 ## Operating notes
 
 - Put the panel behind TLS and an IP allowlist. `compose.caddy.yml` closes the
-  panel to everyone when `KASKAN_ALLOW_IPS` is empty.
+  panel to everyone when `KASKAN_ALLOW_IPS` is empty, and requires `KASKAN_EDGE_TOKEN`:
+  the Caddy network is usually shared with other containers, and the frontend accepts
+  requests and `X-Forwarded-*` there only with the token Caddy adds. The frontend does not
+  start if the backend name with its network (`backend.<project>_app`) does not resolve,
+  instead of falling back to the short name another container may hold.
 - With `compose.caddy.yml` the collector paths (install script, signed builds,
   check-in, enrollment, reports, agent poll) are passed through for every address,
   and the backend runs with `KASKAN_COLLECTOR_IPS=auto`: check-in, enrollment,
@@ -479,6 +491,9 @@ change it:
 - Internal networks are opened only in `/etc/kaskan/egress-allow.conf` (owned by root).
   "Allow internal addresses" in the panel works only for networks opened there. A file
   with wrong ownership or a bad line is ignored and everything internal stays closed.
+  A line such as `scanner 10.20.30.0/24` opens forwarding only: the host itself stays
+  closed even when its address is in that network. Addresses of the host are opened
+  separately, with `scanner-host`, `feeds-host`, `notifier-host` or `backend-host` lines.
 - A unit applies the rules before Docker at boot, and a Docker drop-in applies them again
   after every Docker start. `--check` shows the rules and whether they are in force.
 - Public addresses stay reachable: a compromised scanner or notifier can still talk to

@@ -45,7 +45,7 @@ import { groupPathLabels } from '../../groupPaths'
 import { useI18n } from '../../i18n'
 import { Icon, type IconName } from '../../icons'
 import { INTERVALS, JOB_KIND_LABEL, KIND_LABEL, PROFILE_LABEL, jobKindText, jobOutcomeText, reasonText } from '../../labels'
-import { Progress, ScopePill, StatusPill } from '../../ui'
+import { JobLink, LoadFailed, Progress, ScopePill, StatusPill, tabListKeys } from '../../ui'
 import { FindingModal } from '../findings/FindingModal'
 import { FindingsTable } from '../findings/FindingsPage'
 import { DeepWait, useDeepWindow, waitsForWindow } from '../scans/deepWindow'
@@ -69,7 +69,7 @@ import { connStateView, spanText, timeText } from './collectorState'
 import { PackageVulnsCard } from '../findings/PackageVulns'
 import { AssetShowDialog, ShowBanner, showButtonLabel } from './ShowThreshold'
 import { HelpLink } from '../../help/HelpLink'
-import { ActiveTests, ApproveButton, approvalNeeded } from './ScanApproval'
+import { ActiveTests, ApproveButton, approvalNeeded, VerifyOwnership } from './ScanApproval'
 import { LaterTasks, NoTasks, TaskBrief, TasksTab, type ResultState } from './AssetTasks'
 import { laterFixTasks, topFixTasks } from './fixTaskView'
 import { EmptyState } from '../../illustrations'
@@ -267,7 +267,7 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
     return (
       <section>
         <button className="ghost small-btn" onClick={onBack}>← {t('Объекты')}</button>
-        {error ? <p className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}
+        {error ? <p role="alert" className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}
       </section>
     )
   }
@@ -377,7 +377,7 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
           )}
         </div>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <ShowBanner asset={asset} canEdit={canEdit} onEdit={() => setMuting(true)}
         onShowHidden={() => { setShowHidden(true); go('tasks') }}
         onChanged={(a) => { setAsset(a); bump() }} />
@@ -385,9 +385,9 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
       <StatStrip asset={asset} tasks={tasks} hardening={hardening} exposure={exposure} conns={conns} schedules={schedules}
         agent={need} onConnect={canConnect && ready ? connect : undefined} />
 
-      <nav className="asset-tabs" role="tablist" aria-label={t('Разделы объекта')}>
+      <nav className="asset-tabs" role="tablist" aria-label={t('Разделы объекта')} onKeyDown={tabListKeys}>
         {tabs.map((x) => (
-          <button key={x} type="button" role="tab" aria-selected={current === x}
+          <button key={x} type="button" role="tab" aria-selected={current === x} tabIndex={current === x ? 0 : -1}
             className={current === x ? 'tab tab-active' : 'tab'} onClick={() => go(x)}>
             <Icon name={TAB_ICON[x]} size={17} />
             {t(TAB_LABEL[x])}
@@ -417,7 +417,7 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
                   </button>
                 )}
               </div>
-              {tasksError ? <p className="form-error">{tasksError}</p> : tasks === null ? <p className="muted">{t('Загрузка…')}</p>
+              {tasksError ? <p role="alert" className="form-error">{tasksError}</p> : tasks === null ? <p className="muted">{t('Загрузка…')}</p>
                 : top.length === 0 && later.length > 0 ? (
                   // есть только задачи ниже уровня «к исправлению» (P3 и ниже): не щит «все чисто», а их список
                   <LaterTasks tiers={later} total={tasks.fix_tasks.length}
@@ -472,7 +472,7 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
         {host && !panel && <HostPanel assetId={id} me={me} refresh={refresh} onChanged={bump}
           onOpenSnapshot={state ? () => go('snapshot') : undefined} />}
         {!panel && <SchedulesCard assetId={asset.id} canEdit={canEdit} refresh={refresh} />}
-        {!panel && <ApprovalCard asset={asset} isAdmin={me.role === 'admin'} refresh={refresh}
+        {!panel && <ApprovalCard asset={asset} isAdmin={me.role === 'admin'} canVerify={canEdit} refresh={refresh}
           onChanged={(a) => { setAsset(a); bump() }} />}
         {canEdit && (
           <div className="card">
@@ -860,7 +860,7 @@ function AssetFindings({ assetId, me, refresh, onChanged, hidden, showHidden: sh
         <input type="checkbox" checked={showMuted} onChange={(e) => setShowMuted(e.target.checked)} />
         {t('показать скрытые порогом ({n})', { n: hidden })}
       </label>}
-      {error ? <p className="form-error">{error}</p> : rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (
+      {error ? <LoadFailed error={error} onRetry={load} /> : rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (
         <EmptyState kind="allClear" size="sm" title={t('Открытых находок нет')}
           text={t('Новые находки появятся здесь после следующей проверки.')} />
       ) : (
@@ -872,22 +872,28 @@ function AssetFindings({ assetId, me, refresh, onChanged, hidden, showHidden: sh
 }
 
 /** Вкладка «Настройки»: разрешены ли активные проверки, кто разрешил; админ выдает и снимает разрешение. */
-function ApprovalCard({ asset, isAdmin, refresh, onChanged }: {
+function ApprovalCard({ asset, isAdmin, canVerify, refresh, onChanged }: {
   asset: Asset
   isAdmin: boolean
+  /** подтвердить владение могут оператор и админ */
+  canVerify: boolean
   refresh: number
   onChanged: (a: Asset) => void
 }) {
   const { t, lang } = useI18n()
   const [scope, setScope] = useState<ScopeCheck | null>(null)
+  const [scopeError, setScopeError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let current = true
-    checkScope(asset.id).then((value) => { if (current) setScope(value) }).catch(() => { if (current) setScope(null) })
+    checkScope(asset.id)
+      .then((value) => { if (current) { setScope(value); setScopeError(null) } })
+      .catch((err) => { if (current) { setScope(null); setScopeError(errorText(err, t)) } })
     return () => { current = false }
-  }, [asset.id, asset.target, asset.scan_approved, asset.allow_internal, refresh])
+  }, [asset.id, asset.target, asset.scan_approved, asset.allow_internal, asset.verified_at, refresh, attempt, t])
 
   async function revoke() {
     if (!confirm(t('Снять разрешение на активные проверки {name}? Пассивные проверки продолжатся.', { name: asset.name }))) return
@@ -917,7 +923,8 @@ function ApprovalCard({ asset, isAdmin, refresh, onChanged }: {
           {asset.allow_internal && <> {t('Включая внутреннюю сеть.')}</>}
         </p>
       ) : null}
-      {!scope ? <p className="muted">{t('Загрузка…')}</p> : scope.allowed ? (
+      {!scope ? (scopeError ? <LoadFailed error={scopeError} onRetry={() => setAttempt((n) => n + 1)} />
+        : <p className="muted">{t('Загрузка…')}</p>) : scope.allowed ? (
         <p className="muted small">
           {t('Адреса для проверки сейчас')}: <span className="mono">{scope.ips.slice(0, 12).join(', ')}{scope.ips.length > 12 ? ' …' : ''}</span>
         </p>
@@ -934,6 +941,7 @@ function ApprovalCard({ asset, isAdmin, refresh, onChanged }: {
           <a className="small" href="#/settings/advanced">{t('Ручные правила')}</a>
         </div>
       )}
+      {scope?.verify && <VerifyOwnership asset={asset} verify={scope.verify} canVerify={canVerify} onVerified={onChanged} />}
       <ActiveTests asset={asset} isAdmin={isAdmin} onChanged={onChanged} />
     </div>
   )
@@ -949,11 +957,19 @@ function JobsCard({ assetId, canEdit, isAdmin, refresh, onDone }: {
   const { t, lang } = useI18n()
   const [jobs, setJobs] = useState<Job[] | null>(null)
   const [open, setOpen] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const deepSpan = useDeepWindow()
 
   const load = useCallback(() => {
-    listJobs({ asset_id: assetId, limit: 20 }).then(setJobs).catch(() => {})
-  }, [assetId])
+    listJobs({ asset_id: assetId, limit: 20 })
+      .then((rows) => { setJobs(rows); setError(null) })
+      .catch((err) => setError(errorText(err, t)))
+  }, [assetId, t])
+
+  function cancel(id: number) {
+    setError(null)
+    cancelJob(id).then(load).catch((err) => setError(errorText(err, t)))
+  }
 
   useEffect(load, [load, refresh])
   const active = jobs?.some((j) => j.status === 'queued' || j.status === 'running') ?? false
@@ -971,7 +987,8 @@ function JobsCard({ assetId, canEdit, isAdmin, refresh, onDone }: {
   return (
     <div className="card">
       <h3>{t('История проверок')}</h3>
-      {jobs === null ? <p className="muted">{t('Загрузка…')}</p> : jobs.length === 0 ? (
+      {error && jobs !== null && <p role="alert" className="form-error">{error}</p>}
+      {jobs === null ? (error ? <LoadFailed error={error} onRetry={load} /> : <p className="muted">{t('Загрузка…')}</p>) : jobs.length === 0 ? (
         <p className="muted">{t('Проверок еще не было')}</p>
       ) : (
         <div className="table-wrap">
@@ -982,7 +999,7 @@ function JobsCard({ assetId, canEdit, isAdmin, refresh, onDone }: {
             <tbody>
               {jobs.map((j) => (
                 <tr key={j.id} onClick={() => setOpen(j.id)}>
-                  <td className="mono">{j.id}</td>
+                  <td><JobLink id={j.id} onOpen={setOpen} /></td>
                   <td>{jobKindText(j.kind, j.profile, t)}{j.requested_by === 'scheduler' && <span className="muted small"> · {t('по расписанию')}</span>}</td>
                   <td className="nowrap">
                     <StatusPill status={j.status} />{' '}
@@ -997,7 +1014,7 @@ function JobsCard({ assetId, canEdit, isAdmin, refresh, onDone }: {
                   <td>
                     {canEdit && (j.status === 'queued' || j.status === 'running') && !j.cancel_requested && (
                       <button className="ghost danger small-btn"
-                        onClick={(e) => { e.stopPropagation(); cancelJob(j.id).then(load).catch(() => {}) }}>
+                        onClick={(e) => { e.stopPropagation(); cancel(j.id) }}>
                         {t('Отменить')}
                       </button>
                     )}
@@ -1104,7 +1121,7 @@ function SchedulesCard({ assetId, canEdit, refresh }: { assetId: number; canEdit
           <button className="ghost" onClick={() => act(() => createSchedule(assetId, profile, interval, kind))}>{t('Добавить расписание')}</button>
         </div>
       )}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
     </div>
   )
 }

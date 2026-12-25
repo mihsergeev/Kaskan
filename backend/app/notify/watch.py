@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-from sqlalchemy import Text, any_, cast, func, or_, select, text
+from sqlalchemy import Text, any_, cast, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,7 @@ from app import alerts, threshold
 from app import surface as surface_dns
 from app.alerts import fmt
 from app.alerts import hot as hot_mod
-from app.models import AppSetting, Asset, DomainStatus, Finding, SurfaceName, Vuln, WatchTerm
+from app.models import Alert, AppSetting, Asset, DomainStatus, Finding, SurfaceName, Vuln, WatchTerm
 from app.netpin import pinned_request
 from app.scope import ip_class
 from app.sessions import utcnow
@@ -34,6 +34,11 @@ RADAR_KEY = "radar_cursor"
 HOT_KEY = "hot_alerted"
 SURFACE_KEY = "surface_checked:"  # + id сайта: когда сайт последний раз проверялся
 HOT_KEEP = 500
+# Окно радара перекрывает прошлый проход: first_seen_at и kev_seen_at ставит feeds временем начала своей транзакции
+# (now()), а видно строку после commit - запись из долгой загрузки появлялась с временем раньше курсора и терялась.
+# Повторы в перекрытии отсекают dedup_key (radar:<id>, kev:<id>) за RADAR_DEDUP_HOURS.
+RADAR_OVERLAP = timedelta(hours=12)
+RADAR_DEDUP_HOURS = 24 * 30
 HOT_DEDUP_HOURS = 24 * 180
 FRESH_DAYS = 14
 CRTSH_URL = os.environ.get("KASKAN_CRTSH_URL", "https://crt.sh/")
@@ -92,6 +97,19 @@ async def _set_setting(db: AsyncSession, key: str, value: str) -> None:
 
 
 # ---------------------------------------------------------------- радар
+def like_escape(term: str) -> str:
+    """Слово радара для LIKE ... ESCAPE '\\': «%», «_» и «\\» - обычные символы. Без экранирования слово «ab\\»
+    роняло запрос (22025, шаблон кончается символом экранирования) и вместе с ним весь проход радара."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _sent(prefix: str):
+    """Событие радара про эту CVE уже было (dedup_key prefix:<id>): в перекрытии окна строку не берем повторно,
+    и она не занимает место в пределе выборки."""
+    return ~exists().where(Alert.dedup_key == func.concat(prefix, Vuln.id),
+                           Alert.created_at > func.now() - timedelta(hours=RADAR_DEDUP_HOURS))
+
+
 async def radar(db: AsyncSession, now: datetime | None = None) -> int:
     """Без commit. Первый запуск ставит курсор на «сейчас»: старые CVE не рассылаются."""
     now = now or utcnow()
@@ -100,14 +118,16 @@ async def radar(db: AsyncSession, now: datetime | None = None) -> int:
     if cur is None:
         return 0
     try:
-        since = datetime.fromisoformat(cur)
+        since = datetime.fromisoformat(cur) - RADAR_OVERLAP
     except ValueError:
         return 0
     fresh = now - timedelta(days=FRESH_DAYS)
     made = 0
 
-    kev = (await db.scalars(select(Vuln).where(Vuln.kev.is_(True), Vuln.kev_added >= since - timedelta(days=1),
-                                               Vuln.kev_added >= fresh).limit(100))).all()
+    # KEV - по времени, когда панель увидела запись в каталоге (kev_seen_at), а не по дате каталога (kev_added):
+    # после долгой недоступности cisa.gov записи за это время иначе терялись
+    kev = (await db.scalars(select(Vuln).where(Vuln.kev.is_(True), Vuln.kev_seen_at > since, _sent("kev:"))
+                            .order_by(Vuln.kev_seen_at.desc()).limit(100))).all()
     for v in kev:
         # объекты, где находка скрыта порогом показа или паузой, не считаются
         on_assets = await db.scalar(select(func.count(func.distinct(Finding.asset_id))).where(
@@ -120,16 +140,17 @@ async def radar(db: AsyncSession, now: datetime | None = None) -> int:
                               facts_ru=[name, f"есть на объектах: {on_assets}" if on_assets else ""],
                               facts_en=[name, f"present on assets: {on_assets}" if on_assets else ""],
                               details={"cve": v.id, "assets": on_assets}, link=f"#/vulns/{v.id}",
-                              dedup_key=f"kev:{v.id}", dedup_hours=24 * 30)
+                              dedup_key=f"kev:{v.id}", dedup_hours=RADAR_DEDUP_HOURS)
         made += a is not None
 
     terms = [t for t in (await db.scalars(select(WatchTerm.term))).all() if t.strip()]
     for term in terms:
-        like = f"%{term.strip()}%"
+        pat = like_escape(term.strip())
+        like = f"%{pat}%"
         rows = (await db.scalars(select(Vuln).where(
-            Vuln.first_seen_at > since, Vuln.published >= fresh,
-            or_(Vuln.id.ilike(term.strip()), Vuln.title.ilike(like), Vuln.description.ilike(like),
-                cast(Vuln.affected, Text).ilike(like)),
+            Vuln.first_seen_at > since, Vuln.published >= fresh, Vuln.state != "REJECTED", _sent("radar:"),
+            or_(Vuln.id.ilike(pat, escape="\\"), Vuln.title.ilike(like, escape="\\"),
+                Vuln.description.ilike(like, escape="\\"), cast(Vuln.affected, Text).ilike(like, escape="\\")),
         ).order_by(Vuln.cvss_score.desc().nulls_last()).limit(30))).all()
         for v in rows:
             score = f"CVSS {v.cvss_score}" if v.cvss_score is not None else "CVSS -"
@@ -139,7 +160,7 @@ async def radar(db: AsyncSession, now: datetime | None = None) -> int:
                                   f"Радар CVE: {v.id}, {score}", f"CVE radar: {v.id}, {score}",
                                   facts_ru=[text, f'по слову "{word}"'], facts_en=[text, f'term "{word}"'],
                                   details={"cve": v.id, "term": term}, link=f"#/vulns/{v.id}",
-                                  dedup_key=f"radar:{v.id}", dedup_hours=24 * 30)
+                                  dedup_key=f"radar:{v.id}", dedup_hours=RADAR_DEDUP_HOURS)
             made += a is not None
     return made
 

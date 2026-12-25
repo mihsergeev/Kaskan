@@ -6,6 +6,7 @@
 
 import json
 import re
+from pathlib import Path
 
 from kaskan_scanner import crawl, tools
 from kaskan_scanner.guard import Guard
@@ -36,6 +37,45 @@ def test_extract_same_origin_and_safe():
     assert "/about" in follow and skipped == 1                  # logout посчитан пропущенным
 
 
+CHANGING = ["/cart/add/15", "/vote/up/7", "/order/cancel", "/subscribe/confirm/abc", "/catalog/?action=ADD2BASKET&id=1",
+            "/x?delete=5", "/x?op=del", "/x?id=1&op=Del", "/item?id=3&do=buy", "/api/v1/payments", "/a%2Fdelete",
+            "/news/like/12", "/user/7/follow", "/wishlist/add?id=4", "/logout?sid=9"]
+READING = ["/search?q=shoes&page=2", "/news/2024/model?id=7", "/address?city=x", "/shop/api/cart",
+           "/catalog?sort=added", "/item?id=5&ref=a", "/"]
+
+
+def test_one_filter_for_changing_links():
+    """Один фильтр изменяющих ссылок (регрессия ревью): crawl, wayback, jsapi и граница фаззера nuclei -cos.
+    Ссылки вида /cart/add/15 и ?action=ADD2BASKET раньше шли и в обход, и в DAST."""
+    origin = "http://192.0.2.10:80"
+    page = "".join(f'<a href="{p}">x</a>' for p in CHANGING + READING)
+    targets, follow, skipped = crawl.extract(page, origin + "/", origin)
+    reached = {t.split(origin)[1] for t in targets} | follow
+    assert skipped == len(CHANGING) and not reached & set(CHANGING)
+    assert reached == set(READING)
+    # GET-форма с полем-действием
+    form = '<form action="/basket" method="get"><input name="delete"></form>'
+    assert crawl.extract(form, origin + "/", origin)[0] == set()
+    # тот же фильтр для nuclei: Go RE2 без lookaround, совпадение только после имени хоста
+    go = tools.DAST_OUT_OF_SCOPE
+    assert go == crawl.go_pattern() and "(?=" not in go and "(?!" not in go and "(?<" not in go
+    cos = re.compile(go)
+    assert all(cos.search(origin + p) for p in CHANGING)
+    assert not any(cos.search(origin + p) for p in READING)
+    for host in ("http://pay.example.invalid/catalog?page=2", "https://logout.sync.example.invalid/",
+                 "http://shop-add.example.invalid:8080/x"):
+        assert not cos.search(host) and not crawl.changes(host)
+
+
+def test_wayback_and_jsapi_use_the_same_filter():
+    from kaskan_scanner import jsapi, wayback
+    assert wayback.ACTION is crawl.ACTION
+    hosts = {"www.example.invalid", "192.0.2.10"}
+    assert jsapi.api_path("/api/cart/add/15", hosts, 443, True) is None
+    assert jsapi.api_path("/api/v1/news/7/like", hosts, 443, True) is None
+    assert jsapi.api_path("/api/v1/news", hosts, 443, True) == "/api/v1/news"
+
+
 def test_endpoint_key_dedups_by_param_names():
     k1 = crawl.endpoint_key("http://192.0.2.10/search?q=1")
     k2 = crawl.endpoint_key("http://192.0.2.10/search?q=2")
@@ -46,7 +86,7 @@ def test_endpoint_key_dedups_by_param_names():
 async def test_crawl_collects_params_and_stays_bounded(monkeypatch):
     pages = {"/": PAGE_INDEX, "/about": PAGE_ABOUT}
 
-    async def fake_get(guard, ip, port, path, host, tls, server_name=None):
+    async def fake_get(guard, ip, port, path, host, tls, server_name=None, limit=0):
         body = pages.get(path.split("?")[0], "")
         return (200, {"content-type": "text/html"}, body) if body else (404, {"content-type": "text/html"}, "")
 
@@ -64,7 +104,6 @@ async def test_crawl_collects_params_and_stays_bounded(monkeypatch):
 
 
 def test_nuclei_dast_args_are_scoped_and_safe():
-    from pathlib import Path
     args = tools.nuclei_dast_args(Path("/t/targets"), Path("/t/out"), "example.invalid",
                                   Path("/opt/nuclei-templates"), "http://192.0.2.10:80")
     joined = " ".join(args)
@@ -79,7 +118,6 @@ def test_nuclei_dast_args_are_scoped_and_safe():
 
 
 def test_nuclei_dast_args_oast_off_by_default():
-    from pathlib import Path
     # без своей службы interactsh: -ni, флагов self-hosted нет, слепые проверки выключены
     for oast in (None, {}, {"server": "oast.example.invalid"}, {"token": "tok"}, {"server": "", "token": "x"}):
         args = tools.nuclei_dast_args(Path("/t/targets"), Path("/t/out"), None,
@@ -89,7 +127,6 @@ def test_nuclei_dast_args_oast_off_by_default():
 
 
 def test_nuclei_dast_args_oast_enables_blind_checks():
-    from pathlib import Path
     oast = {"server": "https://oast.example.invalid", "token": "synthetic-oast-token-0001"}
     assert tools.oast_enabled(oast)
     args = tools.nuclei_dast_args(Path("/t/targets"), Path("/t/out"), "example.invalid",
@@ -118,8 +155,33 @@ def test_parse_nuclei_dast_source():
 
 
 async def test_nuclei_dast_empty_targets():
-    from pathlib import Path
     assert await tools.nuclei_dast([], Path("/t"), "h", "http://192.0.2.10:80", 10) == []
+
+
+async def test_nuclei_dast_drops_changing_targets(tmp_path, monkeypatch):
+    """nuclei не отсекает адреса списка -l по -cos: изменяющие адреса убирает сам nuclei_dast, из какого бы
+    этапа они ни пришли; если остались только они - nuclei не запускается."""
+    calls = []
+
+    async def fake_run(argv, limit_s, cwd, env=None):
+        calls.append(Path(argv[argv.index("-l") + 1]).read_text().split())
+        Path(argv[argv.index("-o") + 1]).write_text("")
+        return 0, ""
+
+    async def no_warm(_tpl):
+        return None
+
+    monkeypatch.setattr(tools, "run", fake_run)
+    monkeypatch.setattr(tools, "warm", no_warm)
+    monkeypatch.setattr(tools, "templates", lambda: (tmp_path, "builtin"))
+    monkeypatch.setattr(tools, "exclude_ids", lambda tpl, extra=(): [])
+    origin = "http://192.0.2.10:80"
+    assert await tools.nuclei_dast([origin + "/cart/add/15?id=1", origin + "/x?op=del"], tmp_path, None, origin,
+                                   10) == []
+    assert calls == []
+    await tools.nuclei_dast([origin + "/search?q=1", origin + "/catalog/?action=ADD2BASKET&id=5"], tmp_path, None,
+                            origin, 10)
+    assert calls == [[origin + "/search?q=1"]]
 
 
 def test_stable_location_drops_payload_values():

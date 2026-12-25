@@ -201,3 +201,35 @@ func TestUpdateWaitsForSharedLock(t *testing.T) {
 		t.Fatalf("%s %v", msg, err)
 	}
 }
+
+// Регрессия: замок обновления не открылся (на его месте ссылка, каталог только для чтения) - раньше
+// проверка шла без замка, параллельно с установщиком или другой проверкой. Теперь это ошибка, бинарник не
+// трогается. Замок сбора в той же ситуации по-прежнему пропускается с предупреждением: сбор не ломается.
+func TestUpdateRefusesWithoutLock(t *testing.T) {
+	key := testKey("release")
+	u, panel, svc := newTestUpdater(t, "0.12.0", key)
+	panel.set(makeRelease(key, "0.13.0", "2026-11-24T10:00:00Z", "", fakeBinary("0.13.0"), nil))
+	conf := writeConfAt(t, t.TempDir(), "agent.conf", probeConf(u.base.String(), true), 0o600)
+	mk := func(string) (*updater, error) { return u, nil }
+	if err := os.MkdirAll(u.stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(u.stateDir, "update.lock")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updateCommand(context.Background(), []string{conf}, "", true, mk); !errors.Is(err, errLockUnavailable) {
+		t.Fatalf("update without its lock: %v", err)
+	}
+	if panel.seen() != "" || readFile(t, u.bin()) != string(fakeBinary("0.12.0")) || svc.restarts != 0 {
+		t.Fatalf("touched without the lock: %s", panel.seen())
+	}
+	if _, err := acquireLockCtx(context.Background(), lock, 0); !errors.Is(err, errLockUnavailable) {
+		t.Fatalf("strict lock through a symlink: %v", err)
+	}
+	release, err := acquireCollectLock(lock, 0)
+	if err != nil {
+		t.Fatalf("collect lock must not break collection: %v", err)
+	}
+	release()
+}

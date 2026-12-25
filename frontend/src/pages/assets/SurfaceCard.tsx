@@ -3,6 +3,7 @@ import {
   ApiError, assetSurface, surfaceAdd, surfaceResolve,
   type Me, type Surface, type SurfaceAddResult, type SurfaceDns, type SurfaceName,
 } from '../../api'
+import { useElevation } from '../../elevation'
 import { ERROR_TEXT, errorText } from '../../errors'
 import { fmtDate } from '../../format'
 import { useI18n } from '../../i18n'
@@ -288,6 +289,8 @@ function SurfaceAddDialog({ assetId, names, onClose, onDone }: {
   onDone: () => void
 }) {
   const { t } = useI18n()
+  // объекты из поверхности одобрены сразу: бэкенд просит подтвердить пароль
+  const { run } = useElevation()
   const [scan, setScan] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -298,7 +301,7 @@ function SurfaceAddDialog({ assetId, names, onClose, onDone }: {
     setBusy(true)
     setError(null)
     try {
-      const r = await surfaceAdd(assetId, names, scan)
+      const r = await run(() => surfaceAdd(assetId, names, scan))
       setResult(r)
       onDone()
     } catch (err) {

@@ -29,10 +29,10 @@ from importlib import resources
 from app.collector import dist as dist_mod
 from app.k8s import API_ROLE, READ_RULES, role_yaml
 
-# alpine/openssl 3.5.9 (Alpine 3.24.4, OpenSSL 3.5.9, busybox wget с ssl_client); дайджест индекса
+# alpine/openssl 3.5.10 (Alpine 3.25.1, OpenSSL 3.5.10, busybox wget с ssl_client); дайджест индекса
 # с amd64 и arm64. Меняется только вместе с проверкой нового образа (sh, wget, openssl, sha256sum, gzip).
-BOOT_IMAGE = ("docker.io/alpine/openssl:3.5.9"
-              "@sha256:9698e7956c08e713265da24c4587205beba3eaa6af2b319d73575d30a6ff033e")
+BOOT_IMAGE = ("docker.io/alpine/openssl:3.5.10"
+              "@sha256:72ac6c059a033219aa3360ed623af5f77e875f03e8ed652c6a122b40c940e272")
 NAMESPACE = "kaskan"
 NAME = "kaskan-agent"
 ROLE = "kaskan-agent-readonly"

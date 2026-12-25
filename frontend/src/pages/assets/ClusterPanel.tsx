@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import {
   clusterCollect,
   clusterState,
@@ -33,6 +33,7 @@ import { Modal } from '../../Modal'
 import { applyFileCommand, checkCommands, manifestFileName, wantsPushDialog } from './clusterPush'
 import { AgentUpdateLines, ConnStateLine, CopyBox, IpDenied, intervalText } from './HostPanel'
 import { isFinalError, pollVisible } from '../../poll'
+import { tabListKeys } from '../../ui'
 
 const PLATFORM_NS = ['kube-system', 'kube-public', 'kube-node-lease']
 const CONN_CLASS: Record<string, string> = {
@@ -135,7 +136,7 @@ export function ClusterPanel({ assetId, assetName, me, refresh, onChanged }: {
         <p className="muted small">
           {t('Помощник в кластере сам читает API только на чтение и отправляет снимок в панель: внутрь кластера ничего открывать не нужно. Если панели можно ходить в API кластера, она может читать его сама по токену учетки только на чтение. Секреты и ConfigMap не читаются ни в одном способе.')}
         </p>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         {conns === null || access === null ? <p className="muted">{t('Загрузка…')}</p> : (
           <div className="conn-list">
             {helpers.map((c) => (
@@ -275,9 +276,9 @@ function ConnectCluster({ assetId, assetName, info, access, start, onClose, onAc
   const ways: ['push' | 'api', string][] = [['push', 'Помощник в кластере (рекомендуется)'], ['api', 'Панель ходит в API (токен и CA)']]
   return (
     <Modal title={t('Подключить кластер')} onClose={onClose} wide>
-      <div className="segmented" role="tablist" aria-label={t('Способ подключения')}>
+      <div className="segmented" role="tablist" aria-label={t('Способ подключения')} onKeyDown={tabListKeys}>
         {ways.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={way === id} className={way === id ? 'seg seg-active' : 'seg'}
+          <button key={id} type="button" role="tab" aria-selected={way === id} tabIndex={way === id ? 0 : -1} className={way === id ? 'seg seg-active' : 'seg'}
             onClick={() => setWay(id)}>{t(label)}</button>
         ))}
       </div>
@@ -337,7 +338,7 @@ function PushSetup({ assetId, assetName, info, onClose }: {
         </select>
       </label>
       {info && !info.available && <p className="form-error small">{t('Нет подписанных сборок коллектора: помощнику нечего запускать.')}</p>}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <div className="actions">
         <button className="ghost" onClick={onClose}>{t('Отмена')}</button>
         <button onClick={create} disabled={busy || (info !== null && !info.available)}>{t('Получить манифест')}</button>
@@ -472,7 +473,7 @@ function ApiAccessForm({ assetId, current, onClose, onSaved }: {
         </select>
       </label>
       <p className="muted small">{t('Токен хранится в базе панели и уходит только сканеру в задаче сбора; в интерфейсе и журнале виден лишь его отпечаток.')}</p>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <div className="actions">
         <button className="ghost" onClick={onClose}>{t('Отмена')}</button>
         <button onClick={save} disabled={busy || token.trim().length < 20}>{t('Сохранить')}</button>
@@ -527,6 +528,7 @@ type ClusterTab = 'pods' | 'rbac' | 'nodes'
 function ClusterSnapshot({ state }: { state: ClusterState }) {
   const { t, lang } = useI18n()
   const [tab, setTab] = useState<ClusterTab>('pods')
+  const panelId = useId()
   const r = state.report
   const tabs: [ClusterTab, string][] = [['pods', 'Поды'], ['rbac', 'RBAC'], ['nodes', 'Узлы']]
   return (
@@ -544,14 +546,15 @@ function ClusterSnapshot({ state }: { state: ClusterState }) {
           <ul>{r.errors.map((e) => <li key={e} className="mono">{e}</li>)}</ul>
         </details>
       )}
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" aria-label={t('Разделы снимка')} onKeyDown={tabListKeys}>
         {tabs.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id}
+          <button key={id} role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} aria-controls={panelId}
             className={tab === id ? 'tab tab-active' : 'tab'} onClick={() => setTab(id)}>
             {t(label)}
           </button>
         ))}
       </div>
+      <div id={panelId} role="tabpanel" aria-label={t(tabs.find(([id]) => id === tab)?.[1] ?? '')}>
       {tab === 'pods' && <Pods report={r} />}
       {tab === 'rbac' && <Rbac report={r} />}
       {tab === 'nodes' && (
@@ -571,6 +574,7 @@ function ClusterSnapshot({ state }: { state: ClusterState }) {
           </table>
         </div>
       )}
+      </div>
     </div>
   )
 }

@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -234,4 +236,16 @@ func filterAddresses(ips []net.IP) []string {
 		}
 	}
 	return out
+}
+
+// errLockUnavailable - файл замка не открылся или замок не поддерживается (не «занят»: это errCollectBusy)
+var errLockUnavailable = errors.New("lock file is unavailable")
+
+var noLockWarned sync.Map
+
+// warnNoLock - сбор идет без замка (acquireCollectLockCtx): предупреждение в журнал, раз на путь за процесс
+func warnNoLock(path string, err error) {
+	if _, dup := noLockWarned.LoadOrStore(path, true); !dup {
+		log.Printf("collect lock %s is unavailable, running without it: %v", path, err)
+	}
 }

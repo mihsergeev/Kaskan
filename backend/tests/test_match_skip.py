@@ -345,6 +345,9 @@ async def test_new_kev_reprioritizes_in_one_tick(app, admin, factory, monkeypatc
                "kev_ransomware": False, "kev_name": "Other"}
     async with factory() as db:
         await store.set_kev(db, [kev_row])
+        # в каталоге давно: панель увидела запись раньше прошлого прохода радара
+        await db.execute(update(Vuln).where(Vuln.id == "CVE-2099-9999")
+                         .values(kev_seen_at=now - timedelta(days=2)))
         await db.commit()
     assert await service.tick(factory) == 1  # каталог KEV изменился: прогон без движков
     async with factory() as db:
@@ -363,8 +366,11 @@ async def test_new_kev_reprioritizes_in_one_tick(app, admin, factory, monkeypatc
     req = next(f for f in (await admin.get("/api/findings?source=pkg")).json() if f["rule_id"] == "CVE-2099-2002")
     assert req["priority"] == "P1" and req["due_at"]
     async with factory() as db:
-        assert await watch.radar(db, now + timedelta(minutes=10)) == 1
-        alert = (await db.scalars(select(Alert).where(Alert.kind == "kev_added"))).one()
+        # другие тесты в той же базе могли оставить свежие записи KEV: считаются только свои
+        await watch.radar(db, now + timedelta(minutes=10))
+        assert not await db.scalar(select(Alert.id).where(Alert.dedup_key == "kev:CVE-2099-9999"))
+        alert = (await db.scalars(select(Alert).where(Alert.kind == "kev_added",
+                                                      Alert.dedup_key == "kev:CVE-2099-2002"))).one()
         assert alert.details["cve"] == "CVE-2099-2002" and alert.details["assets"] == 1
         assert alert.severity == "critical"
         await db.commit()

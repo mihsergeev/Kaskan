@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, errors, ratelimit, secretbox, sessions, tokens, totp
+from app import audit, devicemark, errors, ratelimit, secretbox, sessions, tokens, totp
 from app.clientip import client_ip
 from app.deps import AuthDep, DbDep, ElevatedDep
 from app.models import Session, User
@@ -40,15 +40,18 @@ def _tag(username: str) -> str:
     return username.strip().lower()[:64]
 
 
-def _attempt(*pairs: tuple[str, str]) -> list[bool]:
+def _attempt(*pairs: tuple[str, str], trusted: str = "") -> list[bool]:
     """Проверка блокировки и учет попытки одним шагом, без await между ними, по всем ключам
     сразу (ключ и тег попытки). Учитывать попытку после argon2 нельзя: пачка параллельных
     запросов проходила проверку блокировки раньше, чем первый записывал неудачу, и перебор
     получал столько попыток, сколько запросов в пачке. Не неудача потом снимается (forgive),
     удача снимает только попытки с тем же тегом (forgive_tag): чужие неудачи по ключу остаются.
-    Для каждого ключа - True, если эта попытка включила блокировку."""
+    Для каждого ключа - True, если эта попытка включила блокировку. trusted - ключ, блок которого
+    не применяется (блок по учетке для браузера с меткой этой учетки, app/devicemark.py): попытка
+    по нему все равно учитывается."""
     for key, _ in pairs:
-        _check_lock(key)
+        if key != trusted:
+            _check_lock(key)
     return [ratelimit.record_failure(key, tag) for key, tag in pairs]
 
 
@@ -120,14 +123,18 @@ def _me(auth: Auth) -> MeOut:
 async def login(body: LoginIn, request: Request, response: Response, db: DbDep) -> MeOut:
     ip = client_ip(request)
     key, ukey, tag = f"login:{ip}", _user_key(body.username), _tag(body.username)
+    user = await db.scalar(select(User).where(User.username == body.username))
+    # чужой перебор с разных адресов блокирует учетку, но не браузер, из которого она уже входила:
+    # тому остается только лимит по адресу
+    trusted = ukey if (user is not None and ratelimit.is_locked(ukey)
+                       and devicemark.trusted(request, user.id, user.credentials_version)) else ""
     for k in (key, ukey):
-        if ratelimit.is_locked(k):
+        if k != trusted and ratelimit.is_locked(k):
             if ratelimit.notice_due(k):
                 await audit.record(db, body.username, "login_blocked", detail="account" if k == ukey else "", ip=ip)
             raise errors.fail(errors.RATE_LIMITED, status.HTTP_429_TOO_MANY_REQUESTS)
-    locked = _attempt((key, tag), (ukey, ip))
+    locked = _attempt((key, tag), (ukey, ip), trusted=trusted)
 
-    user = await db.scalar(select(User).where(User.username == body.username))
     # Хэш проверяем всегда, в том числе фиктивный: время ответа не должно
     # выдавать, существует ли логин.
     password_ok = await averify_password(body.password, user.password_hash if user else DUMMY_HASH)
@@ -159,6 +166,7 @@ async def login(body: LoginIn, request: Request, response: Response, db: DbDep) 
     ratelimit.forgive_tag(key, tag)
     ratelimit.forgive_tag(ukey, ip)
     sessions.set_cookie(request, response, token)
+    devicemark.set_cookie(request, response, user.id, user.credentials_version)
     await audit.record(db, user.username, "login_ok", ip=ip)
     await db.refresh(user)
     out = MeOut.model_validate(user)
@@ -192,7 +200,8 @@ async def elevate(body: ElevateIn, request: Request, auth: AuthDep, db: DbDep) -
     ip = client_ip(request)
     user = auth.user
     key, ukey, tag = f"elevate:{ip}", _user_key(user.username), _tag(user.username)
-    locked = _attempt((key, tag), (ukey, ip))
+    trusted = ukey if devicemark.trusted(request, user.id, user.credentials_version) else ""
+    locked = _attempt((key, tag), (ukey, ip), trusted=trusted)
     if not await averify_password(body.password, user.password_hash):
         await audit.record(db, user.username, "elevate_fail", ip=ip)
         await _lockouts(db, user.username, ip, [key, ukey], locked)

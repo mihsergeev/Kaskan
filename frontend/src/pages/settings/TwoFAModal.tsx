@@ -63,7 +63,7 @@ export function TwoFAModal({ onClose, onDone }: { onClose: () => void; onDone: (
             <input inputMode="numeric" autoComplete="one-time-code" placeholder="123456" value={code}
               onChange={(e) => setCode(e.target.value)} autoFocus required />
           </label>
-          {error && <p className="form-error">{error}</p>}
+          {error && <p role="alert" className="form-error">{error}</p>}
           <div className="actions">
             <button type="button" className="ghost" onClick={onClose}>{t('Отмена')}</button>
             <button type="submit" disabled={busy}>{t('Включить 2FA')}</button>
@@ -71,7 +71,7 @@ export function TwoFAModal({ onClose, onDone }: { onClose: () => void; onDone: (
         </form>
       ) : (
         <>
-          {error ? <p className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}
+          {error ? <p role="alert" className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}
           <div className="actions">
             <button type="button" className="ghost" onClick={onClose}>{t('Закрыть')}</button>
           </div>

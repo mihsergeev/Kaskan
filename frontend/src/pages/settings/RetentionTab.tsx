@@ -46,7 +46,7 @@ export function RetentionTab() {
   }, [t])
 
   if (!data) {
-    return <div className="card">{error ? <p className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}</div>
+    return <div className="card">{error ? <p role="alert" className="form-error">{error}</p> : <p className="muted">{t('Загрузка…')}</p>}</div>
   }
 
   const changed = data.categories.filter((c) => draft[c.key] !== undefined && draft[c.key] !== c.days)
@@ -127,7 +127,7 @@ export function RetentionTab() {
           {t('* - срок по умолчанию.')}{' '}
           {t('Место - размер таблицы вместе с индексами; у исправленных находок - их доля в таблице находок. После чистки база не уменьшается сразу: освободившееся место занимают новые записи.')}
         </p>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         <div className="actions">
           {saved && <span className="muted small">{t('Сроки сохранены')}</span>}
           <button type="button" disabled={busy || changed.length === 0} onClick={() => void save()}>

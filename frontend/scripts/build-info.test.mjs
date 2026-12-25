@@ -1,4 +1,5 @@
-// Tests for build ids (src/buildInfo.ts, scripts/build-id.ts) and API shape guards (src/apiShape.ts).
+// Tests for build ids (src/buildInfo.ts, scripts/build-id.ts), API shape guards (src/apiShape.ts) and API error
+// texts (src/errorCodes.ts).
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { list, lookup, shapeAsset, shapeExposure, shapeTasks, shapeUpdates } from '../src/apiShape.ts'
 import { BUILD, isStale, parseBuild, shortBuild, shouldAutoReload } from '../src/buildInfo.ts'
+import { apiErrorText, ERROR_TEXT } from '../src/errorCodes.ts'
 import { buildId } from './build-id.ts'
 
 test('outside a Vite build the tab has no build id', () => {
@@ -85,4 +87,40 @@ test('an unknown code from the API falls back instead of breaking destructuring'
   assert.deepEqual(lookup(VERDICT, 'extra', VERDICT.unusual), ['extra', 'danger'])
   assert.deepEqual(lookup(VERDICT, 'constructor', VERDICT.unusual), VERDICT.unusual)
   assert.deepEqual(lookup(VERDICT, undefined, VERDICT.unusual), VERDICT.unusual)
+})
+
+// t() as in the interface: Russian text with {params} filled in
+const tr = (s, p) => s.replace(/\{(\w+)\}/g, (_, k) => (p && k in p ? String(p[k]) : `{${k}}`))
+const REASONS = { too_many_channels: 'Каналов не больше 20.', private_use_scope: 'Адрес во внутренней сети.' }
+
+test('error codes the backend sends have their own text', () => {
+  // review 25.12.2026: these reached the user raw
+  for (const code of ['note_required', 'bad_date', 'verify_failed', 'scanner_disabled', 'bad_name', 'bad_sections', 'bad_sources']) {
+    assert.ok(ERROR_TEXT[code], code)
+    assert.equal(apiErrorText(400, code, '', tr, {}), ERROR_TEXT[code])
+  }
+})
+
+test('a code known only as a reason text is shown by that text, a reason is appended', () => {
+  assert.equal(apiErrorText(400, 'too_many_channels', '', tr, REASONS), 'Каналов не больше 20.')
+  assert.equal(apiErrorText(400, 'verify_failed', 'private_use_scope', tr, REASONS),
+    'Владение не подтверждено. Адрес во внутренней сети.')
+  // a known text ending with a dot does not get a double one
+  assert.equal(apiErrorText(409, 'not_waiting', 'x', tr, {}), 'Задача не ждет окна глубокого скана. x')
+})
+
+test('a body too large for the proxy and 5xx without a code get a general text', () => {
+  assert.equal(apiErrorText(413, 'http_413', '', tr, {}), ERROR_TEXT.http_413)
+  assert.match(apiErrorText(502, 'http_502', '', tr, {}), /временно недоступен.*\(http_502\)/)
+  assert.match(apiErrorText(500, 'http_500', '', tr, {}), /\(http_500\)$/)
+  // 503 with its own code keeps its text
+  assert.equal(apiErrorText(503, 'collector_unavailable', '', tr, {}), ERROR_TEXT.collector_unavailable)
+})
+
+test('an unknown code is a readable sentence with the code in brackets', () => {
+  assert.equal(apiErrorText(400, 'brand_new_code', '', tr, {}), 'Не удалось выполнить действие (brand_new_code)')
+  assert.equal(apiErrorText(404, 'http_404', '', tr, {}), 'Не удалось выполнить действие (http_404)')
+  assert.equal(apiErrorText(400, 'brand_new_code', 'why', tr, {}), 'Не удалось выполнить действие (brand_new_code). why')
+  // prototype keys are not texts
+  assert.equal(apiErrorText(400, 'constructor', '', tr, {}), 'Не удалось выполнить действие (constructor)')
 })

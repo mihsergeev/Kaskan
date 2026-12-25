@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import {
   assetUpdates,
   findingSummary,
@@ -14,7 +14,7 @@ import { fmtDate } from '../../format'
 import { latestOnly } from '../../latest'
 import { useI18n } from '../../i18n'
 import { ENGINE_LABEL, FINDING_STATUS_LABEL, PRIORITIES, PRIORITY_CLASS, PRIORITY_HINT, PRIORITY_LABEL } from '../../labels'
-import { MutedPill } from '../../ui'
+import { MutedPill, tabListKeys } from '../../ui'
 import { EmptyState } from '../../illustrations'
 import { FindingModal } from './FindingModal'
 import { WhereList } from './PlaceView'
@@ -163,7 +163,7 @@ export function PackageVulnList({ me, assetId, refresh = 0, initialPrio = '', in
           {t('не затронуто: {n}', { n: vexCount ?? 0 })}
         </label>}
       </div>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (q.trim() || prio || review || overdue || vex ? (
         <EmptyState kind="notFound" size="sm" title={t('Ничего не найдено')}
           text={t('Под условия не попала ни одна уязвимость. Измените поиск, приоритет или флажки.')} />
@@ -213,6 +213,7 @@ export function PackageVulnsCard({ assetId, me, refresh, onData, connected, onCo
 }) {
   const { t, lang } = useI18n()
   const [tab, setTab] = useState<Tab>('updates')
+  const panelId = useId()
   const [data, setData] = useState<Updates | null>(null)
   const [summary, setSummary] = useState<FindingSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -269,15 +270,17 @@ export function PackageVulnsCard({ assetId, me, refresh, onData, connected, onCo
           {(m.image_dropped ?? 0) > 0 && <> {t('Образы контейнеров: не сохранено {n}, предел {limit}.', { n: m.image_dropped ?? 0, limit: m.image_limit ?? 0 })}</>}
         </p>
       )}
-      {error && <p className="form-error">{error}</p>}
-      <div className="tabs" role="tablist">
+      {error && <p role="alert" className="form-error">{error}</p>}
+      <div className="tabs" role="tablist" aria-label={t('Уязвимости пакетов')} onKeyDown={tabListKeys}>
         {([['updates', 'Что обновить'], ['all', 'Все уязвимости']] as [Tab, string][]).map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'tab tab-active' : 'tab'}
-            onClick={() => setTab(id)}>{t(label)}</button>
+          <button key={id} role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} aria-controls={panelId}
+            className={tab === id ? 'tab tab-active' : 'tab'} onClick={() => setTab(id)}>{t(label)}</button>
         ))}
       </div>
-      {tab === 'updates' && data && <UpdatesTable data={data} connected={connected} onConnect={onConnect} />}
-      {tab === 'all' && <PackageVulnList me={me} assetId={assetId} refresh={refresh} vexCount={summary?.not_affected} />}
+      <div id={panelId} role="tabpanel" aria-label={t(tab === 'updates' ? 'Что обновить' : 'Все уязвимости')}>
+        {tab === 'updates' && data && <UpdatesTable data={data} connected={connected} onConnect={onConnect} />}
+        {tab === 'all' && <PackageVulnList me={me} assetId={assetId} refresh={refresh} vexCount={summary?.not_affected} />}
+      </div>
     </div>
   )
 }

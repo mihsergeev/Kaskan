@@ -499,6 +499,8 @@ class Vuln(Base):
     nvd_status: Mapped[str] = mapped_column(String(32), default="")
     kev: Mapped[bool] = mapped_column(Boolean, default=False)
     kev_added: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # когда панель увидела CVE в KEV (переход kev False -> True, feeds.store.set_kev): по нему идет радар KEV
+    kev_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     kev_due: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     kev_ransomware: Mapped[bool] = mapped_column(Boolean, default=False)
     kev_name: Mapped[str] = mapped_column(String(300), default="")
@@ -1080,6 +1082,8 @@ class CiCheck(Base):
     sbom: Mapped[bytes | None] = mapped_column(LargeBinary)
     requested_by: Mapped[str] = mapped_column(String(80), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # когда matcher взял проверку (status=running): зависшая дольше ci.STALE завершается с ошибкой
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

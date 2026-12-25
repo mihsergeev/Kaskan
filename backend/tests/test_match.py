@@ -626,7 +626,7 @@ async def test_cache_written_only_when_engines_rerun(app, admin, factory, monkey
             # stats маленький, кэш в своей колонке
             assert "cache" not in hm.stats and "images" not in hm.stats and hm.stats["engines"]["grype"] == 2
             cache = hm.cache
-            assert set(cache) == {"host", "images"} and len(cache["host"]["trivy"]) == 3
+            assert set(cache) == {"host", "images", "fmt"} and len(cache["host"]["trivy"]) == 3
         before = sorted((f["location"], f["rule_id"]) for f in (await admin.get("/api/findings?source=pkg")).json())
 
         # ретро-сопоставление по OSV: движки не перезапускаются, колонка кэша не пишется

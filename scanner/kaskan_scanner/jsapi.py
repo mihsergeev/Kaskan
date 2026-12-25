@@ -69,10 +69,8 @@ _PATH = re.compile(r"^/[A-Za-z0-9._~/-]{1,200}$")  # без %: закодиро�
 _API_SEG = re.compile(r"^(?:api|rest|ajax|json|rpc|jsonrpc|v\d{1,2}(?:\.\d{1,2})?)$", re.I)
 # документация API и GraphQL - этап apidocs
 _DOCS = re.compile(r"swagger|openapi|api-docs|apidocs|redoc|graphql|graphiql|/gql(?:/|$)", re.I)
-# GET, который может что-то сделать: выход, удаление, отправка писем и SMS, оплата, задания, синхронизация
-_RISKY = re.compile(r"log[-_]?out|sign[-_]?out|delete|remove|destroy|reset|send|sms|otp|resend|notif|callback|webhook|"
-                    r"subscri|confirm|verify|activat|pay|charge|checkout|cron|exec|trigger|import|sync|flush|purge|"
-                    r"clear|restart|shutdown|upload|captcha|unlock|lock|approve|cancel", re.I)
+# GET, который может что-то сделать (выход, удаление, отправка писем и SMS, оплата, задания, синхронизация), -
+# общий фильтр crawl.changes
 _ID_SEG = re.compile(r"^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{36})$", re.I)
 
 
@@ -102,8 +100,7 @@ def api_path(raw: str, hosts: set[str], port: int, tls: bool) -> str | None:
     if not _PATH.match(path) or "//" in path or "/." in path:
         return None
     low = path.lower()
-    if (crawl.STATIC.search(low) or crawl.SKIP.search(low) or wayback.ACTION.search(low) or _RISKY.search(low)
-            or _DOCS.search(low) or wayback.CMS_ADMIN.search(low)):
+    if crawl.STATIC.search(low) or crawl.changes(low) or _DOCS.search(low) or wayback.CMS_ADMIN.search(low):
         return None
     segs = [s for s in path.split("/") if s]
     for n, seg in enumerate(segs[:3]):

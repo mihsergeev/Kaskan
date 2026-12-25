@@ -1,6 +1,6 @@
 """Сравнение версий по правилам экосистем.
 
-dpkg (Debian, Ubuntu) и apk (Alpine) - свои алгоритмы: неправильное сравнение
+dpkg (Debian, Ubuntu), rpm (RHEL и производные, SUSE) и apk (Alpine) - свои алгоритмы: неправильное сравнение
 здесь сразу дает ложные «уязвимо» или, хуже, пропуски. PyPI - PEP 440 через
 packaging, npm и Go - semver.
 """
@@ -134,6 +134,84 @@ def dpkg_compare(a: str, b: str) -> int:
     return _dpkg_part(ua, ub) or _dpkg_part(ra, rb)
 
 
+# ---------------------------------------------------------------- rpm
+def _rpm_segment(s: str, i: int, digits: bool) -> int:
+    while i < len(s) and (s[i].isdigit() if digits else (s[i].isascii() and s[i].isalpha())):
+        i += 1
+    return i
+
+
+def rpmvercmp(a: str, b: str) -> int:
+    """Сравнение version или release по алгоритму rpmvercmp (rpm/rpmio/rpmvercmp.c): сегменты из цифр и букв,
+    разделители не в счет, «~» меньше всего (1.0~rc1 < 1.0), «^» больше конца строки (1.0^git1 > 1.0)."""
+    if a == b:
+        return 0
+    i = j = 0
+    while i < len(a) or j < len(b):
+        while i < len(a) and not (a[i].isascii() and a[i].isalnum()) and a[i] not in "~^":
+            i += 1
+        while j < len(b) and not (b[j].isascii() and b[j].isalnum()) and b[j] not in "~^":
+            j += 1
+        ca, cb = a[i] if i < len(a) else "", b[j] if j < len(b) else ""
+        if ca == "~" or cb == "~":
+            if ca != "~":
+                return 1
+            if cb != "~":
+                return -1
+            i, j = i + 1, j + 1
+            continue
+        if ca == "^" or cb == "^":
+            if not ca:
+                return -1
+            if not cb:
+                return 1
+            if ca != "^":
+                return 1
+            if cb != "^":
+                return -1
+            i, j = i + 1, j + 1
+            continue
+        if not (ca and cb):
+            break
+        digits = ca.isdigit()
+        ei, ej = _rpm_segment(a, i, digits), _rpm_segment(b, j, digits)
+        sa, sb = a[i:ei], b[j:ej]
+        i, j = ei, ej
+        if not sb:
+            # сегменты разного вида: числовой старше буквенного
+            return 1 if digits else -1
+        if digits:
+            sa, sb = sa.lstrip("0"), sb.lstrip("0")
+            if len(sa) != len(sb):
+                return _cmp(len(sa), len(sb))
+        if sa != sb:
+            return _cmp(sa, sb)
+    if i >= len(a) and j >= len(b):
+        return 0
+    return -1 if i >= len(a) else 1
+
+
+def _rpm_split(v: str) -> tuple[int, str, str]:
+    """epoch:version-release; нет эпохи - 0, нет release - пусто."""
+    v = v.strip()
+    epoch = 0
+    head, sep, rest = v.partition(":")
+    if sep and head.isdigit():
+        epoch, v = int(head), rest
+    ver, sep, rel = v.rpartition("-")
+    return (epoch, ver, rel) if sep else (epoch, v, "")
+
+
+def rpm_compare(a: str, b: str) -> int:
+    """Версии пакетов rpm (RHEL, Rocky, Alma, Fedora, SUSE, Amazon): эпоха (нет - 0), version, release.
+    release сравнивается, только если он есть у обеих: 2.34 против 2.34-100.el9 - равны, как у rpm."""
+    ea, va, ra = _rpm_split(a)
+    eb, vb, rb = _rpm_split(b)
+    if ea != eb:
+        return _cmp(ea, eb)
+    return rpmvercmp(va, vb) or (rpmvercmp(ra, rb) if ra and rb else 0)
+
+
 # ---------------------------------------------------------------- apk
 _APK_SUFFIX = {"alpha": -4, "beta": -3, "pre": -2, "rc": -1, "": 0, "cvs": 1, "svn": 2, "git": 3, "hg": 4, "p": 5}
 _APK_RE = re.compile(r"^([0-9][0-9.]*)([a-z]?)((?:_[a-z]+[0-9]*)*)(?:-r([0-9]+))?$")
@@ -236,6 +314,7 @@ def natural_compare(a: str, b: str) -> int:
 COMPARATORS = {
     "dpkg": dpkg_compare,
     "apk": apk_compare,
+    "rpm": rpm_compare,
     "semver": semver_compare,
     "pep440": pep440_compare,
     "natural": natural_compare,

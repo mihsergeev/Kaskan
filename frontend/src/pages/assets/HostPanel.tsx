@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   collectNow,
   collectorInfo,
@@ -33,6 +33,7 @@ import { latestOnly } from '../../latest'
 import { useI18n } from '../../i18n'
 import { CONN_STATUS_LABEL, INTERVALS, MODE_LABEL, REASON_TEXT, TTL_OPTIONS, reasonText } from '../../labels'
 import { Modal } from '../../Modal'
+import { LoadFailed, tabListKeys } from '../../ui'
 import { agentBuildView, buildLabel } from './agentBuild'
 import { splitCollectorErrors } from './collectorNotes'
 import { connStateView, timeText } from './collectorState'
@@ -163,8 +164,9 @@ export function HostPanel({ assetId, me, refresh, onChanged, variant = 'full', o
             <span className="pill pill-warn" title={t(REASON_TEXT[info.error] ?? info.error)}>{t('коллектор недоступен')}</span>
           )}
         </div>
-        {error && <p className="form-error">{error}</p>}
-        {conns === null ? <p className="muted">{t('Загрузка…')}</p> : shown.length === 0 ? (
+        {error && conns !== null && <p role="alert" className="form-error">{error}</p>}
+        {conns === null ? (error ? <LoadFailed error={error} onRetry={() => { setError(null); load() }} />
+          : <p className="muted">{t('Загрузка…')}</p>) : shown.length === 0 ? (
           <p className="muted">{visible.length === 0 ? t('Сервер еще не подключен.') : t('Действующих подключений нет.')}</p>
         ) : (
           <div className="conn-list">
@@ -397,6 +399,8 @@ export function IpDenied({ conn, canAllow, onChanged }: {
   onChanged: (c: HostConnection) => void
 }) {
   const { t } = useI18n()
+  // адреса, с которых сервер ходит в панель, расширяют доступ к ней: с подтверждением пароля
+  const { run } = useElevation()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ip = conn.last_error.startsWith('ip_denied:') ? conn.last_error.slice('ip_denied:'.length) : ''
@@ -407,7 +411,7 @@ export function IpDenied({ conn, canAllow, onChanged }: {
     setError(null)
     try {
       const list = [conn.source_ips, ip].filter(Boolean).join(', ')
-      onChanged(await setConnectionSources(conn.id, list))
+      onChanged(await run(() => setConnectionSources(conn.id, list)))
     } catch (err) {
       setError(errorText(err, t))
     } finally {
@@ -425,7 +429,7 @@ export function IpDenied({ conn, canAllow, onChanged }: {
           {t('Разрешить {ip}', { ip })}
         </button>
       )}
-      {error && <span className="form-error small">{error}</span>}
+      {error && <span role="alert" className="form-error small">{error}</span>}
     </div>
   )
 }
@@ -641,7 +645,7 @@ export function ConnectWizard({ assetId, info, onClose, onCreated, start = 'choo
               </p>
             )}
           </details>
-          {error && <p className="form-error">{error}</p>}
+          {error && <p role="alert" className="form-error">{error}</p>}
           <div className="connect-foot">
             <span className="muted small">{t('Дальше: команда для запуска на сервере от root')}</span>
             <div className="actions">
@@ -905,7 +909,9 @@ export function CommandBox({ created, info, panelFirst, onCopied }: CommandBoxPr
       </div>
       {mode === 'ssh' && !created.connection.ssh_from && <p className="small fact-warn">{t(NO_FROM_HINT)}</p>}
       <p className="muted small">
-        {t('Токен в команде одноразовый и действует до {date}.', { date: fmtDate(created.expires_at, lang) })}
+        {current === 'fast' && created.prompt_command
+          ? t('Токен одноразовый и действует до {date}.', { date: fmtDate(created.expires_at, lang) })
+          : t('Токен в команде одноразовый и действует до {date}.', { date: fmtDate(created.expires_at, lang) })}
       </p>
     </>
   )
@@ -954,9 +960,9 @@ function InstallWays({ created, info, panelFirst, onCopied, current, setWay }: C
   return (
     <>
       {ways.length > 1 && (
-        <div className="segmented" role="tablist" aria-label={t('Способ установки')}>
+        <div className="segmented" role="tablist" aria-label={t('Способ установки')} onKeyDown={tabListKeys}>
           {ways.map((w) => (
-            <button key={w} type="button" role="tab" aria-selected={current === w}
+            <button key={w} type="button" role="tab" aria-selected={current === w} tabIndex={current === w ? 0 : -1}
               className={current === w ? 'seg seg-active' : 'seg'} onClick={() => setWay(w)}>
               {w === 'verified' ? t('Установщик из релиза') : w === 'windows' ? 'Windows' : t('Скрипт с панели')}
             </button>
@@ -1007,7 +1013,11 @@ function InstallWays({ created, info, panelFirst, onCopied, current, setWay }: C
           <p className="small muted">
             {t('Источником скрипта служит эта панель. Перед запуском с правами администратора можно посмотреть его содержимое.')}
           </p>
-          <SecretCommand key={current} command={created.command} secret={created.token} onCopied={onCopied} />
+          {created.prompt_command ? (
+            <PromptInstall created={created} onCopied={onCopied} />
+          ) : (
+            <SecretCommand key={current} command={created.command} secret={created.token} onCopied={onCopied} />
+          )}
           <a className="small" href={scriptUrl} target="_blank" rel="noopener noreferrer">{t('Посмотреть скрипт установки')}</a>
         </>
       )}
@@ -1017,6 +1027,26 @@ function InstallWays({ created, info, panelFirst, onCopied, current, setWay }: C
         {releaseFps.length
           ? <>{t('ключи релиза')}: <span className="mono">{releaseFps.join(', ')}</span>{' · '}{t('сверьте с SECURITY.md в репозитории')}</>
           : t('ключи релиза еще не опубликованы')}
+      </details>
+    </>
+  )
+}
+
+/** Быстрый способ без токена в команде (prompt_command): команда спрашивает токен и не показывает ввод, в историю
+ *  shell попадает только она сама. Токен копируется отдельно и вставляется после запуска. Команда с токеном внутри
+ *  (одной строкой, для скриптов) - запасной вариант под ней. */
+function PromptInstall({ created, onCopied }: Pick<CommandBoxProps, 'created' | 'onCopied'>) {
+  const { t } = useI18n()
+  return (
+    <>
+      <p className="small">{t('1. Запустите команду. Токена в ней нет: в историю shell он не попадет.')}</p>
+      <SecretCommand key="prompt" command={created.prompt_command ?? ''} secret="" onCopied={onCopied} />
+      <p className="small">{t('2. Когда команда спросит Kaskan token, вставьте токен. Ввод не отображается.')}</p>
+      <SecretCommand key="prompt-token" command={created.token} secret={created.token} onCopied={onCopied} />
+      <details className="small">
+        <summary>{t('Команда с токеном внутри, одной строкой')}</summary>
+        <p className="small muted">{t('Для запуска без терминала, например из скрипта. Пробел в начале не дает bash записать ее в историю при HISTCONTROL=ignorespace (по умолчанию в Debian и Ubuntu).')}</p>
+        <SecretCommand key="inline" command={created.command} secret={created.token} onCopied={onCopied} />
       </details>
     </>
   )
@@ -1095,6 +1125,7 @@ type SnapTab = 'overview' | 'packages' | 'ports' | 'containers' | 'access' | 'ke
 export function SnapshotCard({ state, assetId }: { state: HostState; assetId: number }) {
   const { t, lang } = useI18n()
   const [tab, setTab] = useState<SnapTab>('overview')
+  const panelId = useId()
   const r = state.report
   const s = state.snapshot
   const win = !!r.windows && r.host.os.id === 'windows'
@@ -1122,14 +1153,15 @@ export function SnapshotCard({ state, assetId }: { state: HostState; assetId: nu
           {s.agent_version && <> · kaskan-agent {s.agent_version}</>}
         </span>
       </div>
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" aria-label={t('Разделы снимка')} onKeyDown={tabListKeys}>
         {tabs.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id}
+          <button key={id} role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} aria-controls={panelId}
             className={tab === id ? 'tab tab-active' : 'tab'} onClick={() => setTab(id)}>
             {t(label)}
           </button>
         ))}
       </div>
+      <div id={panelId} role="tabpanel" aria-label={t(tabs.find(([id]) => id === tab)?.[1] ?? '')}>
       {tab === 'overview' && <Overview state={state} />}
       {tab === 'packages' && <Packages assetId={assetId} programs={win} />}
       {tab === 'ports' && <Ports report={r} />}
@@ -1141,6 +1173,7 @@ export function SnapshotCard({ state, assetId }: { state: HostState; assetId: nu
           <div className="tags">{r.services.map((x) => <span key={x} className="tag mono">{x.replace(/\.service$/, '')}</span>)}</div>
         )
       )}
+      </div>
     </div>
   )
 }
@@ -1153,9 +1186,13 @@ function Overview({ state }: { state: HostState }) {
   const newer = newerKernel(r)
   const collected = splitCollectorErrors(r.errors)
   const [history, setHistory] = useState<SnapshotMeta[]>([])
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    listSnapshots(s.asset_id).then(setHistory).catch(() => {})
-  }, [s.asset_id, s.id])
+    listSnapshots(s.asset_id)
+      .then((rows) => { setHistory(rows); setHistoryError(null) })
+      .catch((err) => setHistoryError(errorText(err, t)))
+  }, [s.asset_id, s.id, attempt, t])
   const fw = r.firewall
   return (
     <>
@@ -1210,7 +1247,9 @@ function Overview({ state }: { state: HostState }) {
       )}
       {r.sbom_stats?.error && <p className="form-error small">{t('SBOM не собран')}: {r.sbom_stats.error}</p>}
       {(r.sbom_stats?.skipped?.length ?? 0) > 0 && (
-        <p className="muted small">
+        <p role="note" className="small">
+          <span className="pill pill-warn">{t('SBOM неполный')}</span>{' '}
+          {t('Пакеты приложений в этих каталогах не проверялись, уязвимости в них не видны.')}{' '}
           {t('Пакеты не искались в больших каталогах без пакетов ОС, чтобы агент уложился в свою память (файлов):')}{' '}
           <span className="mono break">{r.sbom_stats?.skipped?.join(', ')}</span>
         </p>
@@ -1220,6 +1259,12 @@ function Overview({ state }: { state: HostState }) {
           <a className="button ghost" href={sbomUrl(s.id)} download>{t('Скачать SBOM (CycloneDX)')}</a>
         )}
       </div>
+      {historyError && (
+        <p role="alert" className="form-error small">
+          {t('История сборов не загрузилась')}: {historyError}{' '}
+          <button type="button" className="link small" onClick={() => setAttempt((n) => n + 1)}>{t('Повторить')}</button>
+        </p>
+      )}
       {history.length > 1 && (
         <details className="small">
           <summary>{t('История сборов: {n}', { n: history.length })}</summary>
@@ -1365,20 +1410,27 @@ const WIN_INSTALL_LABEL: Record<string, string> = {
   Client: 'Клиентская Windows',
 }
 
+/** Больше пакетов за раз панель не отдает (backend limit le=500): дальше - поиск и тип */
+const PACKAGES_MAX = 500
+
 function Packages({ assetId, programs = false }: { assetId: number; programs?: boolean }) {
   const { t } = useI18n()
   const [q, setQ] = useState('')
   const [type, setType] = useState('')
   const [page, setPage] = useState<PackagePage | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [limit, setLimit] = useState(100)
   const [start] = useState(latestOnly)
   useEffect(() => {
     const id = setTimeout(() => {
       const isLatest = start()
-      listPackages(assetId, { q, type, limit }).then((p) => { if (isLatest()) setPage(p) }).catch(() => {})
+      listPackages(assetId, { q, type, limit })
+        .then((p) => { if (isLatest()) { setPage(p); setError(null) } })
+        .catch((err) => { if (isLatest()) setError(errorText(err, t)) })
     }, 250)
     return () => clearTimeout(id)
-  }, [assetId, q, type, limit, start])
+  }, [assetId, q, type, limit, start, attempt, t])
   return (
     <>
       <div className="toolbar">
@@ -1393,7 +1445,9 @@ function Packages({ assetId, programs = false }: { assetId: number; programs?: b
         </select>
         {page && <span className="muted small">{t('Найдено: {n}', { n: page.total })}</span>}
       </div>
-      {page === null ? <p className="muted">{t('Загрузка…')}</p> : (
+      {error && page !== null && <p role="alert" className="form-error">{error}</p>}
+      {page === null ? (error ? <LoadFailed error={error} onRetry={() => setAttempt((n) => n + 1)} />
+        : <p className="muted">{t('Загрузка…')}</p>) : (
         <div className="table-wrap">
           <table className="data">
             <thead>
@@ -1413,9 +1467,11 @@ function Packages({ assetId, programs = false }: { assetId: number; programs?: b
           </table>
         </div>
       )}
-      {page && page.items.length < page.total && (
-        <div className="actions"><button className="ghost" onClick={() => setLimit((n) => Math.min(500, n + 200))} disabled={limit >= 500}>{t('Показать еще')}</button></div>
-      )}
+      {page && page.items.length < page.total && (limit < PACKAGES_MAX ? (
+        <div className="actions"><button className="ghost" onClick={() => setLimit((n) => Math.min(PACKAGES_MAX, n + 200))}>{t('Показать еще')}</button></div>
+      ) : (
+        <p className="muted small">{t('Показано {n} из {m}, уточните фильтр.', { n: page.items.length, m: page.total })}</p>
+      ))}
     </>
   )
 }

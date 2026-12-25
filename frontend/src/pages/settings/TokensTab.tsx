@@ -104,7 +104,7 @@ export function TokensTab({ me }: { me: Me }) {
               </button>
             ))}
           </div>
-          {error && <p className="form-error">{error}</p>}
+          {error && <p role="alert" className="form-error">{error}</p>}
           <div className="actions">
             <button type="submit" disabled={busy || !name.trim()}>{t('Создать')}</button>
             <button type="button" className="ghost" onClick={() => { setForm(false); setError(null) }}>{t('Отмена')}</button>
@@ -125,7 +125,7 @@ export function TokensTab({ me }: { me: Me }) {
         </div>
       )}
 
-      {!form && error && <p className="form-error">{error}</p>}
+      {!form && error && <p role="alert" className="form-error">{error}</p>}
 
       <div className="card">
         {rows === null ? (

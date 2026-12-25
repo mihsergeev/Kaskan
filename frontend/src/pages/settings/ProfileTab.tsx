@@ -61,7 +61,7 @@ function TwoFACard({ me, onMe }: { me: Me; onMe: (me: Me) => void }) {
       <p className="muted small">
         {t('Код из приложения спрашивается при каждом входе и перед чувствительными действиями.')}
       </p>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <div className="actions">
         {me.totp_enabled
           ? <button className="ghost danger" onClick={disable}>{t('Отключить 2FA')}</button>
@@ -129,7 +129,7 @@ function PasswordCard() {
           </label>
         </div>
         <p className="muted small">{t('Не короче 10 символов. После смены все другие сессии будут закрыты.')}</p>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         {ok && <p className="form-ok">{t('Пароль изменен, другие сессии закрыты')}</p>}
         <div className="actions">
           <button type="submit" disabled={busy}>{t('Сменить пароль')}</button>
@@ -170,7 +170,7 @@ function SessionsCard() {
           {t('Завершить все, кроме текущей')}
         </button>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {rows === null ? (
         <p className="muted">{t('Загрузка…')}</p>
       ) : (

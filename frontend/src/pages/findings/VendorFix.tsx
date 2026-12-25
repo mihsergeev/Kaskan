@@ -115,7 +115,7 @@ export function VendorFixForm({ f, onDone, onCancel }: {
           {t('То же для других открытых уязвимостей этого пакета на объекте ({n})', { n: others })}
         </label>
       )}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <div className="actions">
         <button type="button" className="ghost" onClick={onCancel}>{t('Отмена')}</button>
         <button type="submit" disabled={busy}>{t('Сохранить')}</button>

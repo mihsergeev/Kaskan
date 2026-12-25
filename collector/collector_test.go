@@ -296,7 +296,8 @@ func TestUserControlledPathsOnlyRegularFiles(t *testing.T) {
 	}
 	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthc2thbi1zeW50aGV0aWMtdGVzdC1rZXktMDAwMDAx "
 	write("etc/passwd", "ops:x:1001:1001::/home/ops:/bin/bash\ndev:x:1002:1002::/home/dev:/bin/bash\n"+
-		"qa:x:1003:1003::/home/qa:/bin/bash\n")
+		"qa:x:1003:1003::/home/qa:/bin/bash\neve:x:1004:1004::/home/eve:/bin/bash\n"+
+		"fay:x:1005:1005::/home/fay:/bin/bash\n")
 	write("home/ops/.ssh/authorized_keys2", key+"ops\n")
 	fifo := filepath.Join(dir, "home/ops/.ssh/authorized_keys")
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
@@ -313,6 +314,31 @@ func TestUserControlledPathsOnlyRegularFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../keys", filepath.Join(dir, "home/qa/.ssh/authorized_keys")); err != nil {
+		t.Fatal(err)
+	}
+	// ссылка на ключи root в закрытом /root (владелец допустим): раньше они попадали в отчет под именем eve,
+	// хотя sshd с правами eve этот файл не прочел бы
+	write("root/.ssh/authorized_keys", key+"root\n")
+	if err := os.MkdirAll(filepath.Join(dir, "home/eve/.ssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../root/.ssh/authorized_keys", filepath.Join(dir, "home/eve/.ssh/authorized_keys")); err != nil {
+		t.Fatal(err)
+	}
+	// ссылка на открытый всем файл вне домашнего каталога (общий каталог ключей) читается, как и sshd
+	write("etc/ssh/keys/fay", key+"fay\n")
+	if err := os.MkdirAll(filepath.Join(dir, "home/fay/.ssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../etc/ssh/keys/fay", filepath.Join(dir, "home/fay/.ssh/authorized_keys")); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(dir, "root"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	old := rootDir
@@ -335,8 +361,11 @@ func TestUserControlledPathsOnlyRegularFiles(t *testing.T) {
 	for _, k := range r.Users.AuthorizedKeys {
 		got = append(got, k.User+":"+k.Comment)
 	}
-	if strings.Join(got, ",") != "ops:ops,qa:qa" {
+	if strings.Join(got, ",") != "fay:fay,ops:ops,qa:qa" {
 		t.Fatalf("authorized keys: %v", got)
+	}
+	if !strings.Contains(strings.Join(r.Errors, " "), "a link to a file the user cannot read") {
+		t.Fatalf("skipped link not reported: %v", r.Errors)
 	}
 	if _, err := readSmall("home/dev/.ssh/authorized_keys", 1024); !errors.Is(err, errNotRegular) {
 		t.Fatalf("device behind a symlink: %v", err)

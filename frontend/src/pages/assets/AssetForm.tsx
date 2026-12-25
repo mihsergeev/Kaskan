@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, checkTargets, createAsset, listAssets, updateAsset, type Asset, type AssetKind, type Criticality, type Group, type Role } from '../../api'
-import { errorText } from '../../errors'
+import { useElevation } from '../../elevation'
+import { ElevationCancelled, errorText } from '../../errors'
 import { useI18n } from '../../i18n'
 import { CRIT_LABEL, KIND_LABEL } from '../../labels'
 import { Modal } from '../../Modal'
@@ -10,6 +11,7 @@ import { AssetGroupField, useAssetGroupField } from './AssetGroupField'
 import { OrbitHeader } from './OrbitHeader'
 import { KIND_ICON } from './assetView'
 import { looksLikeName, parseTarget, type ParsedTarget } from './targetParse'
+import { tabListKeys } from '../../ui'
 
 const KINDS: AssetKind[] = ['site', 'host', 'network', 'cluster']
 const CRITS: Criticality[] = ['critical', 'high', 'medium', 'low']
@@ -109,10 +111,10 @@ export function AssetForm({ asset, groups, onClose, onSaved, onExisting, onBatch
     )
   }
   const modeTabs = !asset && (
-    <div className="segmented asset-mode" role="tablist" aria-label={t('Режим')}>
-      <button type="button" role="tab" aria-selected={mode === 'one'} className={mode === 'one' ? 'seg seg-active' : 'seg'}
+    <div className="segmented asset-mode" role="tablist" aria-label={t('Режим')} onKeyDown={tabListKeys}>
+      <button type="button" role="tab" aria-selected={mode === 'one'} tabIndex={mode === 'one' ? 0 : -1} className={mode === 'one' ? 'seg seg-active' : 'seg'}
         onClick={() => setMode('one')}>{t('Один объект')}</button>
-      <button type="button" role="tab" aria-selected={mode === 'batch'} className={mode === 'batch' ? 'seg seg-active' : 'seg'}
+      <button type="button" role="tab" aria-selected={mode === 'batch'} tabIndex={mode === 'batch' ? 0 : -1} className={mode === 'batch' ? 'seg seg-active' : 'seg'}
         onClick={() => setMode('batch')}>{t('Списком')}</button>
     </div>
   )
@@ -160,6 +162,8 @@ function useInternal(items: { kind: AssetKind; target: string }[], enabled: bool
 function SingleForm({ asset, groups, role = 'operator', onClose, onSaved, onExisting, kind: initialKind, modeTabs }:
   Omit<Props, 'onBatchDone'> & { modeTabs: ReactNode }) {
   const { t } = useI18n()
+  // объект админа одобряется сразу (и при смене адреса): бэкенд просит подтвердить пароль
+  const { run } = useElevation()
   const group = useAssetGroupField(groups, asset)
   const critDescription = useId()
   const [kind, setKind] = useState<AssetKind>(asset?.kind ?? initialKind ?? 'site')
@@ -216,9 +220,9 @@ function SingleForm({ asset, groups, role = 'operator', onClose, onSaved, onExis
     }
     const internalFlag = isAdmin && targetChanged ? { allow_internal: internal && allowInternal } : {}
     try {
-      const saved = asset
-        ? await updateAsset(asset.id, { ...body, ...internalFlag })
-        : await createAsset({ ...body, kind, ...internalFlag })
+      const saved = await run(() => asset
+        ? updateAsset(asset.id, { ...body, ...internalFlag })
+        : createAsset({ ...body, kind, ...internalFlag }))
       if (mounted.current) onSaved(saved)
     } catch (err) {
       if (!mounted.current) return
@@ -362,7 +366,7 @@ function SingleForm({ asset, groups, role = 'operator', onClose, onSaved, onExis
       )}
 
       {isAdmin && targetChanged && internal && <InternalCheck checked={allowInternal} onChange={setAllowInternal} />}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <div className="asset-form-foot">
         <p className="muted small">{!isAdmin && targetChanged && t(ACTIVE_WAIT_HINT)}{nextHint && <> {t(nextHint)}</>}</p>
         <div className="actions">
@@ -382,6 +386,7 @@ type Result = { status: 'added' | 'failed'; error?: string }
 
 function BatchForm({ groups, role, onClose, onSaved }: { groups: Group[]; role: Role; onClose: () => void; onSaved?: () => void }) {
   const { t } = useI18n()
+  const { run } = useElevation()
   const group = useAssetGroupField(groups)
   const [text, setText] = useState('')
   const [crit, setCrit] = useState<Criticality>('medium')
@@ -422,15 +427,18 @@ function BatchForm({ groups, role, onClose, onSaved }: { groups: Group[]; role: 
     const tagList = tags.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
     let groupInput = group.change
     for (const [i, r] of rows.entries()) {
-      if (r.state !== 'ok' || !r.kind) continue
+      const kind = r.kind
+      if (r.state !== 'ok' || !kind) continue
       try {
-        const asset = await createAsset({ kind: r.kind, target: r.line, name: r.line, criticality: crit,
+        const asset = await run(() => createAsset({ kind, target: r.line, name: r.line, criticality: crit,
           ...groupInput, tags: tagList, owner: '', notes: '',
           // сервер сохранит флаг только у внутренних целей
-          ...(role === 'admin' && internal && allowInternal ? { allow_internal: true } : {}) })
+          ...(role === 'admin' && internal && allowInternal ? { allow_internal: true } : {}) }))
         if (groupInput.group_name && asset.group_id != null) groupInput = { group_id: asset.group_id }
         out[i] = { status: 'added' }
       } catch (err) {
+        // пароль не подтвердили: остальные строки не добавляются (иначе окно спрашивало бы на каждой)
+        if (err instanceof ElevationCancelled) break
         out[i] = { status: 'failed', error: errorText(err, t) }
       }
       setResults({ ...out })

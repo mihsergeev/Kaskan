@@ -17,7 +17,7 @@ import {
   type WatchTermRow,
 } from '../../api'
 import { errorText } from '../../errors'
-import { fmtDate } from '../../format'
+import { fmtDate, pluralKey } from '../../format'
 import { useI18n } from '../../i18n'
 import { ALERT_KIND_LABEL, SEVERITIES, SEVERITY_LABEL } from '../../labels'
 import { MutedPill, SeverityPill } from '../../ui'
@@ -83,7 +83,7 @@ export function AlertList({ assetId, compact = false, seenAt = null, onOpen }: {
           </select>
         </div>
       )}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {rows === null ? <p className="muted">{t('Загрузка…')}</p> : rows.length === 0 ? (compact ? (
         <p className="muted">{t('Событий пока нет.')}</p>
       ) : kind || severity ? (
@@ -168,7 +168,7 @@ function WatchCard({ me }: { me: Me }) {
           <button type="submit" disabled={term.trim().length < 3}>{t('Добавить')}</button>
         </form>
       )}
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {rows.length === 0 ? <p className="muted">{t('Список пуст.')}</p> : (
         <div className="tags">
           {rows.map((w) => (
@@ -187,6 +187,12 @@ function WatchCard({ me }: { me: Me }) {
 }
 
 /** «Горячее»: свежие критичные CVE в распространенном ПО с признаками атак. Считается на сервере. */
+const HOT_LEAD_FORMS = [
+  'Свежие критичные уязвимости в распространенном ПО, которые уже атакуют или для которых есть эксплойт. Окно - {n} день от публикации или добавления в KEV, блок обновляется сам.',
+  'Свежие критичные уязвимости в распространенном ПО, которые уже атакуют или для которых есть эксплойт. Окно - {n} дня от публикации или добавления в KEV, блок обновляется сам.',
+  'Свежие критичные уязвимости в распространенном ПО, которые уже атакуют или для которых есть эксплойт. Окно - {n} дней от публикации или добавления в KEV, блок обновляется сам.',
+] as const
+
 function HotBlock({ onOpen }: { onOpen: (link: string) => void }) {
   const { t, lang } = useI18n()
   const [data, setData] = useState<HotList | null>(null)
@@ -229,9 +235,9 @@ function HotBlock({ onOpen }: { onOpen: (link: string) => void }) {
         {restore}
       </div>
       <p className="muted small">
-        {t('Свежие критичные уязвимости в распространенном ПО, которые уже атакуют или для которых есть эксплойт. Окно - {n} дней от публикации или добавления в KEV, блок обновляется сам.', { n: data.window_days })}
+        {t(pluralKey(data.window_days, lang, HOT_LEAD_FORMS), { n: data.window_days })}
       </p>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       <ul className="hot-list">
         {data.items.map((h) => (
           <li key={h.id} className={h.assets > 0 ? 'hot-item hot-item-ours' : 'hot-item'}>
@@ -342,7 +348,7 @@ export function AlertsPage({ me, onOpen }: { me: Me; onOpen: (link: string) => v
             <button type="button" className="ghost small-btn" onClick={markAll}>{t('Отметить все прочитанными')}</button>
           </div>
         )}
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         <AlertList seenAt={seen?.seenAt ?? null} onOpen={onOpen} />
       </div>
     </section>

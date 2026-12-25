@@ -82,8 +82,10 @@ def ascii_login(username: str, password: str) -> bool:
 def telegram_api_url(value: str) -> str:
     """Свой адрес API Telegram: https://хост[:порт][/путь], хвостовой / срезается. Пусто - по умолчанию.
 
-    Только https: токен бота идет в пути запроса, и по http его видел бы любой на пути до прокси
-    (прокси во внутренней сети check_address и так не пускает). ValueError - адрес не годится."""
+    Только https: токен бота идет в пути запроса, и по http его видел бы любой на пути до прокси.
+    Прокси в частной сети (10.0.0.0/8 и т.п.) допустим: check_address перед каждым запросом не пускает
+    только loopback, link-local и прочие служебные адреса, метаданные облака и сети контейнера панели.
+    ValueError - адрес не годится."""
     value = str(value or "").strip()
     if not value:
         return ""
@@ -193,12 +195,49 @@ async def _telegram_call(http: httpx.AsyncClient, cfg: dict, method: str, verb: 
     return data
 
 
+# Telegram принимает до 4096 символов текста после разбора разметки; запас - на подсчет в UTF-16 (эмодзи - два)
+TELEGRAM_TEXT = 4000
+_HTML_TOKEN = re.compile(r"<[^>]*>|&(?:#\d+|#x[0-9a-fA-F]+|[A-Za-z]+);|[^<&]+|[<&]")
+_HTML_TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)")
+
+
+def html_truncate(text: str, limit: int = TELEGRAM_TEXT) -> str:
+    """HTML Telegram не длиннее limit видимых символов: режется между тегами и сущностями, открытые теги закрываются,
+    в конце «…». Обрезка text[:4096] резала посреди тега или сущности (&amp;), Telegram отвечал «can't parse entities»,
+    и сообщение после повторов пропускалось."""
+    if len(text) <= limit:
+        return text
+    out: list[str] = []
+    stack: list[str] = []
+    seen = 0
+    for m in _HTML_TOKEN.finditer(text):
+        tok = m.group(0)
+        if tok.startswith("<") and len(tok) > 1 and tok.endswith(">"):
+            t = _HTML_TAG.match(tok)
+            if t and t.group(1):
+                if t.group(2).lower() in stack:
+                    while stack and stack.pop() != t.group(2).lower():
+                        pass
+            elif t and not tok.endswith("/>"):
+                stack.append(t.group(2).lower())
+            out.append(tok)
+            continue
+        size = 1 if tok.startswith("&") and len(tok) > 1 else len(tok)
+        if seen + size > limit - 1:
+            if not tok.startswith("&") or len(tok) == 1:
+                out.append(tok[:limit - 1 - seen])
+            break
+        out.append(tok)
+        seen += size
+    return "".join(out) + "…" + "".join(f"</{t}>" for t in reversed(stack))
+
+
 async def telegram(http: httpx.AsyncClient, cfg: dict, text: str) -> None:
     if not cfg.get("chat_id"):
         raise SendError("chat_id is not set")
     with _guard(cfg):
         await _telegram_call(http, cfg, "sendMessage", "POST",
-                             json={"chat_id": cfg["chat_id"], "text": text[:4096], "parse_mode": "HTML",
+                             json={"chat_id": cfg["chat_id"], "text": html_truncate(text), "parse_mode": "HTML",
                                    "disable_web_page_preview": True})
 
 

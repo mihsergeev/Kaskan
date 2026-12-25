@@ -1,6 +1,6 @@
 # База пинуется по дайджесту: плавающий тег незаметно переносит сборку на
 # другой образ, и проверенное перестает совпадать с выкаченным.
-ARG PY_BASE=python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+ARG PY_BASE=python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 # --- движки сопоставления: Trivy и Grype по точной версии и SHA-256 ---
 # Суммы взяты из официальных *_checksums.txt релизов; подпись sigstore этих
@@ -12,9 +12,9 @@ ARG TARGETARCH=amd64
 ARG TRIVY_VERSION=0.77.0
 ARG TRIVY_SHA256_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 ARG TRIVY_SHA256_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
-ARG GRYPE_VERSION=0.121.3
-ARG GRYPE_SHA256_AMD64=e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85
-ARG GRYPE_SHA256_ARM64=b7815598d48da78bfd16f5b98ef28e1bb09c03d34fc8c3e350f99b6ccb3c7cba
+ARG GRYPE_VERSION=0.124.0
+ARG GRYPE_SHA256_AMD64=eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
+ARG GRYPE_SHA256_ARM64=aa47fcf12b17facbb55c7d620ce2eb819e2bc4a2fd3f1b5a67c416532cb5f145
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /dl
@@ -24,9 +24,9 @@ RUN set -eu; \
       arm64) T=Linux-ARM64; TS=$TRIVY_SHA256_ARM64; G=linux_arm64; GS=$GRYPE_SHA256_ARM64 ;; \
       *) echo "unsupported arch $TARGETARCH"; exit 1 ;; \
     esac; \
-    curl -fsSL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_${T}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_${T}.tar.gz"; \
     echo "$TS  trivy.tgz" | sha256sum -c -; \
-    curl -fsSL -o grype.tgz "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_${G}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o grype.tgz "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_${G}.tar.gz"; \
     echo "$GS  grype.tgz" | sha256sum -c -; \
     mkdir -p /opt/bin; \
     tar -xzf trivy.tgz -C /opt/bin trivy; \
@@ -36,10 +36,10 @@ RUN set -eu; \
 # --- зависимости Python: их ставит pip сборочной стадии, в рабочий образ идет только venv ---
 FROM ${PY_BASE} AS pydeps
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
-# pip базового образа (26.2.2) несет вендорные urllib3 2.7.0 и msgpack 1.1.2 с уязвимостями:
-# и для сборки ставим 26.3 по точной версии и SHA-256 колеса с PyPI.
-ARG PIP_VERSION=26.3
-ARG PIP_SHA256=f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+# pip базового образа не обновляется вместе с выпусками pip (в нем бывают вендорные urllib3 и
+# msgpack с уязвимостями): для сборки ставим 26.3.1 по точной версии и SHA-256 колеса с PyPI.
+ARG PIP_VERSION=26.3.1
+ARG PIP_SHA256=5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb
 RUN echo "pip==${PIP_VERSION} --hash=sha256:${PIP_SHA256}" > /tmp/pip.req \
     && pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/pip.req \
     && rm /tmp/pip.req \
@@ -63,16 +63,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH=/opt/venv/bin:$PATH
 
 WORKDIR /srv
-# login.defs и passwd (shadow) - точечно, по точной версии из подписанного репозитория Debian
-# (исправление CVE-2026-150246 в 1:4.17.5-0+deb13u1), без общего upgrade: SBOM снимается уже с
-# этими пакетами. Убрать ARG и пакеты, когда базовый образ получит эту версию (или новее).
 # pip рабочему образу не нужен: удаляем его и колесо ensurepip вместе с вендорными
 # setuptools 70.3.0 (pkg_resources), urllib3 и msgpack. Код и зависимости их не импортируют.
-ARG SHADOW_VERSION=1:4.17.5-0+deb13u1
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      "login.defs=${SHADOW_VERSION}" "passwd=${SHADOW_VERSION}" \
-    && rm -rf /var/lib/apt/lists/* \
-    && python -m pip uninstall -q -y pip setuptools wheel \
+RUN python -m pip uninstall -q -y pip setuptools wheel \
     && rm -rf "$(python -c 'import ensurepip, os; print(os.path.dirname(ensurepip.__file__))')/_bundled"
 COPY --from=pydeps /opt/venv /opt/venv
 COPY --from=tools /opt/bin/trivy /opt/bin/grype /usr/local/bin/

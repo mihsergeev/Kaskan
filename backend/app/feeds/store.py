@@ -157,24 +157,33 @@ async def upsert_nvd(db: AsyncSession, rows: list[dict]) -> int:
 
 
 async def set_kev(db: AsyncSession, rows: list[dict]) -> int:
-    """Каталог KEV целиком: отмеченные CVE ставим, исключенные из каталога снимаем."""
+    """Каталог KEV целиком: отмеченные CVE ставим, исключенные из каталога снимаем.
+
+    kev_seen_at - когда панель увидела CVE в каталоге: ставится при переходе kev False -> True (радар KEV,
+    app/notify/watch.py, идет по нему, а не по дате каталога). Первая загрузка каталога (в базе еще нет ни одной
+    отметки KEV) отметку не ставит: весь каталог - не новость, радар не рассылает его целиком."""
     await lock_vulns(db)
+    first = not await db.scalar(select(exists().where(Vuln.kev.is_(True))))
     rows = sorted(rows, key=lambda r: r["id"])
     ids = [r["id"] for r in rows]
     removed = (await db.execute(
         update(Vuln).where(Vuln.kev.is_(True), Vuln.id.not_in(ids) if ids else text("true"))
-        .values(kev=False, kev_added=None, kev_due=None, kev_ransomware=False, kev_name="")
+        .values(kev=False, kev_added=None, kev_due=None, kev_ransomware=False, kev_name="", kev_seen_at=None)
     )).rowcount or 0
     known = 0
     for chunk in _chunks(ids, 5000):
         known += await db.scalar(select(func.count()).select_from(Vuln)
                                  .where(Vuln.id.in_(chunk), Vuln.kev.is_(True))) or 0
+    seen = None if first else func.now()
     for chunk in _chunks(rows):
-        values = [{**r, "kev": True, "sources": ["kev"]} for r in chunk]
+        values = [{**r, "kev": True, "sources": ["kev"], "kev_seen_at": seen} for r in chunk]
         stmt = insert(Vuln).values(values)
         ex = stmt.excluded
         set_ = {"kev": True, "kev_added": ex.kev_added, "kev_due": ex.kev_due,
-                "kev_ransomware": ex.kev_ransomware, "kev_name": ex.kev_name, "updated_at": func.now()}
+                "kev_ransomware": ex.kev_ransomware, "kev_name": ex.kev_name,
+                # уже в KEV - отметка прежняя; вошла в каталог сейчас - сейчас
+                "kev_seen_at": case((Vuln.kev.is_(True), Vuln.kev_seen_at), else_=ex.kev_seen_at),
+                "updated_at": func.now()}
         await db.execute(stmt.on_conflict_do_update(index_elements=[Vuln.id], set_=set_, where=_changed(set_)))
     if removed or known != len(ids):
         # CVE вошла в каталог или вышла из него: у находок с ней меняется приоритет (P1)

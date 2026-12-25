@@ -95,7 +95,7 @@ export function HardeningCard({ assetId, me, refresh, onData, host = false }: {
     return (
       <div className="card">
         <div className="card-head"><h3>{t('Защищенность')}</h3></div>
-        {error ? <p className="form-error">{error}</p> : <p className="muted">{t('Оценка появится после первого сбора.')}</p>}
+        {error ? <p role="alert" className="form-error">{error}</p> : <p className="muted">{t('Оценка появится после первого сбора.')}</p>}
       </div>
     )
   }
@@ -176,7 +176,7 @@ export function HardeningCard({ assetId, me, refresh, onData, host = false }: {
           </button>
         ))}
       </div>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {rows.length === 0 ? (
         <p className="muted">{filter === 'fail' ? t('Все применимые проверки выполнены.') : t('Нет проверок.')}</p>
       ) : (

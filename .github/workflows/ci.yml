@@ -11,9 +11,10 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     services:
       postgres:
-        image: postgres:19.0-alpine3.24@sha256:aa5f1dbf672ed8bedc75f350272ce9614808adb0891aeed17ddcc7178b210cb4
+        image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
         env:
           POSTGRES_USER: kaskan
           POSTGRES_PASSWORD: ci-only-password
@@ -48,6 +49,7 @@ jobs:
 
   ops:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,18 +69,24 @@ jobs:
       - name: Backup target with sshd and rrsync (rsync 3.2.7 and 3.4.1)
         run: |
           for img in \
-            ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b \
-            ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db; do
-            docker run --rm -v "$PWD:/src:ro" "$img" bash -c 'apt-get update -qq &&
-              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-              openssh-server openssh-client rsync python3 >/dev/null &&
+            ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
+            ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd; do
+            # the Ubuntu mirror is sometimes mid-sync (Hash Sum mismatch): retry with by-hash indexes
+            docker run --rm -v "$PWD:/src:ro" "$img" bash -c 'for i in 1 2 3 4 5; do
+                apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force update -qq &&
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                openssh-server openssh-client rsync python3 >/dev/null && break
+                [ "$i" = 5 ] && exit 1
+                sleep $((i * 20))
+              done &&
               bash /src/ops/tests/backup-target-test.sh'
           done
 
   collector:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container:
-      image: golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+      image: golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     env:
       CGO_ENABLED: "0"
       GOTOOLCHAIN: local
@@ -110,6 +118,7 @@ jobs:
   # legacy.mod; govulncheck runs on the binary from the current Go image against vuln-accepted-legacy.txt.
   collector-legacy:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,7 +134,7 @@ jobs:
       - name: Known vulnerabilities in the legacy binary
         run: >-
           docker run --rm -v "$PWD/collector:/src:ro" -v "$RUNNER_TEMP:/out:ro" -e GOTOOLCHAIN=local
-          golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+          golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
           sh /src/vulncheck.sh legacy /out/kaskan-agent-windows-amd64-legacy.exe
 
   # The legacy build's tests with legacyToolchain=true need Windows (legacy.mod has no Linux SBOM modules):
@@ -133,6 +142,7 @@ jobs:
   # tests of the installer's directories and uninstall run too).
   collector-legacy-test:
     runs-on: windows-2022
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -160,8 +170,9 @@ jobs:
   # scanner/nuclei/go.mod and go.sum, in the same Go image.
   nuclei:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container:
-      image: golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+      image: golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,6 +182,7 @@ jobs:
 
   scanner:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,6 +197,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,19 +210,20 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
-      - run: pip install pip-audit
+          python-version: "3.15"
+      - run: pip install pip-audit==2.10.1
       - name: Known vulnerabilities in backend dependencies
         run: pip-audit -r backend/requirements.lock --disable-pip --require-hashes
       - name: Known vulnerabilities in scanner dependencies
         run: pip-audit -r scanner/requirements.lock --disable-pip --require-hashes
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
       - name: Known vulnerabilities in frontend dependencies

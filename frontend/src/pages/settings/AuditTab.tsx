@@ -94,7 +94,7 @@ export function AuditTab() {
         </label>
         <button type="submit" className="ghost">{t('Показать')}</button>
       </form>
-      {error && <p className="form-error">{error}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
       {rows === null ? (
         <p className="muted">{t('Загрузка…')}</p>
       ) : rows.length === 0 ? (

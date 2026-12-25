@@ -18,8 +18,9 @@ version (-X main.version=...) and fixes between releases ship as rebuilds of the
 A release is X.Y.Z, or a pre-release X.Y.Z-alphaN / -betaN / -rcN (a dot before N is allowed). The new
 version must be newer than the current one by the agent's rules (collector/release.go, versionLess).
 
-After the script: push main and the tag (git push origin main vX.Y.Z) once CI on main is green for
-this commit; .github/workflows/release.yml then builds, scans and publishes the images.
+After the script, in this order: push main (git push origin main), wait until CI on main is green for
+this commit, then push the tag (git push origin vX.Y.Z). The tag starts .github/workflows/release.yml,
+which checks the CI result of the tagged commit, then builds, scans and publishes the images.
 """
 
 from __future__ import annotations
@@ -191,7 +192,7 @@ def release(root: Path, new: str, date: str, commit: bool = True, allow_branch: 
     git(root, "tag", "-a", f"v{new}", "-m", f"Kaskan {new}")
     sha = git(root, "rev-parse", "--short=12", "HEAD")
     return (f"{old} -> {new}: commit {sha} \"Release {new}\", tag v{new}. Nothing is pushed.\n"
-            f"Next: CI on main must pass for this commit, then git push origin main v{new}")
+            f"Next: git push origin main, wait for green CI on main for this commit, then git push origin v{new}")
 
 
 # ---------------------------------------------------------------- self-test

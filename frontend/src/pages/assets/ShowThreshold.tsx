@@ -137,7 +137,7 @@ export function ShowBanner({ asset, canEdit, onEdit, onShowHidden, onChanged }: 
       <div className="show-banner-body">
         <strong>{head}</strong>{' '}
         <span className="muted">{[text, who, reason].filter(Boolean).join(' ')}</span>
-        {error && <span className="form-error">{error}</span>}
+        {error && <span role="alert" className="form-error">{error}</span>}
       </div>
       <div className="actions show-banner-actions">
         {!pause && asset.muted_open > 0 && <button type="button" className="link" onClick={onShowHidden}>{t('Показать скрытые')}</button>}
@@ -307,7 +307,7 @@ function ShowDialog({ title, intro, own, inherited, loadPreview, save, onClose }
               placeholder={t('например, тестовый сервер: мелочь не интересна')} />
           </label>
         </>}
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={onClose}>{t('Отмена')}</button>
           <button type="submit" disabled={busy || inherited === null}>{t('Применить')}</button>

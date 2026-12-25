@@ -20,8 +20,9 @@ go get \
 	github.com/getkin/kin-openapi@v0.149.0 \
 	github.com/go-git/go-git/v5@v5.19.2 \
 	github.com/go-jose/go-jose/v4@v4.1.6 \
-	github.com/gobwas/ws@v1.5.0 \
+	github.com/gobwas/ws@v1.6.1 \
 	github.com/klauspost/compress@v1.20.2 \
+	github.com/moby/sys/user@v0.4.1 \
 	go.opentelemetry.io/otel@v1.47.0 \
 	go.opentelemetry.io/otel/trace@v1.47.0 \
 	golang.org/x/crypto@v0.60.0 \

@@ -28,6 +28,18 @@ def os_ecosystems(os_id: str, version_id: str) -> list[str]:
     return []
 
 
+# версия и выпуск в имени SRPM: qemu-kvm-8.2.0-11.el9_4.6 -> qemu-kvm
+_RPM_NVR = re.compile(r"^(.+)-([^-]*\d[^-]*)-(\d[^-]*)$")
+
+
+def srpm_name(source: str) -> str:
+    """Имя исходного пакета rpm без версии: qemu-kvm-8.2.0-11.el9_4.6(.src.rpm) -> qemu-kvm. Агент пишет в
+    source пакета rpm имя SRPM с версией (SOURCERPM), Trivy и Grype - имя без нее."""
+    s = source.removesuffix(".src.rpm")
+    m = _RPM_NVR.match(s)
+    return m.group(1) if m else s
+
+
 # Тип пакета Syft -> экосистема OSV
 LANG_ECOSYSTEMS = {"python": "PyPI", "npm": "npm", "go-module": "Go"}
 OS_TYPES = ("deb", "apk")

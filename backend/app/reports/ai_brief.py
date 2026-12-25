@@ -555,7 +555,7 @@ VERIFY: dict[str, tuple[str, tuple[str, str]]] = {
                               "the variables of the task come from a Secret (valueFrom)")),
     "k8s.cluster_admin": ("kubectl get clusterrolebindings -o wide | grep cluster-admin",
                           ("только системные привязки", "system bindings only")),
-    "k8s.anonymous_access": ("kubectl get clusterrolebindings,rolebindings -A -o wide | grep -E 'system:(anonymous|unauthenticated)'",
+    "k8s.anonymous_access": ("kubectl get clusterrolebindings,rolebindings -A -o wide | grep -E 'system:(anonymous|unauthenticated|authenticated|serviceaccounts)'",
                              ("пустой вывод или только system:public-info-viewer",
                               "empty output or system:public-info-viewer only")),
     "k8s.no_network_policy": ("kubectl get networkpolicy -A", ("политика в пространствах имен из задачи",

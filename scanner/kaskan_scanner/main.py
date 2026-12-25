@@ -19,7 +19,7 @@ import sys
 
 import httpx
 
-from kaskan_scanner import collect, discovery, egress, external, findings, k8s, panel_errors, tools, wayback
+from kaskan_scanner import collect, discovery, egress, external, findings, k8s, panel_errors, tools, tplverify, wayback
 from kaskan_scanner.guard import Guard, Refused
 from kaskan_scanner.panel_errors import TargetError
 from kaskan_scanner.text import clean
@@ -228,7 +228,9 @@ class Runner:
             if handler is None:
                 raise ValueError(f"unknown job kind {spec['kind']}")
             guard = Guard(spec["targets"]["ips"])
-            work = asyncio.create_task(handler(spec, guard, report))
+            # внешнему скану - срок задачи: ближе к нему он сдает частичный итог, а не теряет все (external.run)
+            work = asyncio.create_task(handler(spec, guard, report, deadline=deadline) if handler is external.run
+                                       else handler(spec, guard, report))
             while not work.done():
                 await asyncio.wait({work}, timeout=max(0.0, min(2.0, deadline - loop.time())))
                 if work.done():
@@ -345,6 +347,19 @@ class Runner:
                       extra={"panel_action": action, "job_id": job_id})
 
 
+def panel_error_post(api: httpx.AsyncClient, name: str) -> panel_errors.Post:
+    """Отправка записей журнала ошибок панели: ошибка - /internal/panel-error, закрытие своей ошибки (проверка
+    снова проходит, panel_errors.resolve) - /internal/panel-error/resolve."""
+    async def post(item: dict) -> int:
+        if item.get("resolve"):
+            r = await api.post("/internal/panel-error/resolve", json={"runner": name, "action": item["action"]},
+                               timeout=10)
+        else:
+            r = await api.post("/internal/panel-error", json={**item, "runner": name}, timeout=10)
+        return r.status_code
+    return post
+
+
 def wayback_store(api: httpx.AsyncClient, name: str) -> wayback.Store:
     """Кэш списка адресов из веб-архива в бэкенде: хост бэкенд берет из задачи, сканер передает только ее номер."""
     headers = {"x-kaskan-runner": name}
@@ -374,21 +389,19 @@ async def main() -> int:
     poll = float(os.environ.get("KASKAN_POLL_SECONDS", "3"))
     async with httpx.AsyncClient(base_url=url, headers={"authorization": f"Bearer {token}"},
                                  timeout=20) as api:
-
-        async def post_error(item: dict) -> int:
-            r = await api.post("/internal/panel-error", json={**item, "runner": name}, timeout=10)
-            return r.status_code
-
-        sender = panel_errors.install(post_error)
+        sender = panel_errors.install(panel_error_post(api, name))
         wayback.install_store(wayback_store(api, name))
         sending = asyncio.create_task(sender.run())
         sbom = asyncio.create_task(send_sbom(api))
         # фаервол выхода ставится на хосте вручную (ops/egress-firewall.sh): сканер сам проверяет, что он есть
         egress_watch = asyncio.create_task(egress.watch())
+        # режим latest: шаблоны nuclei из общего тома - только сверенные с релизом (tplverify)
+        templates_watch = asyncio.create_task(tplverify.watch(tools.SHARED_TEMPLATES))
         try:
             await Runner(api, name).loop(poll)
         finally:
             egress_watch.cancel()
+            templates_watch.cancel()
             sbom.cancel()
             sending.cancel()
             panel_errors.uninstall()

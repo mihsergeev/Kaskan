@@ -3,6 +3,7 @@ import { getAsset, type FindingDetail } from '../../api'
 import { loadGuide, type Guide } from '../../guides'
 import { useI18n } from '../../i18n'
 import { CopyBox } from '../assets/HostPanel'
+import { tabListKeys } from '../../ui'
 
 const TAB_KEY = 'kaskan.guideTab'
 
@@ -85,9 +86,10 @@ export function FindingGuide({ f, remediation }: { f: FindingDetail; remediation
       {active && (
         <div className="fm-guide-block">
           {guide.snippets.length > 1 ? (
-            <div className="segmented fm-snippet-tabs" role="tablist" aria-label={t('Пример настройки')}>
+            <div className="segmented fm-snippet-tabs" role="tablist" aria-label={t('Пример настройки')} onKeyDown={tabListKeys}>
               {guide.snippets.map((s) => (
                 <button key={s.label} type="button" role="tab" aria-selected={s.label === active.label}
+                  tabIndex={s.label === active.label ? 0 : -1}
                   className={s.label === active.label ? 'seg seg-active' : 'seg'} onClick={() => pick(s.label)}>
                   {s.label}
                 </button>

@@ -5,6 +5,9 @@ Revises: ${down_revision | comma,n}
 Create Date: ${create_date}
 """
 
+# Миграция идет с lock_timeout и повтором (app/dbmigrate.py). Индекс на большой таблице -
+# dbmigrate.create_index_concurrently(), а не op.create_index: запись в таблицу не останавливается.
+
 from alembic import op
 import sqlalchemy as sa
 ${imports if imports else ""}

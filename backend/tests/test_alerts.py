@@ -259,16 +259,19 @@ async def test_radar(app, factory):
             Vuln(id="CVE-2099-0102", title="Old bug in examplesoft", description="", severity="LOW",
                  published=now - dt.timedelta(days=400), first_seen_at=now + dt.timedelta(seconds=1)),
             Vuln(id="CVE-2099-0103", title="Unrelated", description="", severity="HIGH", kev=True,
-                 kev_added=now, kev_name="Example Router RCE", first_seen_at=now - dt.timedelta(days=30)),
+                 kev_added=now, kev_seen_at=now, kev_name="Example Router RCE",
+                 first_seen_at=now - dt.timedelta(days=30)),
         ])
         await db.flush()
-        made = await watch.radar(db, now + dt.timedelta(minutes=10))
-        assert made == 2
-        rows = (await db.scalars(select(Alert).order_by(Alert.id))).all()
+        await watch.radar(db, now + dt.timedelta(minutes=10))
+        # только свои CVE: другие тесты в той же базе могли оставить свежие записи KEV
+        mine = Alert.details["cve"].astext.in_(["CVE-2099-0101", "CVE-2099-0102", "CVE-2099-0103"])
+        rows = (await db.scalars(select(Alert).where(mine).order_by(Alert.id))).all()
         assert {(r.kind, r.details.get("cve")) for r in rows} == {("cve_radar", "CVE-2099-0101"),
                                                                    ("kev_added", "CVE-2099-0103")}
         assert next(r for r in rows if r.kind == "cve_radar").severity == "critical"
-        assert await watch.radar(db, now + dt.timedelta(minutes=20)) == 0  # без повторов
+        await watch.radar(db, now + dt.timedelta(minutes=20))
+        assert len((await db.scalars(select(Alert).where(mine))).all()) == 2  # без повторов
         await db.rollback()
 
 

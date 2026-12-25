@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Граница «взломанная панель -> сервер»: из ответа панели агент берет только
@@ -191,6 +194,53 @@ func TestAgentConfigReadOnly(t *testing.T) {
 	cfg, err := loadAgentConfig(p)
 	if err != nil || cfg.Panel != "https://kaskan.example.invalid" {
 		t.Fatalf("config: %+v %v", cfg, err)
+	}
+}
+
+// Регрессия: конфиг с токеном проверялся по os.Stat пути (через ссылку), а читался отдельным открытием.
+// Теперь ссылка, FIFO, чужой владелец и слишком большой файл отвергаются по тому же дескриптору, что читается.
+func TestAgentConfigOpenedSafely(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "agent.conf")
+	if err := os.WriteFile(good, []byte(`{"panel":"https://kaskan.example.invalid","token":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.conf")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadAgentConfig(link); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("config through a symlink: %v", err)
+	}
+	fifo := filepath.Join(dir, "fifo.conf")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := loadAgentConfig(fifo); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("fifo config: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("loadAgentConfig hangs on a FIFO")
+	}
+	big := filepath.Join(dir, "big.conf")
+	if err := os.WriteFile(big, bytes.Repeat([]byte(" "), maxAgentConfig+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadAgentConfig(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("oversized config: %v", err)
+	}
+	if os.Geteuid() != 0 {
+		return // сменить владельца может только root
+	}
+	if err := os.Chown(good, 12345, 12345); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadAgentConfig(good); err == nil || !strings.Contains(err.Error(), "owned by root") {
+		t.Fatalf("config of another user: %v", err)
 	}
 }
 

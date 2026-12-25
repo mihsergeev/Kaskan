@@ -44,7 +44,6 @@ package main
 // проверяет его ключ, вшитый в уже установленный бинарник.
 
 import (
-	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
@@ -194,21 +193,30 @@ type pollNote struct {
 	Build   string `json:"build"`
 	Version string `json:"version,omitempty"`
 	At      string `json:"at"`
+	// PID процесса службы, который записал отметку: самообновление сверяет его с PID службы в SCM
+	PID uint32 `json:"pid,omitempty"`
 }
 
-// polledSince - отметка опроса от сборки build не раньше since (секунда запаса на округление)
-func polledSince(data []byte, build string, since time.Time) bool {
+// polledSince - отметка опроса от сборки build не раньше since (секунда запаса на округление), записанная
+// процессом pid - тем, что SCM считает работающей службой. Отметку без PID (сборка до этой проверки) - по
+// сборке и времени, как раньше.
+func polledSince(data []byte, build string, since time.Time, pid uint32) bool {
 	var n pollNote
 	if json.Unmarshal(data, &n) != nil || n.Build != build {
+		return false
+	}
+	if n.PID != 0 && n.PID != pid {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339, n.At)
 	return err == nil && !at.Before(since.Add(-time.Second))
 }
 
-// waitServiceStable - служба работает d без перезапусков (тот же процесс), опрос query раз в step. polled (если
-// задан) должен хоть раз ответить true до конца d: новая сборка вышла на связь с панелью.
-func waitServiceStable(ctx context.Context, d, step time.Duration, query func() (bool, uint32, error), polled func() bool) error {
+// waitServiceStable - служба работает d без перезапусков (тот же процесс по SCM: состояние Running и PID не
+// меняется), опрос query раз в step. polled (если задан) должен хоть раз ответить true до конца d: новая
+// сборка вышла на связь с панелью, и отметку записал тот самый процесс pid, за которым следит SCM.
+func waitServiceStable(ctx context.Context, d, step time.Duration, query func() (bool, uint32, error),
+	polled func(pid uint32) bool) error {
 	running, pid, err := query()
 	if err != nil {
 		return err
@@ -216,7 +224,7 @@ func waitServiceStable(ctx context.Context, d, step time.Duration, query func() 
 	if !running || pid == 0 {
 		return errors.New("service is not running")
 	}
-	seen := polled == nil || polled()
+	seen := polled == nil || polled(pid)
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		wait := step
@@ -239,7 +247,7 @@ func waitServiceStable(ctx context.Context, d, step time.Duration, query func() 
 			return errors.New("service restarted")
 		}
 		if !seen {
-			seen = polled()
+			seen = polled(pid)
 		}
 	}
 	if !seen {
@@ -378,30 +386,90 @@ func (u *updater) get(ctx context.Context, path string, limit int64) ([]byte, er
 	return data, nil
 }
 
-func (u *updater) download(ctx context.Context, art releaseArtifact) ([]byte, error) {
+// download - сборка из архива панели в dst (0755): поток распаковывается во временный файл рядом с dst, SHA-256
+// и размер считаются на лету, и только сошедшийся с подписанным манифестом файл переименовывается в dst.
+// Раньше в памяти держались архив (до 160 МБ) и бинарник (до 256 МБ) целиком. Пределы те же: архив не
+// больше maxBinaryGz, бинарник - ровно art.Size байт; до сверки SHA-256 файл не запускается и не ставится.
+func (u *updater) download(ctx context.Context, art releaseArtifact, dst string) (err error) {
 	if art.Size <= 0 || art.Size > maxBinary {
-		return nil, errors.New("binary size in the manifest is out of range")
+		return errors.New("binary size in the manifest is out of range")
 	}
-	gz, err := u.get(ctx, "/api/collector/download/"+u.arch, maxBinaryGz)
+	path := "/api/collector/download/" + u.arch
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.base.String()+path, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	req.Header.Set("User-Agent", "kaskan-agent/"+version)
+	resp, err := u.http.Do(req)
 	if err != nil {
-		return nil, errors.New("download is not gzip")
+		return err
 	}
-	bin, err := io.ReadAll(io.LimitReader(zr, art.Size+1))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: panel answered %d", path, resp.StatusCode)
+	}
+	gzBody := &countingReader{r: io.LimitReader(resp.Body, maxBinaryGz+1)}
+	zr, err := gzip.NewReader(gzBody)
 	if err != nil {
-		return nil, errors.New("download is damaged")
+		if gzBody.n > maxBinaryGz {
+			return fmt.Errorf("%s: answer too large", path)
+		}
+		return errors.New("download is not gzip")
 	}
-	if int64(len(bin)) != art.Size {
-		return nil, errors.New("binary size does not match the signed manifest")
+	tmp := fmt.Sprintf("%s.tmp-%d", dst, os.Getpid())
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
+		return err
 	}
-	sum := sha256.Sum256(bin)
-	if hex.EncodeToString(sum[:]) != art.SHA256 {
-		return nil, errors.New("binary SHA-256 does not match the signed manifest")
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(zr, art.Size+1))
+	if gzBody.n > maxBinaryGz {
+		return fmt.Errorf("%s: answer too large", path)
 	}
-	return bin, nil
+	if err != nil {
+		if errors.Is(err, ctx.Err()) {
+			return err
+		}
+		return errors.New("download is damaged")
+	}
+	if n != art.Size {
+		return errors.New("binary size does not match the signed manifest")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != art.SHA256 {
+		return errors.New("binary SHA-256 does not match the signed manifest")
+	}
+	if err = f.Chmod(0o755); err != nil { // umask не должен отнять права
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(dst))
+}
+
+// countingReader - сколько байт прочитано (размер архива сборки)
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // run - одна проверка. manual: запуск руками (версия, которая откатилась, пробуется снова).
@@ -481,12 +549,8 @@ func (u *updater) run(ctx context.Context, manual bool) (string, error) {
 	if !hasArt {
 		return "", u.fail(&st, m.Version, fmt.Errorf("no build for %s in the manifest", u.arch))
 	}
-	bin, err := u.download(ctx, art)
-	if err != nil {
-		return "", u.fail(&st, m.Version, err)
-	}
 	newPath := u.bin() + ".new"
-	if err := writeSync(newPath, bin, 0o755); err != nil {
+	if err := u.download(ctx, art, newPath); err != nil {
 		return "", u.fail(&st, m.Version, err)
 	}
 	if got, err := u.runVersion(ctx, newPath); err != nil || got != m.Version {
@@ -675,9 +739,14 @@ func updateCommand(ctx context.Context, cfgPaths []string, panel string, auto bo
 	if err := os.MkdirAll(ups[0].stateDir, 0o755); err != nil {
 		return "", err
 	}
-	release, err := acquireCollectLock(filepath.Join(ups[0].stateDir, "update.lock"), 0)
+	// замок строгий: без него две проверки (или проверка и установщик) могли бы менять бинарник и
+	// update.json одновременно. Раньше неоткрывшийся замок молча пропускался
+	release, err := acquireLockCtx(ctx, filepath.Join(ups[0].stateDir, "update.lock"), 0)
 	if errors.Is(err, errCollectBusy) {
 		return "", errors.New("another update check is running")
+	}
+	if err != nil {
+		return "", fmt.Errorf("update lock: %w", err)
 	}
 	defer release()
 	var msgs []string

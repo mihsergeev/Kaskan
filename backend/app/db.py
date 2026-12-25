@@ -33,6 +33,13 @@ log = logging.getLogger("kaskan.db")
 OWNER_ROLE = "kaskan"
 
 
+# Пул соединений (постоянные, сверх них на время). Бэкенд: запросы панели, фоновые циклы и отчеты - каждый
+# отчет берет до reports.PARALLEL соединений, одновременно считается reports.REPORTS_PARALLEL. Остальным
+# сервисам хватает пула по умолчанию SQLAlchemy. В сумме (25 + 3 x 15) - с запасом до max_connections=100
+# PostgreSQL по умолчанию; у ролей сервисов к тому же свой потолок (dbroles.CONNECTION_LIMIT).
+POOLS: dict[str, tuple[int, int]] = {"backend": (10, 15), "": (5, 10)}
+
+
 def role_name(service: str) -> str:
     return f"kaskan_{service}"
 
@@ -63,7 +70,9 @@ def create_engine_and_factory(
         # отвечал за 0,3 с, то за 1,5 с. Планирование на каждый запрос - доли миллисекунды.
         server["plan_cache_mode"] = "force_custom_plan"
     connect_args = {"server_settings": server} if server else {}
-    engine = create_async_engine(url, pool_pre_ping=True, connect_args=connect_args)
+    pool_size, max_overflow = POOLS.get(service or "", POOLS[""])
+    engine = create_async_engine(url, pool_pre_ping=True, connect_args=connect_args, pool_size=pool_size,
+                                 max_overflow=max_overflow)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     return engine, factory
 

@@ -15,7 +15,7 @@ Guard и те же сокеты, что fingerprint. Ничего не отпр�
 import ipaddress
 import re
 import time
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import unquote_plus, urljoin, urlsplit, urlunsplit
 
 from kaskan_scanner import fingerprint
 from kaskan_scanner.guard import Guard
@@ -28,10 +28,64 @@ def _is_ip(v: str) -> bool:
     except ValueError:
         return False
 
-# Ссылки, которые могут что-то изменить даже обычным GET: не посещаем и не фаззим.
+# Ссылки, которые могут что-то изменить даже обычным GET: не посещаем и не фаззим. Один фильтр на обход сайта
+# (и пути для дальнейшего обхода, и адреса для DAST), адреса веб-архива (wayback), пути из JS (jsapi) и границу
+# фаззера nuclei (tools.DAST_OUT_OF_SCOPE) - changes(). Лишний пропуск безопаснее: панель ничего не меняет на объекте.
 SKIP = re.compile(r"(log[-_]?out|sign[-_]?out|log[-_]?off|/delete|/remove|/destroy|/drop|/purge|"
                   r"/terminate|/shutdown|/reboot|/reset|/revoke|/disable|/enable|/uninstall|/logoff|"
                   r"action=(?:delete|remove|logout|destroy)|do=logout)", re.I)
+# Слова действий отдельным словом пути или параметра (/cart/add/15, /vote/up/7, /order/cancel, ?do=subscribe).
+# Без lookaround: шаблон идет и в регулярное выражение Go (nuclei -cos, go_pattern)
+_ACTION_WORDS = (r"turn[-_]?(?:on|off)|start|stop|restart|kill|exec(?:ute)?|run|send|create|update|set|add|insert|"
+                 r"write|save|upload|import|cancel|approve|confirm|pay|transfer|unsubscribe|subscribe|activate|"
+                 r"deactivate|install|flush|clear|wipe|toggle|trigger|sync|cron|edit|move|copy|rename|post|submit|"
+                 r"order|checkout|vote|upvote|downvote|like|unlike|follow|unfollow|buy|purchase|wishlist|"
+                 r"favou?rite|bookmark|del|rate|ban|unban|reject|publish|unpublish")
+ACTION = re.compile(rf"(?:^|[/_.=&?-])(?:{_ACTION_WORDS})(?:$|[/_.=&?-])", re.I)
+# Подстроки, которые выдают вызов действия где угодно в адресе (выход, отправка писем и SMS, оплата, задания)
+RISKY = re.compile(r"log[-_]?out|sign[-_]?out|delete|remove|destroy|reset|send|sms|otp|resend|notif|callback|"
+                   r"webhook|subscri|confirm|verify|activat|pay|charge|checkout|cron|exec|trigger|import|sync|"
+                   r"flush|purge|clear|restart|shutdown|upload|captcha|unlock|lock|approve|cancel", re.I)
+# Значение или имя параметра - действие (?action=ADD2BASKET, ?op=del, ?delete=5): граница слова - любой
+# не-буквенный знак, цифра тоже
+_VALUE_WORDS = (r"add|del|delete|remove|rm|drop|buy|basket|cart|vote|like|unlike|order|pay|subscribe|unsubscribe|"
+                r"confirm|cancel|logout|toggle|ban|block|approve|reject|publish|unpublish|install|uninstall|enable|"
+                r"disable|clear|flush|send|reset|save|update|edit|create|insert|move|copy|rename|follow|unfollow|"
+                r"purchase|checkout")
+ACTION_VALUE = re.compile(rf"(?:^|[^a-z])(?:{_VALUE_WORDS})(?:[^a-z]|$)", re.I)
+
+
+def changes(url: str) -> bool:
+    """Адрес (полный или путь со строкой запроса) похож на изменяющее действие: SKIP, ACTION, RISKY по пути и
+    запросу (и после снятия URL-кодирования), ACTION_VALUE - по каждому имени и значению параметра."""
+    try:
+        s = urlsplit(url)
+    except ValueError:
+        return True
+    raw = s.path + (f"?{s.query}" if s.query else "")
+    for text in {raw, unquote_plus(raw)}:
+        if SKIP.search(text) or ACTION.search(text) or RISKY.search(text):
+            return True
+    for pair in s.query.split("&"):
+        name, _, value = pair.partition("=")
+        if ACTION_VALUE.search(unquote_plus(name)) or ACTION_VALUE.search(unquote_plus(value)):
+            return True
+    return False
+
+
+def go_pattern() -> str:
+    """Тот же фильтр одной регулярной строкой для nuclei -cos (Go RE2, по всему адресу). Совпадение ищется только
+    после имени хоста (первый /, ? или #): слова в имени хоста (pay.example) не выводят весь сайт из DAST."""
+    after = r"^[a-z][a-z0-9+.-]*://[^/?#]*[/?#]"  # имя хоста не возвращается: в нем нет / ? #
+    action = rf"(?:[^#]*?[/_.=&?-])?(?:{_ACTION_WORDS})(?:$|[/_.=&?#-])"
+    # «/delete» сразу после хоста: первый / уже съеден, поэтому / в SKIP необязателен (пропуск шире - безопаснее)
+    words = rf"[^#]*?(?:{SKIP.pattern.replace('/', '/?')}|{RISKY.pattern})"
+    # имя или значение параметра строки запроса (?action=ADD2BASKET, ?op=del)
+    value = (rf"^[a-z][a-z0-9+.-]*://[^?#]*\?(?:[^#]*&)?(?:[^&#=]*=)?(?:[^&#=]*[^a-z&#=])?(?:{_VALUE_WORDS})"
+             r"(?:[^a-z&#][^&#]*)?(?:[&#=]|$)")
+    return f"(?i)(?:{after}(?:{action}|{words})|{value})"
+
+
 # href / src - без разбора всего HTML, чтобы не тянуть зависимости.
 LINK = re.compile(r"""(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I)
 # GET-формы: имена полей дают параметры для фаззинга (action?name=1&...). POST-формы не трогаем.
@@ -108,7 +162,7 @@ def extract(body: str, base: str, origin: str) -> tuple[set[str], set[str], int]
         if s.scheme not in ("http", "https") or f"{s.scheme}://{s.netloc}" != origin:
             return  # только тот же хост и порт, что сканируем
         clean = urlunsplit((s.scheme, s.netloc, s.path or "/", s.query, ""))  # без фрагмента
-        if SKIP.search(clean):
+        if changes(clean):  # и для обхода, и для DAST
             skipped += 1
             return
         if STATIC.search(s.path):  # статика (в т.ч. со строкой запроса ?v=2) - не цель и не обход
@@ -170,7 +224,8 @@ async def crawl(guard: Guard, ip: str, port: int, hostname: str | None, tls: boo
             guard.check(ip)
         except Exception:
             break
-        status, headers, body = await fingerprint.http_get(guard, ip, port, path, host_header, tls, server_name)
+        status, headers, body = await fingerprint.http_get(guard, ip, port, path, host_header, tls, server_name,
+                                                         limit=MAX_BODY)
         pages += 1
         if status is None or not body or "html" not in headers.get("content-type", ""):
             continue

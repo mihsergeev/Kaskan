@@ -133,6 +133,10 @@ def _matches(raw: list, engine: str) -> list[osv_engine.Match]:
 # (десятки тысяч записей на сервере с ядром Ubuntu) остается в TOAST как был.
 # До миграции 0024 кэш лежал в stats["cache"] и stats["images"]: такой тоже читается.
 # engine восстанавливается из ключа кэша (_matches).
+# fmt - вид мест в кэше: 2 - пакеты rpm у Grype и Trivy под одним местом rpm:<SRPM> (engines.OS_PKG_TYPES); раньше
+# Grype писал rpm:<пакет>@<версия>, Trivy - deb:<SRPM>. Кэш другого вида не переиспользуется: движки один раз
+# перезапускаются, как при новой базе, иначе до обновления базы одна CVE снова была бы двумя находками.
+CACHE_FMT = 2
 _CACHE_REQUIRED = ("vuln_id", "pkg_key", "name", "version", "type")
 _CACHE_OPTIONAL = ("fix", "fix_state", "severity", "cvss")
 
@@ -149,6 +153,8 @@ def _cache(matches: list[osv_engine.Match]) -> list[dict]:
 def _stored_cache(cache: dict | None, stats: dict | None) -> tuple[dict | None, dict, bool]:
     """(кэш сервера, кэш образов, кэш старого вида в stats)."""
     if cache is not None:
+        if cache.get("fmt") != CACHE_FMT:
+            return None, {}, True
         return cache.get("host"), cache.get("images") or {}, False
     stats = stats or {}
     legacy = "cache" in stats or "images" in stats
@@ -585,10 +591,10 @@ def report_digest(snap: HostSnapshot) -> str:
             containers.append((str(c.get("name")), published))
     changed = provenance.integrity_digest(report)
     return _digest([snap.mode, snap.os_id, snap.os_version, kernels.release(report), sorted(procs), sorted(ports),
-                    sorted(containers), *([changed] if changed else []), *_windows_digest(report)])
+                    sorted(containers), *([changed] if changed else []), *_windows_digest(report, snap.collected_at)])
 
 
-def _windows_digest(report: dict) -> list:
+def _windows_digest(report: dict, collected_at: datetime | None = None) -> list:
     """У Windows от отчета зависят еще продукт MSRC (вид установки, сборка), установленные KB и ожидание
     перезагрузки (app/match/msrc.py). У Linux - ничего: отпечаток тот же, что до поддержки Windows."""
     win = report.get("windows")
@@ -601,7 +607,8 @@ def _windows_digest(report: dict) -> list:
     # 6.x при ожидании перезагрузки: в счет KB, поставленные до последней загрузки (msrc.working_kbs) - их набор
     # меняется с загрузкой, а не только со списком KB
     working: list = []
-    if host.get("reboot_required") and (legacy := msrc.host_of(report)[0]) is not None and legacy.legacy:
+    if host.get("reboot_required") and (legacy := msrc.host_of(report, collected_at)[0]) is not None \
+            and legacy.legacy:
         working = [sorted(msrc.working_kbs(legacy))]
     # продукты Microsoft (msproducts): только у агентов, которые их собирают - у прежних отпечаток тот же
     products = [sorted([str(p.get(k) or "") for k in ("kind", "version", "instance", "arch", "error")]
@@ -816,7 +823,7 @@ async def _read(db: AsyncSession, asset_id: int, snap_id: int, *, versions: dict
             # исправленные. Теперь это ошибка движка cna: находки программ (windows-program:) не закрываются
             log.exception("windows programs: CNA records not read for asset %s", asset_id)
             inp.errors[WIN_CNA] = engine_error(exc)
-        await _read_msrc(db, inp, snap.report or {})
+        await _read_msrc(db, inp, snap.report or {}, snap.collected_at)
         await _read_msproducts(db, inp, snap.report or {})
     del rows
     try:
@@ -846,10 +853,10 @@ def is_windows_report(snap: HostSnapshot) -> bool:
     return (snap.os_id or "").lower() == "windows" and isinstance(report.get("windows"), dict)
 
 
-async def _read_msrc(db: AsyncSession, inp: _Input, report: dict) -> None:
+async def _read_msrc(db: AsyncSession, inp: _Input, report: dict, collected_at: datetime | None = None) -> None:
     """Уязвимости ОС Windows по MSRC (нужна база). Продукт не определен или данных MSRC еще нет - не сбой, а
     ожидание: находки ОС не закрываются, повтор по таймеру не нужен (придет новый снимок или новые данные)."""
-    host, why = msrc.host_of(report)
+    host, why = msrc.host_of(report, collected_at)
     if host is None:
         inp.errors[msrc.ENGINE] = why
         inp.waiting.add(msrc.ENGINE)
@@ -1207,7 +1214,7 @@ async def _write(db: AsyncSession, inp: _Input, out: _Output, *, gen: str, versi
                   error="; ".join(f"{k}: {v}" for k, v in all_errors.items())[:500])
     # большой кэш переписывается, только когда он изменился (_compute)
     if out.host_cache is not None:
-        values["cache"] = {"host": out.host_cache, "images": out.image_cache}
+        values["cache"] = {"host": out.host_cache, "images": out.image_cache, "fmt": CACHE_FMT}
     stmt = insert(HostMatch).values(asset_id=asset.id, **values)
     await db.execute(stmt.on_conflict_do_update(index_elements=[HostMatch.asset_id], set_=values))
     return summary

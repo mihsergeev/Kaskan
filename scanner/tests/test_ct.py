@@ -85,6 +85,21 @@ async def test_fetch_rejects_big_or_strange_answers(monkeypatch):
     for body in (b"{}", b"not json", b'{"a": [1, 2]}'):
         mock_crtsh(monkeypatch, lambda r, b=body: httpx.Response(200, content=b))
         assert await ct.fetch(D) is None
+    # глубокая вложенность от crt.sh (или того, кто встал на его место) - не RecursionError, а «нет ответа»;
+    # разбор идет в потоке, а не в цикле событий
+    monkeypatch.setattr(ct, "CRTSH_MAX_BYTES", 2_000_000)
+    threads: list = []
+    real_to_thread = ct.asyncio.to_thread
+
+    async def to_thread(fn, *a):
+        threads.append(fn)
+        return await real_to_thread(fn, *a)
+
+    monkeypatch.setattr(ct.asyncio, "to_thread", to_thread)
+    for body in (b"[" * 200_000 + b"]" * 200_000, b'[{"a":' * 50_000 + b"1" + b"}]" * 50_000):
+        mock_crtsh(monkeypatch, lambda r, b=body: httpx.Response(200, content=b))
+        assert await ct.fetch(D) is None
+    assert threads == [ct._parse, ct._parse]
     # мусорные строки списка отбрасываются, число строк ограничено
     monkeypatch.setattr(ct, "MAX_ROWS", 3)
     mock_crtsh(monkeypatch, lambda r: httpx.Response(200, json=[1, "x", {"id": 1}, {"id": 2}]))

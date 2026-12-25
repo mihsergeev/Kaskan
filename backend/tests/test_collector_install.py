@@ -108,6 +108,7 @@ while [ $# -gt 0 ]; do
 	*) url=$1; shift ;;
 	esac
 done
+[ "$out" != - ] || out=/dev/stdout
 case "$url" in
 */api/collector/hello) printf ok >"$out" ;;
 *) exit 8 ;;
@@ -204,8 +205,124 @@ def test_installer_requires_token(tmp_path):
     assert "/api/collector/hello" not in _read(log / "argv")
 
 
+# ---------------------------------------------------------------- команда, которая спрашивает токен
+# Регрессия: вопрос токена шел через «;» без группировки, и цепочка get && ask && установка разваливалась:
+# при ошибке curl или mktemp команда все равно ждала токен с выключенным эхом, потом запускала sudo sh на
+# несуществующем файле; Ctrl-C на вопросе оставлял терминал без эха.
+SHELLS = list(dict.fromkeys(os.path.realpath(s) for s in ("/bin/sh", shutil.which("bash"), shutil.which("dash"))
+                             if s and os.path.exists(s)))
+FAILING_CURL = '#!/bin/sh\nprintf \'%s\\n\' "curl $*" >>"$LOG/argv"\nexit 7\n'
+
+
+def _ran_installer(argv: str) -> bool:
+    """Запускался ли установщик: строки журнала оберток sh и sudo (у curl в аргументах тоже есть «.sh»)."""
+    return any(line.startswith(("sh ", "sudo ")) for line in argv.splitlines())
+
+
+def _prompt_run(tmp_path: Path, shell: str, stdin: bytes, mode: str = "ssh", curl_fails: bool = False,
+                no_tmp: bool = False) -> tuple[subprocess.CompletedProcess, Path, dict]:
+    env, log = _sandbox(tmp_path)
+    if curl_fails:
+        (tmp_path / "bin" / "curl").write_text(FAILING_CURL)
+    if no_tmp:
+        env["TMPDIR"] = str(tmp_path / "missing")
+    command = service.prompt_install_command(PANEL, mode)
+    r = subprocess.run([shell, "-c", command], env=env, input=stdin, capture_output=True,  # noqa: S603
+                       timeout=60, check=False)
+    return r, log, env
+
+
+@needs_sh
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("mode", ["once", "ssh"])
+def test_prompt_command_installs_with_token_from_stdin(tmp_path, shell, mode):
+    r, log, env = _prompt_run(tmp_path, shell, f"{TOKEN}\n".encode(), mode=mode)
+    err = r.stderr.decode()
+    assert "Kaskan token: " in err, err
+    argv = _read(log / "argv")
+    assert TOKEN not in argv, argv
+    if mode == "once":
+        # токен дошел до установщика: hello прошел с ним (дальше фальшивый curl не отдает манифест)
+        assert "токен и адрес сервера приняты" in err, err
+        assert _read(log / "curl-config") == f'header = "Authorization: Bearer {TOKEN}"\n'
+    else:
+        assert f"sudo sh {env['TMPDIR']}" in argv, argv
+    assert list(Path(env["TMPDIR"]).iterdir()) == []
+
+
+@needs_sh
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("failure", ["curl", "mktemp"])
+def test_prompt_command_stops_before_question_on_download_error(tmp_path, shell, failure):
+    r, log, _ = _prompt_run(tmp_path, shell, f"{TOKEN}\n".encode(), curl_fails=failure == "curl",
+                            no_tmp=failure == "mktemp")
+    err = r.stderr.decode()
+    assert r.returncode != 0
+    # токен не спрошен (read не вызван), установщик и sudo не запускались
+    assert "Kaskan token" not in err, err
+    argv = _read(log / "argv")
+    assert not _ran_installer(argv), argv
+    assert ("curl " in argv) == (failure == "curl"), argv
+
+
+@needs_sh
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("stdin", [b"", b"\n"], ids=["eof", "empty"])
+def test_prompt_command_without_token_does_not_run_installer(tmp_path, shell, stdin):
+    r, log, env = _prompt_run(tmp_path, shell, stdin)
+    assert r.returncode != 0 and "Kaskan token: " in r.stderr.decode()
+    argv = _read(log / "argv")
+    assert not _ran_installer(argv), argv
+    assert list(Path(env["TMPDIR"]).iterdir()) == []
+
+
+@needs_sh
+@pytest.mark.skipif(shutil.which("stty") is None, reason="нужен stty")
+@pytest.mark.parametrize("shell", SHELLS)
+def test_prompt_command_restores_echo_on_interrupt(tmp_path, shell):
+    """Ctrl-C на вопросе токена: эхо терминала возвращается, установщик не запускается."""
+    import select
+    import signal
+    import termios
+    import time
+
+    env, log = _sandbox(tmp_path)
+    command = service.prompt_install_command(PANEL, "ssh")
+    master, slave = os.openpty()
+    proc = subprocess.Popen([shell, "-c", command], env=env, stdin=slave, stdout=subprocess.DEVNULL,  # noqa: S603
+                            stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        err, deadline = b"", time.monotonic() + 30
+        while b"Kaskan token: " not in err and time.monotonic() < deadline:
+            if select.select([proc.stderr], [], [], 0.2)[0]:
+                err += os.read(proc.stderr.fileno(), 4096)
+        assert b"Kaskan token: " in err, err
+        # эхо выключено на время вопроса (stty идет сразу после приглашения)
+        deadline = time.monotonic() + 5
+        while termios.tcgetattr(slave)[3] & termios.ECHO and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not termios.tcgetattr(slave)[3] & termios.ECHO
+        time.sleep(0.2)  # read уже ждет ввода
+        os.killpg(proc.pid, signal.SIGINT)
+        proc.wait(timeout=10)
+        deadline = time.monotonic() + 5
+        while not termios.tcgetattr(slave)[3] & termios.ECHO and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert termios.tcgetattr(slave)[3] & termios.ECHO, "эхо терминала не вернулось"
+        assert proc.returncode != 0
+        assert not _ran_installer(_read(log / "argv"))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        proc.stderr.close()
+        os.close(master)
+        os.close(slave)
+
+
 # ---------------------------------------------------------------- from= для SSH
 async def test_ssh_from_setting(app, admin):
+    await elevate(admin)
     assert (await admin.get("/api/collector/info")).json()["ssh_from"] == ""
     r = await admin.put("/api/collector/ssh-from", json={"ssh_from": "203.0.113.7 198.51.100.0/24"})
     assert r.status_code == 200 and r.json()["ssh_from"] == "203.0.113.7,198.51.100.0/24"
@@ -315,7 +432,9 @@ class ProbeBox:
             text = text.replace(old, new)
         self.script = tmp_path / "kaskan-install.sh"
         self.script.write_text(text)
-        self.env.update({"DIST_SRC": str(make_dist(tmp_path / "dist", key)), "UNITS": str(self.units)})
+        # id -u здесь подменен (0), а файл установщика принадлежит пользователю теста: как после sudo
+        self.env.update({"DIST_SRC": str(make_dist(tmp_path / "dist", key)), "UNITS": str(self.units),
+                         "SUDO_UID": str(os.getuid())})
 
     def run(self, args: str, node_token: str = "", stdin: str = "", extra: dict | None = None) -> tuple[int, str]:
         r = subprocess.run(["/bin/sh", "-c", f"sh {shlex.quote(str(self.script))} {args}"],  # noqa: S603
@@ -543,3 +662,53 @@ def test_probe_uninstall_panel_removes_its_single_node(probe_box):
     assert code == 0 and "узел проверки kaskan-probe удален" in out, out
     assert not box.conf.exists() and not (box.units / "kaskan-probe.service").exists()
     assert not (box.units / "kaskan-probe-update.timer").exists()
+
+
+def test_installer_keeps_no_foreign_copy_when_run_from_stdin(probe_box, tmp_path):
+    """Регрессия: при запуске через stdin (curl ... | sudo sh -s) в $0 - имя оболочки, и «sh» из текущего
+    каталога (чужой файл, даже с меткой установщика) копировался в libexec как скрипт удаления, который потом
+    запускает root. Теперь копия - только файла установщика с меткой и безопасными владельцем и правами."""
+    box = probe_box
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    (cwd / "sh").write_text("#!/bin/sh\n# kaskan-install-marker 1\necho foreign\n")
+    # argv[0] - «sh», как у curl ... | sudo sh -s: это и есть $0 установщика; запускается /bin/sh (executable)
+    argv = ["sh", "-s", "--", "agent", "--panel", PANEL_A, "--token", TOKEN]
+    with box.script.open("rb") as script:
+        r = subprocess.run(argv, executable="/bin/sh", stdin=script, cwd=cwd,  # noqa: S603
+                           capture_output=True, timeout=60, check=False,
+                           env={**box.env, "AGENT_TOKEN": "ksa_SyntheticAgentToken-0123456789"})
+    out = r.stderr.decode() + r.stdout.decode()
+    assert r.returncode == 0, out
+    assert (box.libexec / "kaskan-agent").exists() and not (box.libexec / "kaskan-install.sh").exists(), out
+    # файл установщика, доступный на запись всем, тоже не копируется
+    box.script.chmod(0o666)
+    code, out = box.run(f"agent --panel {PANEL_A}", stdin=f"{TOKEN}\n",
+                        extra={"AGENT_TOKEN": "ksa_SyntheticAgentToken-0123456789"})
+    assert code == 0 and not (box.libexec / "kaskan-install.sh").exists(), out
+    box.script.chmod(0o644)
+    code, out = box.run(f"agent --panel {PANEL_A}", stdin=f"{TOKEN}\n",
+                        extra={"AGENT_TOKEN": "ksa_SyntheticAgentToken-0123456789"})
+    assert code == 0 and (box.libexec / "kaskan-install.sh").read_bytes() == box.script.read_bytes(), out
+
+
+@needs_sh
+def test_installer_wget_download_is_size_limited():
+    """Ветка wget (curl нет): ответ панели не больше предела. Раньше скачивание шло без предела и могло
+    забить $TMPDIR; теперь лишний байт - отказ, а тело ответа с ошибкой (причина отказа POST) сохраняется."""
+    text = (Path(dist.__file__).parent / "install.sh").read_text(encoding="utf-8")
+    start = text.index("wget_limited() {")
+    func = text[start:text.index("\n}\n", start) + 3]
+    script = (
+        'say() { echo "say: $*" >&2; }\n' + func +
+        'd=$(mktemp -d)\n'
+        'wget() { head -c 100 /dev/zero; }\n'
+        'wget_limited 99 "$d/a" -q URL; echo "over $? $(stat -c %s "$d/a")"\n'
+        'wget_limited 100 "$d/b" -q URL; echo "exact $? $(stat -c %s "$d/b")"\n'
+        'wget() { printf denied; return 8; }\n'
+        'wget_limited 100 "$d/c" -q URL; echo "error $? $(cat "$d/c")"\n'
+        'ls -A "$d" | tr "\\n" " "; rm -rf "$d"\n'
+    )
+    r = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=60, check=False)  # noqa: S603
+    assert r.stdout.splitlines() == ["over 1 0", "exact 0 100", "error 1 denied", "a b c "], r.stdout + r.stderr
+    assert "say: ответ панели больше 99 байт" in r.stderr

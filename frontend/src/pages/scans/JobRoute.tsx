@@ -189,7 +189,7 @@ function ActiveSummary({ active }: { active: NonNullable<NonNullable<JobDetail['
     <p className="muted">{t('Активные проверки: страниц {pages}, адресов с параметрами {urls}, проверено {fuzzed}', {
       pages: num(active.pages), urls: num(active.urls), fuzzed: num(active.fuzzed),
     })}</p>
-    {error && <p className="form-error">{t('Ошибка активных проверок: {error}', { error })}</p>}
+    {error && <p role="alert" className="form-error">{t('Ошибка активных проверок: {error}', { error })}</p>}
   </>
 }
 

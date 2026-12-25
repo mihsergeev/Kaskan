@@ -998,6 +998,11 @@ table.data td.nowrap {
   box-shadow: var(--shadow-modal);
 }
 
+/* фокус на самом окне (Modal.tsx) - не элемент управления, рамка не нужна */
+.modal:focus {
+  outline: none;
+}
+
 .modal-wide {
   width: min(640px, 100%);
 }

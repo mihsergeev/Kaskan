@@ -96,7 +96,7 @@ function ElevateModal({ needOtp, onDone }: { needOtp: boolean; onDone: (ok: bool
               onChange={(e) => setOtp(e.target.value)} required />
           </label>
         )}
-        {error && <p className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={() => onDone(false)}>{t('Отмена')}</button>
           <button type="submit" disabled={busy}>{busy ? t('Проверка…') : t('Подтвердить')}</button>

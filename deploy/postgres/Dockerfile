@@ -1,18 +1,24 @@
 # PostgreSQL 19 (вышел 19.11.2026). Пиним по дайджесту: плавающий тег молча
 # переносит базу на другую сборку.
-FROM postgres:19.0-alpine3.24@sha256:aa5f1dbf672ed8bedc75f350272ce9614808adb0891aeed17ddcc7178b210cb4 AS db
-# busybox - точечно, по точной версии из подписанного репозитория Alpine (исправление
-# CVE-2026-140044 в 1.37.0-r32; -r32 из репозитория уже удален, поэтому -r34), без общего
-# upgrade. Убрать ARG и apk add, когда базовый образ получит эту версию.
+FROM postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 AS db
+# busybox - точечно из подписанного репозитория Alpine, без общего upgrade: в базе 1.38.0-r9, а
+# CVE-2026-38753, CVE-2026-124747 и CVE-2026-38755 исправлены в -r10..-r13. Не pkg=версия: Alpine
+# держит в репозитории только последнюю сборку ветки, и точная ревизия ломает сборку с нуля после
+# следующего выпуска (так 1.37.0-r34 сменилась на -r35). Ставим текущую сборку и проверяем нижнюю
+# границу BUSYBOX_MIN. Убрать ARG и apk add, когда базовый образ получит эту версию (или новее).
 #
 # Без gosu: официальный entrypoint вызывает его, только когда стартует от root, чтобы
 # выдать каталог данных пользователю postgres и сбросить права. Образ сразу запускается от
 # postgres (uid/gid 70), а gosu (Go 1.24.6 и x/sys 0.1.0 с десятками CVE) удален. Каталог
 # данных на хосте должен принадлежать uid 70: для новой установки его выдает разовый
 # сервис db-init в compose.yml, у существующей базы файлы уже принадлежат postgres.
-ARG BUSYBOX_VERSION=1.37.0-r34
-RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
-      "ssl_client=${BUSYBOX_VERSION}" \
+ARG BUSYBOX_MIN=1.38.0-r13
+RUN apk add --no-cache --upgrade busybox busybox-binsh ssl_client \
+    && for p in busybox busybox-binsh ssl_client; do \
+         v=$(apk info -v 2>/dev/null | sed -n "s/^$p-\([0-9].*\)$/\1/p"); \
+         [ -n "$v" ] && [ "$(apk version -t "$v" "$BUSYBOX_MIN")" != "<" ] \
+           || { echo "$p ${v:-?} < $BUSYBOX_MIN" >&2; exit 1; }; \
+       done \
     && rm /usr/local/bin/gosu
 
 # --- SBOM для самопроверки панели (backend/app/selfcheck) ---

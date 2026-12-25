@@ -28,6 +28,7 @@ async def test_asset_crud_and_normalization(admin):
 
 
 async def test_concurrent_asset_create_conflict_points_to_winner(admin):
+    await elevate(admin)  # объект админа одобряется сразу - с подтверждением пароля
     responses = await asyncio.gather(
         admin.post("/api/assets", json={"name": "First", "kind": "site", "target": "example.invalid/path"}),
         admin.post("/api/assets", json={"name": "Second", "kind": "site", "target": "https://EXAMPLE.INVALID"}),

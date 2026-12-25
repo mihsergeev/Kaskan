@@ -7,10 +7,10 @@
 #
 # Сеть Caddy обычно общая с чужими контейнерами сервера. Они достают фронтенд напрямую
 # (kaskan-frontend:8080) в обход списка адресов Caddy и могут прислать любой X-Forwarded-For.
-# KASKAN_EDGE_TOKEN (32-128 символов [A-Za-z0-9_-], секрет, передавайте окружением) закрывает
-# это: Caddy ставит токен в заголовок X-Kaskan-Edge, nginx фронтенда пускает только запросы
-# с ним (и healthcheck самого контейнера), а X-Forwarded-For и X-Forwarded-Proto берет только
-# от них. Без токена фронтенд, как раньше, верит всем в сети Caddy.
+# KASKAN_EDGE_TOKEN (обязателен, 32-128 символов [A-Za-z0-9_-], секрет, передавайте окружением:
+# openssl rand -hex 32) закрывает это: Caddy ставит токен в заголовок X-Kaskan-Edge, nginx
+# фронтенда пускает только запросы с ним (и healthcheck самого контейнера), а X-Forwarded-For и
+# X-Forwarded-Proto берет только от них.
 services:
   backend:
     environment:
@@ -29,9 +29,11 @@ services:
         aliases:
           - kaskan-frontend
     environment:
-      KASKAN_EDGE_TOKEN: ${KASKAN_EDGE_TOKEN:-}
+      KASKAN_EDGE_TOKEN: ${KASKAN_EDGE_TOKEN:?задайте KASKAN_EDGE_TOKEN (openssl rand -hex 32)}
+      KASKAN_TRUSTED_PROXY_HOPS: 2
       # бэкенд по имени с сетью: короткое имя backend Docker может разрешить в чужой контейнер
-      # сети Caddy с тем же именем (nginx отдал бы ему пароли и куки). Не разрешилось - backend
+      # сети Caddy с тем же именем (nginx отдал бы ему пароли и куки). Не разрешилось - фронтенд
+      # не стартует (в журнале - что проверить), а не уходит на короткое имя
       KASKAN_BACKEND_HOST: backend.${COMPOSE_PROJECT_NAME:-kaskan}_app
       # подсеть сети Caddy закрыта для порта SBOM 8081 (его забирает только бэкенд)
       KASKAN_EDGE_NETWORK: ${KASKAN_CADDY_NETWORK:-caddy}
@@ -51,8 +53,8 @@ services:
       caddy.@denied.1_not.path: /api/collector/install.sh /api/collector/manifest.txt /api/collector/manifest.sig /api/collector/install.ps1 /api/collector/manifest-windows.txt /api/collector/manifest-windows.sig /api/collector/manifest-windows-legacy.txt /api/collector/manifest-windows-legacy.sig /api/collector/kaskan-agent-legacy.exe /api/collector/download/* /api/collector/hello /api/collector/enroll /api/collector/report /api/collector/agent/poll /api/probe/enroll /api/probe/poll /api/probe/report
       caddy.abort: "@denied"
       caddy.reverse_proxy: "{{upstreams 8080}}"
-      # токен своего прокси для nginx фронтенда (см. выше); без токена - заглушка, nginx ее не смотрит
-      caddy.reverse_proxy.header_up: "X-Kaskan-Edge ${KASKAN_EDGE_TOKEN:-none}"
+      # токен своего прокси для nginx фронтенда (см. выше)
+      caddy.reverse_proxy.header_up: "X-Kaskan-Edge ${KASKAN_EDGE_TOKEN:?задайте KASKAN_EDGE_TOKEN}"
 
 networks:
   caddy:

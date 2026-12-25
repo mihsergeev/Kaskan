@@ -89,7 +89,7 @@ export function DeepWait({ job, span, isAdmin, compact = false, onStarted }: {
           {t('Запустить сейчас')}
         </button>
       )}
-      {error && <span className="form-error small">{error}</span>}
+      {error && <span role="alert" className="form-error small">{error}</span>}
     </span>
   )
 }

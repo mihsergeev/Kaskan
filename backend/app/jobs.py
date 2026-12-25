@@ -101,8 +101,6 @@ async def set_scan_parallel(db: AsyncSession, value: int) -> None:
     stmt = insert(AppSetting).values(key=PARALLEL_KEY, value=str(value))
     await db.execute(stmt.on_conflict_do_update(index_elements=[AppSetting.key], set_={"value": stmt.excluded.value}))
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
-# сколько начал мест «не проверено» (result["unchecked"]) принимается от сканера
-MAX_UNCHECKED = 2000
 PAUSED_KEY = "scans_paused"
 LOCK_ID = 7_301_001  # pg_advisory lock планировщика: один экземпляр на базу
 
@@ -483,17 +481,17 @@ async def finish(db: AsyncSession, job_id: int, runner: str, status: str, result
         # Находки живут в своей таблице; в результате задачи остаются счетчики.
         items = result.pop("findings") or []
         coverage = [c for c in result.get("coverage") or [] if isinstance(c, str)]
-        # места, которые сканер не проверил, хотя источник покрыт (ошибка HTTP на порту, IPv6 без выхода):
-        # их открытые находки не закрываются. Старый сканер поля не шлет - закрытие как раньше
-        raw_unchecked = result.get("unchecked") if isinstance(result.get("unchecked"), list) else []
-        unchecked = tuple(dict.fromkeys(u[:300] for u in raw_unchecked[:MAX_UNCHECKED]
-                                        if isinstance(u, str) and u.strip()))
+        # места, которые сканер не проверил, хотя источник покрыт (ошибка HTTP на порту, IPv6 без выхода), - для
+        # всех источников или для одного (шаблоны nuclei network, упавшие на порту): их открытые находки не
+        # закрываются. Старый сканер шлет только список мест, совсем старый - ничего (закрытие как раньше)
+        unchecked, unchecked_by = findings.parse_unchecked(result)
         if status == "succeeded" and isinstance(items, list):
             # сайт за CDN: место находок на адресе CDN - имя сайта и порт (адреса набора меняются от скана к скану)
             host = cdn_place.site_host(await db.get(Asset, job.asset_id))
             ports = cdn_place.cdn_ports(result) if host else set()
             cdn_place.relocate(items, ports, host)
             result["findings_stats"] = await findings.ingest(db, job, items, coverage, unchecked=unchecked,
+                                                             unchecked_by=unchecked_by,
                                                              moved=cdn_place.mover(ports, host))
         else:
             result["findings_stats"] = {"skipped": len(items) if isinstance(items, list) else 0}

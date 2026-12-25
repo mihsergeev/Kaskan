@@ -7,7 +7,7 @@ import { latestOnly } from '../../latest'
 import { useI18n } from '../../i18n'
 import { FINDING_STATUS_LABEL, SEVERITIES, SEVERITY_LABEL, SOURCE_LABEL, findingText } from '../../labels'
 import { SeverityMark } from '../../glyphs'
-import { MutedPill, SeverityPill } from '../../ui'
+import { MutedPill, SeverityPill, tabListKeys } from '../../ui'
 import { EmptyState } from '../../illustrations'
 import { FindingModal } from './FindingModal'
 import { PackageVulnList, PriorityStats } from './PackageVulns'
@@ -16,6 +16,9 @@ import { collapsedCount, groupShared } from './sharedPlace'
 
 type StatusFilter = 'open' | 'accepted' | 'false_positive' | 'fixed' | 'all'
 type Mode = 'findings' | 'packages'
+
+/** Сколько находок запрашивать: больше - уточнять фильтром */
+const FINDINGS_LIMIT = 500
 
 /** group - находки одной службы (тот же IP:порт и правило) на нескольких объектах одной строкой
  *  (sharedPlace.ts); без него - строка на находку с подписью «та же служба еще у N объектов». */
@@ -97,7 +100,7 @@ export function FindingsPage({ me, preset = null }: { me: Me; preset?: string | 
     // сузил ли список фильтр: пустой результат тогда - «ничего не найдено», а не «все чисто»
     const narrowed = Boolean(sev || q.trim())
     const isLatest = start()
-    listFindings({ status, severity: sev || undefined, q: q.trim(), limit: 500, kind: 'findings', muted: showMuted || undefined })
+    listFindings({ status, severity: sev || undefined, q: q.trim(), limit: FINDINGS_LIMIT, kind: 'findings', muted: showMuted || undefined })
       .then((items) => { if (isLatest()) { setRows(items); setShown({ narrowed }); setError(null) } })
       .catch((err) => { if (isLatest()) setError(errorText(err, t)) })
   }, [status, sev, q, showMuted, t, start])
@@ -141,10 +144,10 @@ export function FindingsPage({ me, preset = null }: { me: Me; preset?: string | 
         ))}
       </div>
       <div className="card" style={{ marginTop: '1rem' }}>
-        <div className="tabs" role="tablist">
+        <div className="tabs" role="tablist" aria-label={t('Статус находок')} onKeyDown={tabListKeys}>
           {([['open', 'Открытые'], ['accepted', 'Риск принят'], ['false_positive', 'Ложные'], ['fixed', 'Исправленные'],
             ['all', 'Все']] as [StatusFilter, string][]).map(([s, l]) => (
-            <button key={s} role="tab" aria-selected={status === s} className={status === s ? 'tab tab-active' : 'tab'}
+            <button key={s} role="tab" aria-selected={status === s} tabIndex={status === s ? 0 : -1} className={status === s ? 'tab tab-active' : 'tab'}
               onClick={() => setStatus(s)}>{t(l)}</button>
           ))}
         </div>
@@ -185,6 +188,9 @@ export function FindingsPage({ me, preset = null }: { me: Me; preset?: string | 
         )) : (
           <>
             <FindingsTable rows={rows} onOpen={setOpen} group={group} />
+            {rows.length >= FINDINGS_LIMIT && (
+              <p className="muted small">{t('Показаны первые {n}, уточните фильтр.', { n: rows.length })}</p>
+            )}
             {group && collapsedCount(groupShared(rows, true)) > 0 && (
               <p className="muted small" data-collapsed="">
                 {t('Находки одной службы (тот же IP:порт и правило) на нескольких объектах показаны одной строкой, свернуто: {n}. Счетчики и сроки считаются по каждому объекту.',

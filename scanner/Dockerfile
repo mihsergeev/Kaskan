@@ -4,9 +4,9 @@
 # архивов тегов зафиксированы при добавлении версии (testssl.sh своих сумм не публикует).
 # Сканеры сами бывают целью атак на цепочку поставки (Trivy, март 2026),
 # поэтому обновление версии - только вместе с обновлением суммы и ревью.
-ARG PY_BASE=python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+ARG PY_BASE=python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 # тот же образ Go, что у коллектора (lab.py, .github/workflows/ci.yml)
-ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+ARG GO_IMAGE=golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
 ARG NUCLEI_VERSION=3.11.1
 
 # --- Nuclei из исходников ---
@@ -35,19 +35,19 @@ RUN --network=none \
 
 FROM ${PY_BASE} AS tools
 ARG NUCLEI_VERSION
-ARG TEMPLATES_VERSION=10.5.2
-ARG TEMPLATES_SHA256=016b7abbf931d4d1a851a5a568e44510dc61691dc8a5202e3b24e701515ec574
+ARG TEMPLATES_VERSION=10.5.4
+ARG TEMPLATES_SHA256=403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2
 ARG TESTSSL_VERSION=3.2.5
 ARG TESTSSL_SHA256=23bb53d50ae093b89631e9fff547c087f632bf35f7a3d7dc78dd4ffff56cd779
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /dl
-RUN curl -fsSL -o templates.tar.gz \
+RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o templates.tar.gz \
       "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/v${TEMPLATES_VERSION}.tar.gz" \
     && echo "${TEMPLATES_SHA256}  templates.tar.gz" | sha256sum -c - \
     && mkdir -p /opt/nuclei-templates \
     && tar -xzf templates.tar.gz -C /opt/nuclei-templates --strip-components=1 \
-    && curl -fsSL -o testssl.tar.gz \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o testssl.tar.gz \
       "https://github.com/testssl/testssl.sh/archive/refs/tags/v${TESTSSL_VERSION}.tar.gz" \
     && echo "${TESTSSL_SHA256}  testssl.tar.gz" | sha256sum -c - \
     && mkdir -p /opt/testssl \
@@ -68,7 +68,7 @@ RUN set -eu; \
       arm64) T=Linux-ARM64; TS=$TRIVY_SHA256_ARM64 ;; \
       *) echo "unsupported arch $TARGETARCH"; exit 1 ;; \
     esac; \
-    curl -fsSL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_${T}.tar.gz"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_${T}.tar.gz"; \
     echo "$TS  trivy.tgz" | sha256sum -c -; \
     mkdir -p /opt/sbom-tools; \
     tar -xzf trivy.tgz -C /opt/sbom-tools trivy; \
@@ -77,10 +77,10 @@ RUN set -eu; \
 # --- зависимости Python: их ставит pip сборочной стадии, в рабочий образ идет только venv ---
 FROM ${PY_BASE} AS pydeps
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
-# pip базового образа (26.2.2) несет вендорные urllib3 2.7.0 и msgpack 1.1.2 с уязвимостями:
-# и для сборки ставим 26.3 по точной версии и SHA-256 колеса с PyPI.
-ARG PIP_VERSION=26.3
-ARG PIP_SHA256=f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+# pip базового образа не обновляется вместе с выпусками pip (в нем бывают вендорные urllib3 и
+# msgpack с уязвимостями): для сборки ставим 26.3.1 по точной версии и SHA-256 колеса с PyPI.
+ARG PIP_VERSION=26.3.1
+ARG PIP_SHA256=5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb
 RUN echo "pip==${PIP_VERSION} --hash=sha256:${PIP_SHA256}" > /tmp/pip.req \
     && pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/pip.req \
     && rm /tmp/pip.req \
@@ -103,15 +103,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     KASKAN_NUCLEI_TEMPLATES=/opt/nuclei-templates
 # Зависимости testssl.sh: bash, ps, hexdump, dig; ssh - сбор коллектором по
 # SSH. Пакеты Debian подписаны, база закреплена по дайджесту.
-# login.defs и passwd (shadow) - точечно, по точной версии из подписанного репозитория
-# (исправление CVE-2026-150246 в 1:4.17.5-0+deb13u1), без общего upgrade. Убрать ARG и строку
-# пакетов, когда базовый образ получит эту версию (или новее).
 # pip рабочему образу не нужен: удаляем его и колесо ensurepip вместе с вендорными
 # setuptools 70.3.0 (pkg_resources), urllib3 и msgpack. Код и зависимости их не импортируют.
-ARG SHADOW_VERSION=1:4.17.5-0+deb13u1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bsdextrautils procps bind9-dnsutils ca-certificates openssh-client \
-      "login.defs=${SHADOW_VERSION}" "passwd=${SHADOW_VERSION}" \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall -q -y pip setuptools wheel \
     && rm -rf "$(python -c 'import ensurepip, os; print(os.path.dirname(ensurepip.__file__))')/_bundled"

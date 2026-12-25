@@ -114,7 +114,7 @@ export function ProbeTab() {
               placeholder={t('например, probe-de-hetzner')} aria-label={t('Имя узла')} />
           </div>
           <p className="muted small">{t('Имя видно в карточке сервера: «с узла <имя>: открыт». Удобно назвать по стране или провайдеру.')}</p>
-          {error && <p className="form-error">{error}</p>}
+          {error && <p role="alert" className="form-error">{error}</p>}
           <div className="actions">
             <button type="submit" disabled={busy || !name.trim()}>{t('Получить команду установки')}</button>
             <button type="button" className="ghost" onClick={() => { setForm(false); setError(null) }}>{t('Отмена')}</button>
@@ -157,7 +157,7 @@ export function ProbeTab() {
         </div>
       )}
 
-      {!form && error && <p className="form-error">{error}</p>}
+      {!form && error && <p role="alert" className="form-error">{error}</p>}
 
       <div className="card">
         {data === null ? <p className="muted">{t('Загрузка…')}</p> : data.nodes.length === 0 ? (

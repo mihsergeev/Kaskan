@@ -9,7 +9,7 @@ import pytest
 
 from app.collector import service
 from app.config import get_settings
-from tests.conftest import make_asset, make_client
+from tests.conftest import elevate, make_asset, make_client
 
 PANEL = "https://kaskan.example.invalid"
 HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthc2thbi1zeW50aGV0aWMtdGVzdC1rZXktMDAwMDAx"
@@ -23,6 +23,7 @@ def auto(monkeypatch):
 
 
 async def _connection(admin, asset_id, mode="once", **extra):
+    await elevate(admin)
     r = await admin.post(f"/api/assets/{asset_id}/connections", json={"mode": mode, "panel_url": PANEL, **extra})
     assert r.status_code == 201, r.text
     return r.json()

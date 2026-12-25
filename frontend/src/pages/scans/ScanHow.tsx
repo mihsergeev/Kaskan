@@ -8,6 +8,7 @@ import {
   type ApiHit, type GapReason, type MailView, type NucleiView, type ProductView, type StageTime, type StorageState,
   waybackView, type WaybackKind, type WaybackView,
   jsapiView, type JsapiState, type JsapiView,
+  scanLimits,
 } from './scanSummary'
 import './ScanHow.css'
 
@@ -75,13 +76,15 @@ export function ScanHow({ result }: { result: DiscoveryResult }) {
   const products = productViews(result)
   const wayback = waybackView(result.wayback)
   const jsapi = jsapiView(result.jsapi)
-  if (times.length === 0 && gaps.length === 0 && !nuclei && !mail && products.length === 0 && !wayback && !jsapi) {
+  const limits = scanLimits(result)
+  if (times.length === 0 && gaps.length === 0 && !nuclei && !mail && products.length === 0 && !wayback && !jsapi && !limits) {
     return null
   }
   const covered = Array.isArray(result.coverage) && result.coverage.includes('mta_sts')
   return (
     <section className="scan-how" aria-labelledby="scan-how-title">
       <h3 id="scan-how-title">{t('Как проверяли')}</h3>
+      {limits && <LimitsPart result={result} />}
       {times.length > 0 && <StageTimes times={times} t={t} />}
       {gaps.length > 0 && (
         <div className="scan-how__part scan-how__gaps">
@@ -100,6 +103,40 @@ export function ScanHow({ result }: { result: DiscoveryResult }) {
       {wayback && <WaybackPart wayback={wayback} fmt={fmt} t={t} lang={lang} />}
       {jsapi && <JsapiPart jsapi={jsapi} fmt={fmt} t={t} />}
     </section>
+  )
+}
+
+/** Что скан не проверил или урезал: только веб-порты, адреса без маршрута, отброшенные и сокращенные находки.
+ *  Быстрая проверка показывает его отдельно (у нее нет «Как проверяли»). */
+export function LimitsPart({ result, standalone = false }: { result: DiscoveryResult; standalone?: boolean }) {
+  const { t } = useI18n()
+  const limits = scanLimits(result)
+  if (!limits) return null
+  if (standalone) return <div className="scan-how"><LimitsPart result={result} /></div>
+  return (
+    <div className="scan-how__part scan-how__gaps">
+      <h4>{t('Ограничения проверки')}</h4>
+      <ul>
+        {limits.webOnly && (
+          <li>{t('Проверены только веб-порты: к проверкам сервер по имени допущен только подтверждением владения, а оно открывает лишь веб-порты.')}</li>
+        )}
+        {limits.skippedIps.length > 0 && (
+          <li>
+            {t('Не проверены адреса без маршрута от сканера ({n}):', { n: limits.skippedIps.length })}{' '}
+            <span className="mono break">{limits.skippedIps.join(', ')}</span>
+            <span className="muted"> · {t('обычно это IPv6, а в сети сканера IPv6 выключен')}</span>
+          </li>
+        )}
+        {limits.dropped > 0 && (
+          <li>
+            {t('Отброшено находок сверх предела: {n}.', { n: limits.dropped })}
+            {limits.droppedSources.length > 0 && <> {t('Источники')}: <span className="mono">{limits.droppedSources.join(', ')}</span>.</>}
+            {' '}{t('Их прошлые находки не закрыты.')}
+          </li>
+        )}
+        {limits.trimmed && <li>{t('Итог не влезал в предел размера: длинные тексты находок сокращены.')}</li>}
+      </ul>
+    </div>
   )
 }
 

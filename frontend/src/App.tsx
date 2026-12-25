@@ -7,6 +7,7 @@ import { GearMenu, savedIdle, useIdleLogout, type IdleMinutes } from './GearMenu
 import { HeaderIcon } from './HeaderIcon'
 import { useI18n } from './i18n'
 import { LoginPage } from './LoginPage'
+import { Modal } from './Modal'
 import { BrandingProvider, OrgLogo, useBranding } from './OrgLogo'
 import { lazyPage } from './lazyPage'
 import { OverviewPage } from './pages/OverviewPage'
@@ -97,6 +98,18 @@ function QueueStatus({ onOpen }: { onOpen: () => void }) {
 }
 
 /** Название организации во вкладке браузера, в том числе до входа: «ACME · Kaskan». */
+/** Поиск упал при отрисовке: окно с объяснением вместо пустоты. Закрытие убирает и сбой: следующее открытие
+ *  поиска - заново. */
+function SearchFailed({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n()
+  return (
+    <Modal title={t('Поиск по панели')} onClose={onClose}>
+      <p role="alert">{t('Поиск не открылся. Ошибка записана в журнал ошибок панели.')}</p>
+      <div className="actions"><button type="button" onClick={onClose}>{t('Закрыть')}</button></div>
+    </Modal>
+  )
+}
+
 function useTabTitle() {
   const company = useBranding().branding?.company_name
   useEffect(() => {
@@ -220,7 +233,7 @@ function Shell() {
   return (
     <SystemProvider enabled={me?.role === 'admin'}>
     <div className="shell">
-      <UpdateBanner />
+      <ErrorBoundary fallback={null}><UpdateBanner /></ErrorBoundary>
       <header className="topbar">
         <div className="topbar-inner">
           {me && (
@@ -252,9 +265,11 @@ function Shell() {
                   <SearchIcon />
                   <kbd>{searchKeys}</kbd>
                 </button>
-                <QueueStatus key={me.id} onOpen={() => go('scans')} />
-                <GearMenu me={me} version={version} serverBuild={serverBuild} theme={theme} onTheme={applyTheme} idle={idle} onIdle={setIdle}
-                  onSignOut={signOut} />
+                <ErrorBoundary fallback={null}><QueueStatus key={me.id} onOpen={() => go('scans')} /></ErrorBoundary>
+                <ErrorBoundary fallback={null}>
+                  <GearMenu me={me} version={version} serverBuild={serverBuild} theme={theme} onTheme={applyTheme} idle={idle} onIdle={setIdle}
+                    onSignOut={signOut} />
+                </ErrorBoundary>
               </>
             ) : (
               <>
@@ -302,9 +317,11 @@ function Shell() {
       )}
       </main>
       {me && searchOpen && (
-        <Suspense fallback={null}>
-          <SearchPalette me={me} sections={NAV} onGo={openFromSearch} onClose={closeSearch} />
-        </Suspense>
+        <ErrorBoundary fallback={<SearchFailed onClose={closeSearch} />}>
+          <Suspense fallback={null}>
+            <SearchPalette me={me} sections={NAV} onGo={openFromSearch} onClose={closeSearch} />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </div>
     </SystemProvider>

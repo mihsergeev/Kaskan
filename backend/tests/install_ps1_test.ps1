@@ -1,4 +1,4 @@
-﻿# Проверка Ed25519 из install.ps1 (pwsh или Windows PowerShell 5.1, любая ОС):
+﻿# Проверка Ed25519 и сравнения версий из install.ps1 (pwsh или Windows PowerShell 5.1, любая ОС):
 #   pwsh -NoProfile -File backend/tests/install_ps1_test.ps1
 # Векторы RFC 8032 (раздел 7.1, тесты 1-3) должны проходить, а испорченная подпись, s >= L,
 # неканонический y (>= p) в ключе и в R, чужое сообщение и неверная длина - отклоняться.
@@ -75,5 +75,24 @@ Check 'short signature' (Test-Ed25519 $pub $msg ([byte[]]$sig[0..62])) $false
 Check 'short key' (Test-Ed25519 ([byte[]]$pub[0..30]) $msg $sig) $false
 Check 'fingerprint' ((Get-KeyFingerprint ([Convert]::ToBase64String($pub))) -match '^SHA256:[A-Za-z0-9+/]{43}$') $true
 
+# Compare-VersionLess (раздел «сборка»): та же семантика, что у versionLess агента, ver_lt install.sh и
+# version_less панели (VERSION_CASES в test_collector_release.py). Регрессия: пред-выпуск не учитывался,
+# 1.0.0-rc1 не считалась младше 1.0.0 и проходила мимо MinVersion и проверки отката
+$verBegin = $src.IndexOf('function Compare-VersionFields(')
+$verEnd = if ($verBegin -ge 0) { $src.IndexOf('function Get-InstalledVersion', $verBegin) } else { -1 }
+if ($verBegin -lt 0 -or $verEnd -le $verBegin) { throw 'install.ps1: Compare-VersionLess not found' }
+. ([scriptblock]::Create($src.Substring($verBegin, $verEnd - $verBegin)))
+$versionCases = @(
+    @('0.9.1', '0.10.0', $true), @('0.10.0', '0.9.1', $false), @('0.12.0', '0.12.0', $false), @('0.12', '0.12.0', $false),
+    @('v0.12.0', '0.13', $true), @('dev', '0.1.0', $true), @('', '0.0.1', $true), @('0.12.0', '0.12.0-1', $true),
+    @('0.12.0', '0.12.1', $true), @('1.0.0', '', $false), @('99999999999999999999.0', '100000000000000000000.0', $true),
+    @('1.0.0-rc1', '1.0.0', $true), @('1.0.0', '1.0.0-rc1', $false), @('0.12.0', '1.0.0-rc1', $true),
+    @('1.0.0-rc1', '0.12.0', $false), @('1.0.0-rc1', '1.0.0-rc2', $true), @('1.0.0-beta.2', '1.0.0-rc.1', $true),
+    @('1.0.0-alpha', '1.0.0-beta', $true), @('1.0.0-RC1', '1.0.0-rc1', $false), @('1.0.0-rc1', '1.0.0-1', $true)
+)
+foreach ($c in $versionCases) {
+    Check "version $($c[0]) < $($c[1])" (Compare-VersionLess $c[0] $c[1]) $c[2]
+}
+
 if ($fail -gt 0) { Write-Host "$fail check(s) failed"; exit 1 }
-Write-Host 'all Ed25519 checks passed'
+Write-Host 'all Ed25519 and version checks passed'

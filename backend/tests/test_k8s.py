@@ -8,6 +8,7 @@ import datetime as dt
 import gzip
 import json
 
+import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -34,6 +35,21 @@ def ca_pem() -> str:
             .serial_number(1).not_valid_before(now).not_valid_after(now + dt.timedelta(days=1))
             .sign(key, hashes.SHA256()))
     return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def test_ca_with_non_ascii_ia5_name_is_bad_ca():
+    """cryptography 51 не загружает сертификат с не-ASCII в IA5String имени: это bad_ca, а не ошибка 500."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "k3s-server-ca"),
+                      x509.NameAttribute(NameOID.EMAIL_ADDRESS, "adminXX@example.invalid")])
+    now = dt.datetime.now(dt.UTC)
+    der = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+           .serial_number(1).not_valid_before(now).not_valid_after(now + dt.timedelta(days=1))
+           .sign(key, hashes.SHA256())).public_bytes(serialization.Encoding.DER)
+    bad = der.replace(b"adminXX", "admin\u00e9".encode())
+    pem = "-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(bad).decode() + "-----END CERTIFICATE-----\n"
+    with pytest.raises(k8s.AccessError, match="^bad_ca$"):
+        k8s.ca_summary(pem)
 
 
 def pod(ns, name, *, privileged=False, host_path=None, ro=False, host_network=False, image="nginx:1.27"):
@@ -194,3 +210,60 @@ async def test_generic_api_cannot_queue_k8s(app, admin):
     await add_rule(admin, "cidr", "192.0.2.0/24")
     r = await admin.post(f"/api/assets/{a['id']}/jobs", json={"kind": "k8s", "profile": "standard"})
     assert r.status_code in (400, 422), r.text
+
+
+def test_roles_granted_to_everyone():
+    """Роль не из DEFAULT_PUBLIC_ROLES, выданная группам всех учеток (system:authenticated, system:serviceaccounts[:ns])
+    или анонимным, - critical и в ClusterRoleBinding, и в RoleBinding. Раньше system:* отбрасывались целиком:
+    cluster-admin для system:authenticated не давал находки, а RoleBinding не проверялись вовсе."""
+    report = {
+        "cluster_role_bindings": [
+            {"name": "all-admins", "role": "cluster-admin", "role_kind": "ClusterRole",
+             "subjects": [{"kind": "Group", "name": "system:authenticated"}]},
+            {"name": "sa-edit", "role": "edit", "role_kind": "ClusterRole",
+             "subjects": [{"kind": "Group", "name": "system:serviceaccounts"}]},
+            # выдано по умолчанию: не ошибка настройки
+            {"name": "system:basic-user", "role": "system:basic-user", "role_kind": "ClusterRole",
+             "subjects": [{"kind": "Group", "name": "system:authenticated"}]},
+            # учетка с таким именем, а не группа, - не «все»
+            {"name": "odd-user", "role": "view", "role_kind": "ClusterRole",
+             "subjects": [{"kind": "User", "name": "system:authenticated"}]},
+        ],
+        "role_bindings": [
+            {"namespace": "apps", "name": "anon-read", "role": "view", "role_kind": "ClusterRole",
+             "subjects": [{"kind": "User", "name": "system:anonymous"}]},
+            {"namespace": "apps", "name": "ns-sa", "role": "deployer", "role_kind": "Role",
+             "subjects": [{"kind": "Group", "name": "system:serviceaccounts:apps"}]},
+            {"namespace": "apps", "name": "one-sa", "role": "deployer", "role_kind": "Role",
+             "subjects": [{"kind": "ServiceAccount", "name": "ci", "namespace": "apps"}]},
+        ],
+    }
+    got = {(f["rule_id"], f["location"], f["severity"]) for f in k8s.findings(report, None, dt.date(2026, 12, 25))}
+    assert got == {
+        ("k8s.anonymous_access", "crb:all-admins", "critical"),
+        ("k8s.anonymous_access", "crb:sa-edit", "critical"),
+        ("k8s.anonymous_access", "rb:apps/anon-read", "critical"),
+        ("k8s.anonymous_access", "rb:apps/ns-sa", "critical"),
+    }
+    titles = {f["location"]: f["title"] for f in k8s.findings(report, None, dt.date(2026, 12, 25))}
+    assert titles["rb:apps/anon-read"] == "Role in namespace apps granted to anonymous users"
+    assert "every authenticated user" in titles["crb:all-admins"]
+
+
+def test_hostpath_runtime_sockets_and_system_subpaths():
+    """Сокет рантайма - critical и с readOnly (подключиться к сокету на томе только для чтения можно), путь внутри
+    системного каталога - high и с readOnly. Раньше сравнивались только точные пути, и /run/containerd/containerd.sock
+    только на чтение получал medium."""
+    pods = [pod("apps", "ctrd", host_path="/run/containerd/containerd.sock", ro=True),
+            pod("apps", "dockersock", host_path="/var/run/docker.sock", ro=True),
+            pod("apps", "crio", host_path="/var/run/crio/crio.sock", ro=True),
+            pod("apps", "anysock", host_path="/opt/agent/agent.sock", ro=True),
+            pod("apps", "run", host_path="/var/run/", ro=True),
+            pod("apps", "pki", host_path="/etc/kubernetes/pki", ro=True),
+            pod("apps", "etcish", host_path="/etcetera", ro=True),
+            pod("apps", "logs", host_path="/var/log/app", ro=True)]
+    got = {f["location"]: f["severity"] for f in k8s.findings({"pods": pods}, None, dt.date(2026, 12, 25))
+           if f["rule_id"] == "k8s.hostpath"}
+    assert got == {"pod:apps/ctrd": "critical", "pod:apps/dockersock": "critical", "pod:apps/crio": "critical",
+                   "pod:apps/anysock": "critical", "pod:apps/run": "critical", "pod:apps/pki": "high",
+                   "pod:apps/etcish": "medium", "pod:apps/logs": "medium"}

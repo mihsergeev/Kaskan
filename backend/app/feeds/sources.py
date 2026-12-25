@@ -625,12 +625,16 @@ async def osv(ctx: Ctx) -> tuple[int, str]:
                     if rr.status_code not in (200, 404):
                         # курсор ниже не сдвинется: иначе сбой (429, 5xx) терял бы изменение до полной загрузки
                         raise FeedError(f"OSV {eco}/{adv}.json: HTTP {rr.status_code}")
-                    if rr.status_code == 200:
-                        row, gone = _osv_row(rr.json(), eco, scope, None)
-                        if row:
-                            rows.append(row)
-                        if gone:
-                            drop.append(gone)
+                    if rr.status_code == 404:
+                        # бюллетень убран из выгрузки (в all.zip его тоже нет): удаляем и у нас, иначе его
+                        # диапазоны жили бы до следующей полной загрузки, а она при малом потоке изменений не наступает
+                        drop.append(adv)
+                        continue
+                    row, gone = _osv_row(rr.json(), eco, scope, None)
+                    if row:
+                        rows.append(row)
+                    if gone:
+                        drop.append(gone)
                 if rows or drop:
                     total += await _flush_osv(ctx, rows, drop)
         if full:
@@ -910,7 +914,7 @@ TEMPLATES_RELEASES = "https://api.github.com/repos/projectdiscovery/nuclei-templ
 # Закрепленная версия шаблонов и SHA-256 архива, сверенный при выпуске Kaskan.
 # Шаблоны исполняет сканер против всех целей, поэтому по умолчанию берем только
 # эту версию; режим latest (KASKAN_NUCLEI_TEMPLATES=latest) доверяет релизу GitHub.
-TEMPLATES_PINNED = ("10.5.2", "016b7abbf931d4d1a851a5a568e44510dc61691dc8a5202e3b24e701515ec574")
+TEMPLATES_PINNED = ("10.5.4", "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2")
 
 
 def _safe_extract(archive: Path, dest: Path) -> None:

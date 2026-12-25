@@ -290,7 +290,7 @@ function ExportTable({ data, format }: { data: ExportPreview; format: Format }) 
     <div className="card rep-export">
       <div className="card-head">
         <h3>{t('Первые строки выгрузки')}</h3>
-        <span className="muted small">{t('Строк: {n}', { n: data.total })}{data.limited ? ' · ' + t('выгрузка ограничена 100 000 строк') : ''}</span>
+        <span className="muted small">{t('Строк: {n}', { n: data.total })}{data.limited ? ' · ' + t('выгрузка ограничена 100 000 строк') : ''}{data.truncated ? ' · ' + t('в выгрузку вошли первые 20 000 объектов области') : ''}</span>
       </div>
       {data.rows.length === 0 ? (
         <EmptyState kind="notFound" size="sm" title={t('Ничего не найдено')} text={t('Под выбранные условия ничего не попадает.')} />
