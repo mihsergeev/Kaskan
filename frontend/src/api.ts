@@ -2304,6 +2304,8 @@ export type SystemStatus = {
     error: string
     owner: string
     services: { service: string; role: string; env: string; configured: boolean; connected_as: string[] }[]
+    // бэкенд: суперпользователь, пока не задан KASKAN_DB_PASSWORD_APP (нет у бэкенда до роли kaskan_app)
+    backend?: { role: string; env: string; connected_as: string; superuser: boolean }
   }
 }
 export const systemStatus = () => api<SystemStatus>('/api/system/status', { headers: BACKGROUND })

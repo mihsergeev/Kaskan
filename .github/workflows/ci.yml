@@ -66,6 +66,9 @@ jobs:
           python3 ops/release.py --self-test
           python3 ops/tests/release_ci_test.py
           sh ops/tests/release-latest-test.sh
+      # ops/backup.sh and ops/restore.sh share one lock; no docker needed, the scripts stop at the lock
+      - name: Backup and restore lock
+        run: bash ops/tests/restore-lock-test.sh
       # own network and mount namespaces: the runner's network and iptables stay as they are
       - name: Egress firewall rules
         run: sudo bash ops/tests/egress-firewall-test.sh
@@ -221,11 +224,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - run: pip install pip-audit==2.10.1
+      # pip-audit itself from a lock with hashes, in its own venv; the audit reads the hashed locks as they are
+      # (--disable-pip: nothing is resolved or installed), runtime and dev (the test images ship the dev locks)
+      - name: Install pip-audit
+        run: |
+          python -m venv "$RUNNER_TEMP/audit"
+          "$RUNNER_TEMP/audit/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: \
+            -r .github/requirements-audit.lock
       - name: Known vulnerabilities in backend dependencies
-        run: pip-audit -r backend/requirements.lock --disable-pip --require-hashes
+        run: >-
+          "$RUNNER_TEMP/audit/bin/pip-audit" --disable-pip --require-hashes --progress-spinner off
+          -r backend/requirements.lock -r backend/requirements-dev.lock
       - name: Known vulnerabilities in scanner dependencies
-        run: pip-audit -r scanner/requirements.lock --disable-pip --require-hashes
+        run: >-
+          "$RUNNER_TEMP/audit/bin/pip-audit" --disable-pip --require-hashes --progress-spinner off
+          -r scanner/requirements.lock -r scanner/requirements-dev.lock
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"

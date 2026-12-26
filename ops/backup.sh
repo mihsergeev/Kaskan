@@ -11,7 +11,7 @@
 # status.json: по ней панель показывает статус и поднимает тревогу.
 #
 # Запуск по расписанию: cron (17 3 * * * root cd /путь && ops/backup.sh) или
-# systemd-таймер. Код 75 - бэкап уже идет.
+# systemd-таймер. Код 75 - бэкап или ops/restore.sh уже идет.
 set -euo pipefail
 ROTATE=1
 for arg in "$@"; do
@@ -39,8 +39,12 @@ mkdir -p "$BACKUP_DIR"
 chmod 755 "$BACKUP_DIR" 2>/dev/null || true
 [ -w "$BACKUP_DIR" ] || die "нет прав на запись в $BACKUP_DIR (запускайте от root или владельца каталога)"
 
-exec 9>"$BACKUP_DIR/.lock"
-flock -n 9 || { say "бэкап уже идет"; exit 75; }
+# Замок общий с ops/restore.sh. Страховочный бэкап восстановления получает от него дескриптор 9 на этот же
+# файл: замок уже взят тем же открытым файлом, flock на нем проходит, новый open ждал бы сам себя.
+if ! { [ /dev/fd/9 -ef "$BACKUP_DIR/.lock" ] && flock -n 9; } 2>/dev/null; then
+	exec 9>"$BACKUP_DIR/.lock"
+	flock -n 9 || { say "бэкап уже идет"; exit 75; }
+fi
 
 STEP="подготовка"
 NAME=""

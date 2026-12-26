@@ -10,7 +10,7 @@ from app import (
     models,  # noqa: F401  регистрирует таблицы в metadata
 )
 from app.config import get_settings
-from app.db import Base
+from app.db import Base, connect_url
 
 config = context.config
 if config.config_file_name is not None:
@@ -41,7 +41,8 @@ async def _attempt(url: str, lock_timeout: str) -> None:
 
 
 async def _run_online() -> None:
-    url = config.attributes.get("db_url") or get_settings().db_url
+    # пустой пользователь (пароль KASKAN_DB_PASSWORD_APP не задан) - учетка kaskan, как у бэкенда
+    url = connect_url(config.attributes.get("db_url") or get_settings().db_url)
     lock_timeout = config.attributes.get("lock_timeout") or dbmigrate.LOCK_TIMEOUT
     pause = config.attributes.get("lock_pause", dbmigrate.PAUSE)
     config.attributes["attempts"] = await dbmigrate.with_lock_retry(lambda: _attempt(url, lock_timeout), pause=pause)

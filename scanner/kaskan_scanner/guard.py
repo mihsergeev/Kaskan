@@ -5,7 +5,8 @@
 и не быть служебным. Так ошибка или компрометация бэкенда не превращает
 сканер в инструмент для обращения к loopback, метаданным облака и т.п.
 Сети собственных интерфейсов сканера (сети docker: бэкенд, шлюз хоста) тоже
-закрыты, даже если правило области вроде 172.16.0.0/12 их накрывает.
+закрыты, даже если правило области вроде 172.16.0.0/12 их накрывает, - и IPv4,
+и IPv6 (сеть docker с enable_ipv6, свой адрес контейнера).
 Классификация совпадает с backend/app/scope.py (ip_class).
 """
 
@@ -13,6 +14,7 @@ import ipaddress
 import socket
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 _ZERO_NET = ipaddress.ip_network("0.0.0.0/8")
 # устаревшие site-local IPv6 (RFC 3879): ipaddress считает их глобальными, по смыслу это внутренняя сеть
 _SITE_LOCAL6 = ipaddress.ip_network("fec0::/10")
@@ -62,6 +64,34 @@ def local_networks(path: str = "/proc/net/route") -> list[ipaddress.IPv4Network]
     return nets
 
 
+def local_networks6(path: str = "/proc/net/ipv6_route") -> list[ipaddress.IPv6Network]:
+    """IPv6-сети интерфейсов контейнера (без маршрута по умолчанию): подсети и свои адреса (/128 из таблицы
+    local). Формат строки: сеть (32 hex), длина префикса (hex), источник, длина, шлюз, метрика, ..., интерфейс."""
+    nets: list[ipaddress.IPv6Network] = []
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return nets
+    for line in lines:
+        cols = line.split()
+        if len(cols) < 10:
+            continue
+        try:
+            plen = int(cols[1], 16)
+            if plen:
+                nets.append(ipaddress.IPv6Network((int(cols[0], 16), plen), strict=False))
+        except ValueError:
+            continue
+    return list(dict.fromkeys(nets))
+
+
+def own_network(ip: IPAddress, nets: list[IPNetwork]) -> bool:
+    """Адрес в сети собственных интерфейсов сканера (IPv4 и в виде ::ffff:a.b.c.d, IPv6)."""
+    addr = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else ip
+    return any(addr.version == n.version and addr in n for n in nets)
+
+
 def ip_class(ip: IPAddress) -> str:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         return ip_class(ip.ipv4_mapped)
@@ -103,9 +133,10 @@ def routable(ip: str) -> bool:
 
 class Guard:
     def __init__(self, allowed: list[str], *, allow_loopback: bool = False,
-                 own_networks: list[ipaddress.IPv4Network] | None = None):
+                 own_networks: list[IPNetwork] | None = None):
         self.allowed = {ipaddress.ip_address(a) for a in allowed}
-        self.own_networks = local_networks() if own_networks is None else own_networks
+        self.own_networks: list[IPNetwork] = ([*local_networks(), *local_networks6()] if own_networks is None
+                                              else list(own_networks))
         # только для тестов сканера на локальном сервере
         self._allow_loopback = allow_loopback
 
@@ -115,7 +146,10 @@ class Guard:
             raise Refused(f"{addr} not in job targets")
         if ip_class(addr) == "forbidden" and not (self._allow_loopback and addr.is_loopback):
             raise Refused(f"{addr} is a forbidden address")
-        v4 = addr.ipv4_mapped if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped else addr
-        if v4.version == 4 and any(v4 in n for n in self.own_networks):
+        if own_network(addr, self.own_networks):
             raise Refused(f"{addr} is in the scanner's own network")
         return addr
+
+    def own(self, ip: IPAddress) -> bool:
+        """Адрес в собственной сети сканера (для выборки адресов без check: mail, storage)."""
+        return own_network(ip, self.own_networks)

@@ -103,6 +103,40 @@ services:
       timeout: 3s
       retries: 12
 
+  # Разовый шаг под суперпользователем базы перед бэкендом (backend/app/dbsetup.py): роль бэкенда kaskan_app
+  # (пароль KASKAN_DB_PASSWORD_APP) становится владельцем базы и ее объектов и получает право управлять ролями
+  # сервисов. Пароль суперпользователя есть только здесь и у db: бэкенд работает без прав суперпользователя и из
+  # базы в контейнер db не выйдет (COPY ... TO PROGRAM, чтение файлов сервера). Идемпотентен, идет при каждом
+  # docker compose up. Пустой KASKAN_DB_PASSWORD_APP - роль без входа, бэкенд ходит учеткой kaskan, как раньше.
+  db-setup:
+    image: ghcr.io/mihsergeev/kaskan-backend:${KASKAN_VERSION}
+    # образ скачивает (или собирает) сервис backend
+    pull_policy: never
+    command: ["python", "-m", "app.dbsetup"]
+    restart: "no"
+    logging: *default-logging
+    mem_limit: 256m
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    environment:
+      KASKAN_DB_URL: postgresql+asyncpg://kaskan:${KASKAN_DB_PASSWORD}@db:5432/kaskan
+      KASKAN_DB_PASSWORD_APP: ${KASKAN_DB_PASSWORD_APP:-}
+      # только для проверки, что пароли всех ролей разные
+      KASKAN_DB_PASSWORD_FEEDS: ${KASKAN_DB_PASSWORD_FEEDS:-}
+      KASKAN_DB_PASSWORD_MATCHER: ${KASKAN_DB_PASSWORD_MATCHER:-}
+      KASKAN_DB_PASSWORD_NOTIFIER: ${KASKAN_DB_PASSWORD_NOTIFIER:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - db
+
   backend:
     image: ghcr.io/mihsergeev/kaskan-backend:${KASKAN_VERSION:?задайте тег релиза, например 0.1.0}
     build:
@@ -120,7 +154,9 @@ services:
     tmpfs:
       - /tmp:size=64m
     environment:
-      KASKAN_DB_URL: postgresql+asyncpg://kaskan:${KASKAN_DB_PASSWORD}@db:5432/kaskan
+      # роль kaskan_app (без прав суперпользователя), если задан KASKAN_DB_PASSWORD_APP; иначе пользователь
+      # пуст -> учетка kaskan, как раньше (предупреждение в разделе «Система»). Миграции - той же ролью
+      KASKAN_DB_URL: postgresql+asyncpg://${KASKAN_DB_PASSWORD_APP:+kaskan_app}:${KASKAN_DB_PASSWORD_APP:-${KASKAN_DB_PASSWORD}}@db:5432/kaskan
       # Пароли ролей feeds, matcher и notifier с узкими правами: бэкенд создает роли и выдает
       # права при старте. Новая установка без них не стартует; у работающей пустой пароль - сервис
       # ходит в базу учеткой kaskan, как до 0.11 (предупреждение в разделе «Система»).
@@ -163,6 +199,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
     # api-out: только подтверждение владения целью (DNS и файл на сайте) по
     # публичным адресам; частные адреса для этого отклоняет и сам бэкенд.
     networks:

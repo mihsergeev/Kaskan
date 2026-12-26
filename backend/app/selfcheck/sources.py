@@ -2,7 +2,8 @@
 
 - backend: файл, запеченный в образ при сборке (Trivy rootfs, backend/Dockerfile);
 - frontend и frontend-npm: запечены в образ nginx, бэкенд берет их с внутреннего порта 8081;
-- db: запечен в образ PostgreSQL, бэкенд читает его через pg_read_file (учетка владельца базы);
+- db: запечен в образ PostgreSQL, бэкенд читает его функцией kaskan_db_sbom() (app/dbsetup.py: SECURITY DEFINER
+  от суперпользователя, читает только этот файл), а без нее - pg_read_file учеткой суперпользователя;
 - collector: модули Go из buildinfo подписанных сборок kaskan-agent в каталоге раздачи;
 - scanner: присылает сам при старте (/internal/selfcheck/sbom), здесь не собирается.
 
@@ -23,13 +24,13 @@ from sqlalchemy import text
 
 from app.collector import dist as dist_mod
 from app.config import Settings
+from app.dbsetup import DB_SBOM, SBOM_FUNCTION
 from app.selfcheck import gobin
 
 log = logging.getLogger("kaskan.selfcheck")
 
 MAX_SBOM = 32 * 1024 * 1024  # байт JSON на компонент
 MAX_BINARY = 256 * 1024 * 1024
-DB_SBOM = "/usr/share/kaskan/sbom/db.cdx.json"  # путь в образе deploy/postgres
 FETCH_TIMEOUT = 5
 
 
@@ -82,11 +83,15 @@ async def frontend(base: str) -> dict[str, Got]:
 async def database(factory) -> Got:
     """SBOM образа PostgreSQL изнутри самого PostgreSQL: другого канала к контейнеру базы нет.
 
-    pg_read_file доступен владельцу базы (суперпользователь из POSTGRES_USER); у урезанной
-    учетки прав не будет - это «нет данных», а не сбой."""
+    Роль kaskan_app читает его функцией kaskan_db_sbom(), которую создает шаг db-setup (app/dbsetup.py). Без
+    функции (база до этого шага) - pg_read_file, он доступен только суперпользователю; у урезанной учетки прав
+    не будет - это «нет данных», а не сбой."""
     try:
         async with factory() as db:
-            raw = await db.scalar(text("SELECT pg_read_file(:p)"), {"p": DB_SBOM})
+            if await db.scalar(text("SELECT to_regprocedure(:f) IS NOT NULL"), {"f": f"public.{SBOM_FUNCTION}()"}):
+                raw = await db.scalar(text(f"SELECT public.{SBOM_FUNCTION}()"))
+            else:
+                raw = await db.scalar(text("SELECT pg_read_file(:p)"), {"p": DB_SBOM})
             await db.rollback()
     except Exception as exc:  # noqa: BLE001 - любой отказ базы здесь - просто нет данных
         msg = str(exc).lower()

@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # frontend/package.json и package-lock.json, KASKAN_VERSION в .env.example и в CHANGELOG.md,
 # ops/check-consistency.py сверяет все места в CI. Исправления между выпусками - пересборки
 # той же версии: их отличает номер сборки (/api/health, поле build).
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 
 
 class Settings(BaseSettings):
@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     db_password_feeds: str = ""
     db_password_matcher: str = ""
     db_password_notifier: str = ""
+    # Пароль роли бэкенда kaskan_app (app/dbsetup.py). Нужен разовому шагу db-setup, который создает роль и
+    # передает ей объекты базы; сам бэкенд получает его в адресе KASKAN_DB_URL.
+    db_password_app: str = ""
 
     # Сессия: абсолютный срок от входа и срок простоя. Кука httpOnly, токен в
     # базе хранится только хэшем, выход и смена пароля отзывают сессии сразу.

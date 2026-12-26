@@ -354,8 +354,31 @@ async def nuclei(kind: str, targets: list[str], workdir: Path, hostname: str | N
 # - что не проверено по журналу ошибок (-elog), считает http_gaps (по шаблонам) и network_gaps;
 # - ошибок по итогу -stats не меньше NUCLEI_ERROR_SHARE от запросов - не целиком проверены все цели прогона
 #   (ошибки не всегда удается отнести к адресу). Такие цели вызывающий кладет в result["unchecked_by"].
+#
+# Счетчик errors в -stats к адресу не привязан, и журнал -elog объясняет его не весь (nuclei 3.11.1, исходники
+# pkg/progress и pkg/protocols/http|network/request.go): у http каждая строка журнала - это IncrementErrorsBy(1)
+# в той же ветке, а в последовательном пути (почти все шаблоны) еще и IncrementFailedRequestsBy(1), то есть
+# строка дает в errors 1 или 2; без строки журнала errors растет при ошибках до отправки (подпись, клиент,
+# генератор запросов). Поэтому долю ошибок «по цели» из -stats не посчитать: запросов по цели итог не дает.
+# В смешанном прогоне (несколько целей) порог считается по ошибкам, которых журнал не объясняет: из errors и
+# requests вычитается по одной на строку журнала (нижняя граница вклада строки - больше вычитать нельзя, иначе
+# необъясненные ошибки спрятались бы). Ошибки из журнала разбирают по своим целям http_gaps и network_gaps.
+# Проверено на живом nuclei 3.11.1 (шаблоны http/exposures/configs, сеть none): здоровая цель + сброс соединения
+# - errors 324, requests 961, строк журнала 238 (все на сбрасывающей цели): по сырому итогу 324 >= 0.3 * 961 и
+# здоровая цель тоже была «проверена не целиком», за вычетом журнала 86 < 0.3 * 723 - только по шаблонам
+# сбрасывающей цели. Здоровая + tarpit - 356, 948, 270 строк: так же. Прогон с одной целью - как раньше, по
+# сырому итогу: все ошибки там и так ее.
 NUCLEI_ERROR_SHARE = 0.3
 MAX_ELOG_BYTES = 64 * 1024 * 1024
+
+
+def error_share(stats: dict[str, int], targets: list[str], logged: int) -> bool:
+    """Большая доля ошибок в итоге -stats: тогда все цели прогона проверены не целиком. logged - строк в -elog:
+    в прогоне с несколькими целями они вычитаются из errors и requests (их разбирают по целям)."""
+    errors, requests = stats.get("errors", 0), stats.get("requests", 0)
+    if len(targets) > 1:
+        errors, requests = errors - logged, requests - logged
+    return errors >= NUCLEI_MAX_HOST_ERRORS and errors >= NUCLEI_ERROR_SHARE * max(requests, 1)
 
 
 def elog_path(out: Path) -> Path:
@@ -426,25 +449,27 @@ _UNCOUNTED_KINDS = frozenset({"unknown-error"})
 
 
 def http_failures(elog: Path, limit: int | None = None
-                  ) -> tuple[dict[tuple[str, int], set[str]], dict[tuple[str, int], int], bool]:
+                  ) -> tuple[dict[tuple[str, int], set[str]], dict[tuple[str, int], int], bool, int]:
     """Журнал -elog прогона http: (адрес, порт) -> пути упавших шаблонов, (адрес, порт) -> число ошибок, которые
-    считает -mhe, прочитан ли журнал целиком. Адрес - поле address (куда шаблон подключался), иначе input."""
+    считает -mhe, прочитан ли журнал целиком, всего строк-ошибок (и по чужим адресам). Адрес - поле address (куда
+    шаблон подключался), иначе input."""
     limit = MAX_ELOG_BYTES if limit is None else limit
     found: dict[tuple[str, int], set[str]] = {}
     counted: dict[tuple[str, int], int] = {}
-    read = 0
+    read = lines = 0
     try:
         with elog.open("rb") as f:
             for raw in f:
                 read += len(raw)
                 if read > limit:
-                    return found, counted, False
+                    return found, counted, False, lines
                 try:
                     d = json.loads(raw)
                 except (ValueError, RecursionError):
                     continue
                 if not isinstance(d, dict):
                     continue
+                lines += 1
                 where = target_address(str(d.get("address") or "")) or target_address(str(d.get("input") or ""))
                 if where is None:
                     continue
@@ -452,24 +477,21 @@ def http_failures(elog: Path, limit: int | None = None
                 if d.get("kind") not in _UNCOUNTED_KINDS:
                     counted[where] = counted.get(where, 0) + 1
     except FileNotFoundError:
-        return found, counted, True  # nuclei пишет журнал, только если были ошибки
+        return found, counted, True, lines  # nuclei пишет журнал, только если были ошибки
     except OSError:
-        return found, counted, False
-    return found, counted, True
+        return found, counted, False, lines
+    return found, counted, True, lines
 
 
 def http_gaps(targets: list[str], elog: Path, stats: dict[str, int], tpl: Path,
               rule_of: Callable[[str, Path, dict], str]) -> tuple[list[str], dict[str, list[str]]]:
     """Что прогон nuclei http (panels, tech, expose, dast) не проверил: (цели целиком, цель -> начала rule_id
-    упавших там шаблонов). Целиком - все цели при большой доле ошибок в итоге -stats или нечитаемом журнале; цель -
-    если по ее адресу ошибок, которые считает -mhe, не меньше HTTP_COUNTED_ERRORS, упал шаблон, чьих находок не
-    определить, или упавших шаблонов больше MAX_FAILED_RULES. Ошибка по адресу, которого нет среди целей, но на том
-    же хосте (шаблон со своим портом), относится ко всем целям этого хоста."""
-    errors, requests = stats.get("errors", 0), stats.get("requests", 0)
-    if errors >= NUCLEI_MAX_HOST_ERRORS and errors >= NUCLEI_ERROR_SHARE * max(requests, 1):
-        return list(targets), {}
-    found, counted, whole = http_failures(elog)
-    if not whole:
+    упавших там шаблонов). Целиком - все цели при большой доле ошибок в итоге -stats (error_share) или нечитаемом
+    журнале; цель - если по ее адресу ошибок, которые считает -mhe, не меньше HTTP_COUNTED_ERRORS, упал шаблон, чьих
+    находок не определить, или упавших шаблонов больше MAX_FAILED_RULES. Ошибка по адресу, которого нет среди целей,
+    но на том же хосте (шаблон со своим портом), относится ко всем целям этого хоста."""
+    found, counted, whole, logged = http_failures(elog)
+    if not whole or error_share(stats, targets, logged):
         return list(targets), {}
     by_addr: dict[tuple[str, int], list[str]] = {}
     for t in targets:
@@ -509,34 +531,35 @@ def http_gaps(targets: list[str], elog: Path, stats: dict[str, int], tpl: Path,
 MAX_FAILED_RULES = 300  # шаблонов с ошибкой на одном месте; больше - место целиком в incomplete
 
 
-def elog_failures(elog: Path, limit: int | None = None) -> tuple[dict[tuple[str, int], set[str]], bool]:
+def elog_failures(elog: Path, limit: int | None = None) -> tuple[dict[tuple[str, int], set[str]], bool, int]:
     """Шаблоны с ошибкой запроса по адресам из -elog: (адрес, порт) -> пути шаблонов. Строка идет и к цели (input),
     и к адресу, куда шаблон подключался (address: у части шаблонов свой порт). Второе значение - журнал прочитан
-    целиком (не больше limit и файл открылся); иначе ошибки неизвестны."""
+    целиком (не больше limit и файл открылся); иначе ошибки неизвестны. Третье - всего строк-ошибок."""
     limit = MAX_ELOG_BYTES if limit is None else limit
     found: dict[tuple[str, int], set[str]] = {}
-    read = 0
+    read = lines = 0
     try:
         with elog.open("rb") as f:
             for raw in f:
                 read += len(raw)
                 if read > limit:
-                    return found, False
+                    return found, False, lines
                 try:
                     d = json.loads(raw)
                 except (ValueError, RecursionError):
                     continue
                 if not isinstance(d, dict):
                     continue
+                lines += 1
                 path = d.get("template") if isinstance(d.get("template"), str) else ""
                 for key in ("input", "address"):
                     if where := target_address(str(d.get(key) or "")):
                         found.setdefault(where, set()).add(path)
     except FileNotFoundError:
-        return found, True  # nuclei пишет журнал, только если были ошибки
+        return found, True, lines  # nuclei пишет журнал, только если были ошибки
     except OSError:
-        return found, False
-    return found, True
+        return found, False, lines
+    return found, True, lines
 
 
 def template_rule(path: str, tpl: Path, cache: dict[str, str]) -> str:
@@ -573,13 +596,12 @@ def _place(addr: tuple[str, int]) -> str:
 def network_gaps(targets: list[str], elog: Path, stats: dict[str, int],
                  tpl: Path) -> tuple[list[str], dict[str, list[str]]]:
     """Что прогон nuclei network не проверил: (места целиком, место -> начала rule_id упавших там шаблонов).
-    Целиком - все цели при большой доле ошибок в итоге -stats или нечитаемом журнале, место - если там упал шаблон,
-    чьих находок не определить (нет файла или id), или упавших шаблонов больше MAX_FAILED_RULES."""
-    errors, requests = stats.get("errors", 0), stats.get("requests", 0)
-    if errors >= NUCLEI_MAX_HOST_ERRORS and errors >= NUCLEI_ERROR_SHARE * max(requests, 1):
-        return list(targets), {}
-    found, whole = elog_failures(elog)
-    if not whole:
+    Целиком - все цели при большой доле ошибок в итоге -stats (error_share; в network/request.go nuclei 3.11.1 каждый
+    рост errors идет вместе со строкой журнала, так что вычет строк ничего необъясненного не прячет) или нечитаемом
+    журнале, место - если там упал шаблон, чьих находок не определить (нет файла или id), или упавших шаблонов больше
+    MAX_FAILED_RULES."""
+    found, whole, logged = elog_failures(elog)
+    if not whole or error_share(stats, targets, logged):
         return list(targets), {}
     places = {a: t for t in targets if (a := target_address(t))}
     hosts = {a[0] for a in places}

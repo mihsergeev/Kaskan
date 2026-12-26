@@ -1,6 +1,7 @@
 """Роли PostgreSQL сервисов с минимальными правами.
 
-Бэкенд - владелец схемы (роль kaskan): миграции и полный доступ. Сервисы feeds (разбирает внешние
+Бэкенд - владелец схемы (роль kaskan_app, app/dbsetup.py; без KASKAN_DB_PASSWORD_APP - учетка kaskan, как
+раньше): миграции и полный доступ к своим таблицам. Сервисы feeds (разбирает внешние
 данные), matcher (разбирает SBOM с серверов) и notifier (ходит наружу) работают своими ролями
 kaskan_feeds, kaskan_matcher и kaskan_notifier: взлом одного из них не дает ни пользователей и
 сессий, ни секретов каналов, ни чужих таблиц.
@@ -28,11 +29,11 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from sqlalchemy import make_url, text
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
-from app.db import OWNER_ROLE, password_env, role_name
+from app.db import APP_PASSWORD_ENV, APP_ROLE, OWNER_ROLE, connect_url, password_env, role_name
 from app.feeds import osv_scope
 from app.feeds.store import (
     CVE_GENERATION,
@@ -181,25 +182,26 @@ INSERT_POLICY_PREFIX = "kaskan_insert"
 
 # ---------------------------------------------------------------- пароли
 
-_PASSWORD_RE = re.compile(r"[A-Za-z0-9._~+/=-]{16,128}")
+PASSWORD_RE = re.compile(r"[A-Za-z0-9._~+/=-]{16,128}")
 
 
 def passwords_from(settings) -> dict[str, str]:
     return {s: getattr(settings, f"db_password_{s}", "") or "" for s in SERVICES}
 
 
-def validate(passwords: Mapping[str, str], owner_password: str) -> None:
-    """Пароль роли попадает в адрес подключения (KASKAN_DB_URL): только безопасные для URL символы."""
+def validate(passwords: Mapping[str, str], owner_password: str, owner_env: str = "KASKAN_DB_PASSWORD") -> None:
+    """Пароль роли попадает в адрес подключения (KASKAN_DB_URL): только безопасные для URL символы.
+    owner_password - пароль из адреса бэкенда (kaskan или kaskan_app, owner_env - его переменная)."""
     seen: dict[str, str] = {}
     for svc in SERVICES:
         pw = passwords.get(svc) or ""
         if not pw:
             continue
         env = password_env(svc)
-        if not _PASSWORD_RE.fullmatch(pw):
+        if not PASSWORD_RE.fullmatch(pw):
             raise ValueError(f"{env}: 16-128 characters from A-Z a-z 0-9 . _ ~ + / = - (openssl rand -hex 32)")
         if owner_password and hmac.compare_digest(pw, owner_password):
-            raise ValueError(f"{env} must differ from KASKAN_DB_PASSWORD: the service would get the owner role")
+            raise ValueError(f"{env} must differ from {owner_env}: the service would get the backend role")
         if pw in seen:
             raise ValueError(f"{env} must differ from {seen[pw]}: each service gets its own password")
         seen[pw] = env
@@ -250,14 +252,17 @@ async def _role(conn: AsyncConnection, role: str, password: str, superuser: bool
     login = "NOLOGIN PASSWORD NULL"
     if password:
         login = "LOGIN"
-        # хэш в pg_authid читает только суперпользователь; совпал - пароль не переписываем
+        # хэш в pg_authid читает только суперпользователь; совпал - пароль не переписываем. Роль kaskan_app
+        # его не видит и ставит пароль заново (тот же пароль, новая соль): входу сервисов это не мешает
         current = (await conn.scalar(text("SELECT rolpassword FROM pg_authid WHERE rolname = :r"), {"r": role})
                    if superuser else None)
         if not scram_matches(current, password):
             login += f" PASSWORD '{scram_verifier(password)}'"
+    # SUPERUSER, CREATEDB, REPLICATION и BYPASSRLS роль без этих прав (kaskan_app) не может указывать даже со
+    # значением NO: их у ролей сервисов сбрасывает шаг db-setup под суперпользователем (app/dbsetup.py)
+    attrs = "NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS " if superuser else ""
     await conn.exec_driver_sql(
-        f"ALTER ROLE {q} NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT "
-        f"CONNECTION LIMIT {CONNECTION_LIMIT} {login}")
+        f"ALTER ROLE {q} {attrs}NOCREATEROLE NOINHERIT CONNECTION LIMIT {CONNECTION_LIMIT} {login}")
 
 
 async def ensure(conn: AsyncConnection, passwords: Mapping[str, str]) -> None:
@@ -388,14 +393,21 @@ async def apply(engine: AsyncEngine, settings) -> State:
     как раньше, а «Система» показывает ошибку."""
     global _state
     passwords = passwords_from(settings)
-    validate(passwords, make_url(settings.db_url).password or "")
+    url = connect_url(settings.db_url)
+    validate(passwords, url.password or "", APP_PASSWORD_ENV if url.username == APP_ROLE else "KASKAN_DB_PASSWORD")
     configured = tuple(s for s in SERVICES if passwords[s])
     missing = tuple(s for s in SERVICES if not passwords[s])
-    if missing and await first_start(engine):
+    # бэкенд без своей роли (пустой KASKAN_DB_PASSWORD_APP) ходит учеткой суперпользователя
+    backend_owner = url.username == OWNER_ROLE
+    if (missing or backend_owner) and await first_start(engine):
+        envs = ([APP_PASSWORD_ENV] if backend_owner else []) + [password_env(s) for s in missing]
+        subjects = (["the backend"] if backend_owner else []) + (["these services"] if missing else [])
+        who = " and ".join(subjects)
+        verb = "connects" if subjects == ["the backend"] else "connect"
         raise ValueError(
-            f"{', '.join(password_env(s) for s in missing)}: required for a new installation, otherwise these "
-            f"services connect as the database owner {OWNER_ROLE} with full access. Set each to its own value "
-            "(openssl rand -hex 32, see README, database roles)")
+            f"{', '.join(envs)}: required for a new installation, otherwise {who} {verb} as the PostgreSQL "
+            f"superuser {OWNER_ROLE} with full access. Set each to its own value (openssl rand -hex 32, see "
+            "README, database roles)")
     try:
         async with engine.begin() as conn:
             await ensure(conn, passwords)
@@ -407,6 +419,9 @@ async def apply(engine: AsyncEngine, settings) -> State:
     if missing:
         log.warning("database roles: %s connect as the owner role %s with full access; set %s (README, "
                     "database roles)", ", ".join(missing), OWNER_ROLE, ", ".join(password_env(s) for s in missing))
+    if backend_owner:
+        log.warning("database roles: the backend connects as the PostgreSQL superuser %s; set %s (README, "
+                    "database roles)", OWNER_ROLE, APP_PASSWORD_ENV)
     _state = State(applied=True, configured=configured, error="", missing=missing)
     return _state
 
@@ -420,9 +435,14 @@ async def status(db: AsyncSession) -> dict:
     rows = (await db.execute(text(
         "SELECT application_name, usename FROM pg_stat_activity "
         "WHERE datname = current_database() AND application_name LIKE 'kaskan-%'"))).all()
+    user, superuser = (await db.execute(text(
+        "SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user"))).one()
     services = []
     for svc in SERVICES:
         users = sorted({str(u) for app, u in rows if app == f"kaskan-{svc}" and u})
         services.append({"service": svc, "role": ROLES[svc], "env": password_env(svc),
                          "configured": svc in _state.configured, "connected_as": users})
-    return {"applied": _state.applied, "error": _state.error, "owner": OWNER_ROLE, "services": services}
+    return {"applied": _state.applied, "error": _state.error, "owner": OWNER_ROLE, "services": services,
+            # бэкенд: какой ролью подключен и суперпользователь ли это (пустой KASKAN_DB_PASSWORD_APP)
+            "backend": {"role": APP_ROLE, "env": APP_PASSWORD_ENV, "connected_as": str(user),
+                        "superuser": bool(superuser)}}

@@ -1,5 +1,10 @@
 """Тесты идут на настоящем PostgreSQL: KASKAN_TEST_DB_URL указывает на пустую
-тестовую базу, схема в ней пересоздается миграциями при каждом запуске."""
+тестовую базу, схема в ней пересоздается миграциями при каждом запуске.
+
+KASKAN_TEST_DB_URL - учетка суперпользователя (как POSTGRES_USER в compose). Ею идет только подготовка:
+схема и шаг db-setup (app/dbsetup.py). Миграции, бэкенд и все тесты работают ролью kaskan_app, как
+рабочая панель с KASKAN_DB_PASSWORD_APP: запрос, которому нужен суперпользователь, падает в тестах, а не
+на проде. SUPER_DB_URL - для тестов, которым суперпользователь нужен сам по себе."""
 
 import os
 import time
@@ -17,6 +22,13 @@ if XDIST_WORKER:
     if "{worker}" not in TEST_DB_URL:
         raise pytest.UsageError("параллельный прогон: в KASKAN_TEST_DB_URL нужен {worker} - свой сервер на процесс")
     TEST_DB_URL = TEST_DB_URL.replace("{worker}", XDIST_WORKER)
+
+from sqlalchemy import make_url  # noqa: E402
+
+SUPER_DB_URL = TEST_DB_URL
+APP_PASSWORD = "test-app-role-pass-" + "y" * 24  # синтетический
+TEST_DB_URL = make_url(SUPER_DB_URL).set(username="kaskan_app", password=APP_PASSWORD).render_as_string(
+    hide_password=False)
 
 ADMIN_USER = "admin"
 ADMIN_PASSWORD = "Test-admin-pass-0001"
@@ -52,11 +64,16 @@ def migrated() -> None:
     import asyncio
 
     async def reset() -> None:
-        engine = create_async_engine(TEST_DB_URL)
+        from app import dbsetup
+
+        engine = create_async_engine(SUPER_DB_URL)
         async with engine.begin() as conn:
             await conn.execute(text("DROP SCHEMA public CASCADE"))
-            await conn.execute(text("CREATE SCHEMA public"))
+            # как в новом кластере PostgreSQL 15+: схемой владеет владелец базы
+            await conn.execute(text("CREATE SCHEMA public AUTHORIZATION pg_database_owner"))
         await engine.dispose()
+        # роль бэкенда и владелец базы, как служба db-setup перед бэкендом
+        await dbsetup.run(SUPER_DB_URL, APP_PASSWORD)
 
     asyncio.run(reset())
     cfg = Config(os.path.join(HERE, "alembic.ini"))

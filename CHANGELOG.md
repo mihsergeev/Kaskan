@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-27
+
+### Changed
+
+- **Ubuntu rule commands in the guide.** The guide now shows `python -m app.match.ubuntu preview|on|off` as `docker compose exec backend ...`: the command works only in the backend container, whose database account may change the rule.
+
+### Fixed
+
+- **Restore during a backup.** `ops/restore.sh` now holds the backup lock of `ops/backup.sh` for the whole restore: a scheduled backup could start in the middle of it, dump the half-replaced database with the services stopped, and rotate away the file being restored. A restore started while a backup runs stops with code 75 and says why; its safety backup runs under the restore's lock. Without any backup, `ops/restore.sh` and `ops/restore-test.sh` exited with code 2 and no message instead of saying that there is no backup file.
+- **Nuclei error share in runs with several targets.** When the errors in the nuclei `-stats` summary reached 30 and 30% of requests, every target of the run was marked as checked only partly, healthy ones too: a web port that resets connections next to a healthy one kept the healthy port's findings from closing. In a run with several targets the threshold now counts only the errors the error log does not explain; the logged ones are attributed to their targets per template as before. Checked on live nuclei 3.11.1: a healthy target next to one that resets connections (324 errors, 961 requests, 238 logged) is no longer marked. A run with one target keeps the plain threshold.
+- **Scanner's own IPv6 networks.** The scanner refused targets in its own IPv4 networks (the Docker networks of the backend and the host gateway) but not in its own IPv6 networks or its own IPv6 address. It now reads `/proc/net/ipv6_route` as well; the mail and storage checks skip such addresses the same way.
+- **Windows collector tests on a machine with the agent.** `TestAgentArchWindows` expected no self-update report on Windows and failed on any Windows host where the agent is installed (it reads the real install and data folders). The stale check is removed; the report is covered by `TestWinUpdateReport`. New Windows tests: `kaskan-agent.exe uninstall` waits for a running update check on the update lock (`TestWaitUpdateCheck`), and the legacy build offers only TLS 1.2 ECDHE suites with AEAD and does not connect to a server with only RSA key exchange or CBC suites (`TestLegacyClientOffersOnlyECDHEAEAD`). The Windows changes of 1.1.2 were checked live on Windows 11 25H2 and Windows Server 2022 (install, OpenSSH version from `%ProgramFiles%`, self-update and rollback, uninstall during an update check, service recovery, legacy TLS).
+
+### Security
+
+- **pip-audit installed with hashes.** The CI audit installed pip-audit and its dependencies from PyPI without hashes. It now installs them in a venv from `.github/requirements-audit.lock` with `--require-hashes`, and also audits the dev locks of the backend and the scanner (the test images ship them); the locks are read as they are, nothing is resolved or installed.
+- **API token deny list.** The dead `/snapshots/` entry was removed from the paths a read token may not open: no route under the readable prefixes contains it (snapshot SBOMs are under `/api/snapshots/`, which a read token never reaches). Access does not change; a test now fails on a deny entry that matches no route.
+- **The backend no longer connects as the PostgreSQL superuser.** With the new `KASKAN_DB_PASSWORD_APP` the backend and its migrations use the role `kaskan_app`: the owner of the database and its tables, without superuser rights or `BYPASSRLS`, with `CREATEROLE` only for the service roles it holds `ADMIN OPTION` on. Code running in the backend can no longer leave the database for the `db` container (`COPY ... TO PROGRAM`, `pg_read_file`, `lo_import`) or manage the cluster. A new one-off service `db-setup` connects as `kaskan` before the backend starts, creates the role, makes it the owner of the database and of every object in it, lets it manage `kaskan_feeds`, `kaskan_matcher` and `kaskan_notifier`, and revokes any other membership it has; it runs on every `docker compose up` and changes nothing the second time. The superuser password stays only with `db`, `db-setup` and the backup scripts. The self-check reads the database image SBOM through one `SECURITY DEFINER` function that reads only that file, instead of `pg_read_file`. Settings, System warns while the backend still connects as the superuser.
+- **Upgrade: set `KASKAN_DB_PASSWORD_APP`.** Add `KASKAN_DB_PASSWORD_APP` to `.env` (`openssl rand -hex 32`, its own value) and run `docker compose up -d` with the new `compose.yml`; the README "Database roles" section has a one-liner. Without it an existing installation keeps running as before, with the backend as `kaskan`; a new installation does not start without it. Emptying it again disables the login of `kaskan_app` and the backend goes back to `kaskan`. `ops/restore.sh` runs `db-setup` right after the restore (also with `--no-start`), so a restored dump is handed to `kaskan_app` again.
+
 ## [1.1.2] - 2026-12-26
 
 ### Changed

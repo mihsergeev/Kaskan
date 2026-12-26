@@ -2,7 +2,7 @@ import logging
 from collections.abc import AsyncIterator
 
 from fastapi import Request
-from sqlalchemy import MetaData, make_url
+from sqlalchemy import URL, MetaData, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -28,9 +28,13 @@ class Base(DeclarativeBase):
 
 log = logging.getLogger("kaskan.db")
 
-# Владелец схемы: бэкенд и миграции. У feeds, matcher и notifier свои роли с узкими правами
-# (app/dbroles.py), пока их пароли заданы.
+# Учетка из POSTGRES_USER: суперпользователь кластера. С KASKAN_DB_PASSWORD_APP бэкенд и миграции работают
+# ролью APP_ROLE (владелец схемы и объектов, без прав суперпользователя, app/dbsetup.py), а kaskan нужна только
+# разовому шагу db-setup и бэкапам. Без пароля бэкенд, как раньше, ходит учеткой kaskan. У feeds, matcher и
+# notifier свои роли с узкими правами (app/dbroles.py), пока их пароли заданы.
 OWNER_ROLE = "kaskan"
+APP_ROLE = "kaskan_app"
+APP_PASSWORD_ENV = "KASKAN_DB_PASSWORD_APP"  # noqa: S105 - имя переменной, не пароль
 
 
 # Пул соединений (постоянные, сверх них на время). Бэкенд: запросы панели, фоновые циклы и отчеты - каждый
@@ -48,16 +52,23 @@ def password_env(service: str) -> str:
     return f"KASKAN_DB_PASSWORD_{service.upper()}"
 
 
+def connect_url(db_url: str) -> URL:
+    """Адрес подключения. compose оставляет пользователя пустым, когда пароль роли (сервиса или бэкенда) не
+    задан: тогда подключение идет, как раньше, учеткой kaskan."""
+    url = make_url(db_url)
+    return url if url.username else url.set(username=OWNER_ROLE)
+
+
 def create_engine_and_factory(
     db_url: str, service: str | None = None,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
     """service - кто подключается: имя видно в pg_stat_activity (application_name kaskan-<service>),
     по нему раздел «Система» показывает, какой ролью ходит каждый сервис."""
-    url = make_url(db_url)
-    if not url.username:
-        # compose оставляет пользователя пустым, когда пароль роли сервиса не задан:
-        # сервис работает как раньше, учеткой владельца
-        url = url.set(username=OWNER_ROLE)
+    url = connect_url(db_url)
+    if service == "backend" and url.username == OWNER_ROLE:
+        log.warning("the backend connects to the database as the PostgreSQL superuser %s; set %s to use the "
+                    "role %s without superuser rights (README, database roles)", OWNER_ROLE, APP_PASSWORD_ENV,
+                    APP_ROLE)
     if service and service != "backend" and url.username == OWNER_ROLE:
         log.warning("%s connects to the database as the owner role %s with full access; set %s to use the "
                     "restricted role %s (README, database roles)", service, OWNER_ROLE, password_env(service),

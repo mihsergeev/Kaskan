@@ -93,6 +93,18 @@ export function evaluate(st: SystemStatus, t: T): { cards: HealthCard[]; problem
         detail: vars ? t('задайте {vars} в .env и пересоздайте контейнеры', { vars }) : t('пересоздайте контейнеры: docker compose up -d'),
       })
     }
+    // бэкенд суперпользователем PostgreSQL: взлом бэкенда дал бы выход из базы в контейнер db
+    const be = roles.backend
+    if (be?.superuser) {
+      if (dbState === 'ok') {
+        dbState = 'warn'
+        dbLine = t('Бэкенд ходит в базу суперпользователем')
+      }
+      problems.push({
+        place: 'system', level: 'warn', title: t('Бэкенд ходит в базу суперпользователем {user}', { user: be.connected_as }),
+        detail: t('задайте {vars} в .env и выполните docker compose up -d', { vars: be.env }),
+      })
+    }
   }
   cards.push({
     key: 'database', title: t('База данных'), place: 'system', state: dbState,

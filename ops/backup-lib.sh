@@ -86,6 +86,8 @@ offsite_push() {
 	fi
 }
 
+# пусто, если бэкапов нет: без «|| true» ls без совпадений (код 2) под pipefail молча обрывал вызывающий
+# скрипт на FILE=$(newest), и вместо «нет файла бэкапа» был выход с кодом 2 без сообщения
 newest() {
-	ls -1 "$BACKUP_DIR"/kaskan-*.dump.sealed 2>/dev/null | sort -r | head -n 1
+	ls -1 "$BACKUP_DIR"/kaskan-*.dump.sealed 2>/dev/null | sort -r | head -n 1 || true
 }

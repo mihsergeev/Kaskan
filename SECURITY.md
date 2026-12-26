@@ -91,6 +91,16 @@ vulnerability" on the repository's Security tab) rather than opening a public is
   on an internal network and writes only to its data volume and the socket tmpfs;
   the one-shot `db-init` step only hands the data directory to that user with
   `CAP_CHOWN`, a read-only root and no network.
+- **The backend is not a database superuser.** It connects as `kaskan_app`
+  (`KASKAN_DB_PASSWORD_APP`): the owner of the database and its tables, without
+  superuser rights or `BYPASSRLS`, so code running in the backend cannot use
+  `COPY ... TO PROGRAM`, read server files or manage the cluster. Its `CREATEROLE`
+  reaches only the service roles it holds `ADMIN OPTION` on (PostgreSQL 16+ rules).
+  The superuser `kaskan` and its password are known only to the `db` container, the
+  one-shot `db-setup` step that hands the objects to `kaskan_app` before the backend
+  starts (`backend/app/dbsetup.py`), and the backup scripts on the host. The
+  database image SBOM for the self-check comes through one `SECURITY DEFINER`
+  function that reads only that file.
 - **Client addresses come from your proxies only.** uvicorn does not trust
   `X-Forwarded-For`; the panel takes the client address from the header by the number
   of its own proxies (`KASKAN_TRUSTED_PROXY_HOPS`), so a client cannot pick a new
@@ -102,12 +112,12 @@ vulnerability" on the repository's Security tab) rather than opening a public is
 
 ## Known limitations
 
-- The backend and migrations connect as `kaskan`, the superuser the PostgreSQL image
-  creates (`POSTGRES_USER`): the backend creates the service roles and reads its own SBOM
-  with `pg_read_file`. `feeds`, `matcher` and `notifier` use their own roles with minimal
-  grants (`backend/app/dbroles.py`). A new installation does not start without their
-  passwords; an installation from before 0.11 without them still runs these services as
-  `kaskan` and shows a warning under Settings, System until the passwords are set.
+- `kaskan_app` owns every table, so code running in the backend can read and change all
+  panel data, though not leave the database. `feeds`, `matcher` and `notifier` use their own
+  roles with minimal grants (`backend/app/dbroles.py`). A new installation does not start
+  without the passwords of these roles and of `kaskan_app`; an older installation without
+  them still runs the backend (and, before 0.11, these services) as the superuser `kaskan`
+  and shows a warning under Settings, System until the passwords are set.
 - The quick collector install (`curl` of the script from the panel) trusts the
   panel: a compromised panel can serve its own script. Use the verified install
   below for servers where that matters.

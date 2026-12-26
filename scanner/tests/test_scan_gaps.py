@@ -560,6 +560,51 @@ async def test_http_timeouts_may_drop_the_host(tmp_path, monkeypatch):
     assert (partial, failed) == ([], {target: ["nuclei.CVE-2021-41773"]})
 
 
+async def test_mixed_run_error_share_counts_only_errors_the_journal_does_not_explain(tmp_path, monkeypatch):
+    """Регрессия: порог доли ошибок по итогу -stats в смешанном прогоне помечал неполными все цели, и здоровую тоже.
+    Числа - с живого nuclei 3.11.1 (http/exposures/configs): здоровая цель + сброс соединения - errors 324, requests
+    961, 238 строк -elog на сбрасывающей цели. Строки журнала разбираются по своей цели, а порог - по остатку:
+    324 - 238 = 86 < 0.3 * (961 - 238). Ошибки, которых журнал не объясняет, по-прежнему держат все цели."""
+    tpl = _http_templates(tmp_path)
+    healthy, reset = f"http://{IP}:8080", "http://192.0.2.11:80"
+    rels = ["http/exposures/configs/git-config.yaml", "http/exposures/configs/laravel-env.yaml"]
+    rows = [_hrow(tpl, rels[i % 2], "192.0.2.11:80") for i in range(238)]
+    stats = {"templates": 221, "requests": 961, "errors": 324}
+    assert stats["errors"] >= tools.NUCLEI_ERROR_SHARE * stats["requests"]  # по сырому итогу - все цели
+    _fake_nuclei(monkeypatch, elog_rows=rows, tpl=tpl, stats=stats)
+    partial: list[str] = []
+    failed: dict[str, list[str]] = {}
+    await tools.nuclei("http", [healthy, reset], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert partial == []
+    assert failed == {reset: ["nuclei.git-config", "nuclei.laravel-env"]}
+    # та же доля ошибок без журнала: к цели не отнести - все цели
+    _fake_nuclei(monkeypatch, tpl=tpl, stats=stats)
+    partial, failed = [], {}
+    await tools.nuclei("http", [healthy, reset], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert (partial, failed) == ([healthy, reset], {})
+    # журнал объясняет лишь часть: остаток 324 - 30 = 294 >= 0.3 * 931 - все цели
+    _fake_nuclei(monkeypatch, elog_rows=rows[:30], tpl=tpl, stats=stats)
+    partial, failed = [], {}
+    await tools.nuclei("http", [healthy, reset], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert (partial, failed) == ([healthy, reset], {})
+    # одна цель - как раньше, по сырому итогу (живой nuclei: errors 254, requests 277, 216 строк)
+    _fake_nuclei(monkeypatch, elog_rows=rows[:216], tpl=tpl, stats={"templates": 221, "requests": 277,
+                                                                    "errors": 254})
+    partial, failed = [], {}
+    await tools.nuclei("http", [reset], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert (partial, failed) == ([reset], {})
+    # network: так же, строки журнала - по местам
+    ntpl = _templates(tmp_path / "n")
+    redis, other = f"{IP}:6379", f"{IP}:2222"
+    nrows = _redis_elog(ntpl, redis, repeat=10)
+    _fake_nuclei(monkeypatch, elog_rows=nrows, tpl=ntpl, stats={"templates": 1163, "requests": 150,
+                                                                "errors": len(nrows) + 5})
+    partial, failed = [], {}
+    await tools.nuclei("network", [redis, other], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert partial == [] and list(failed) == [redis]
+    assert tools.error_share({"requests": 150, "errors": len(nrows) + 5}, [redis], len(nrows))
+
+
 async def test_http_gaps_rules_of_panels_expose_and_dast(tmp_path, monkeypatch):
     """Правила упавших шаблонов - как у находок прохода: panel.<id>, web.<группа>.<id>, nuclei.<id> у dast (место -
     адрес цели фаззинга). Упавший в expose шаблон вне его наборов - группы нет, место целиком."""

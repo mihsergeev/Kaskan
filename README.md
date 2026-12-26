@@ -110,7 +110,7 @@ git checkout vX.Y.Z      # the latest release tag; its .env.example already has 
 cp .env.example .env
 chmod 600 .env
 # every secret gets its own random value
-for k in KASKAN_DB_PASSWORD KASKAN_DB_PASSWORD_FEEDS KASKAN_DB_PASSWORD_MATCHER \
+for k in KASKAN_DB_PASSWORD KASKAN_DB_PASSWORD_APP KASKAN_DB_PASSWORD_FEEDS KASKAN_DB_PASSWORD_MATCHER \
          KASKAN_DB_PASSWORD_NOTIFIER KASKAN_SCANNER_TOKEN KASKAN_SECRET_KEY; do
   sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env
 done
@@ -186,21 +186,32 @@ other containers, and the frontend accepts requests from it only with the token 
 
 ### Database roles
 
-The backend owns the schema and runs migrations as `kaskan`. The services that handle outside data
+`kaskan` (`POSTGRES_USER`, password `KASKAN_DB_PASSWORD`) is the PostgreSQL superuser: it could leave
+the database for the `db` container (`COPY ... TO PROGRAM`, reading server files) and manage the
+cluster. The backend does not use it. It connects as `kaskan_app` (password `KASKAN_DB_PASSWORD_APP`),
+which owns the database and its tables and runs the migrations, but has no superuser rights: no
+`BYPASSRLS`, no access to server files or programs, and `CREATEROLE` only for the service roles below.
+Before the backend starts, the one-off `db-setup` service connects as `kaskan`, creates `kaskan_app`,
+makes it the owner of the database and every object in it and lets it manage the service roles
+(`backend/app/dbsetup.py`); it runs on every `docker compose up` and changes nothing the second time.
+Only `db-setup`, the `db` container and the backup scripts know the superuser password.
+
+The services that handle outside data
 get their own PostgreSQL roles with only the tables they use: `kaskan_feeds` writes the vulnerability
 database, `kaskan_matcher` reads server snapshots and packages and writes matches and findings,
 `kaskan_notifier` reads events and channels and writes delivery state. A compromised service gets
 neither accounts and sessions nor other services' data, channel secrets or the panel's SSH key.
-Each role needs its own password in `.env` (16-128 characters, not equal to `KASKAN_DB_PASSWORD`).
-The quick start sets them; a new installation does not start without them. Set them before the first
+Each role, `kaskan_app` included, needs its own password in `.env` (16-128 characters, not equal to
+`KASKAN_DB_PASSWORD` or to each other). The quick start sets them; a new installation does not start
+without them. Set them before the first
 start: without them the backend first creates the tables and then stops with an error naming the
 missing variables, and every restart stops the same way until they are in `.env` (then run
-`docker compose up -d`, nothing needs cleaning up). An installation from
-before 0.11 keeps running without them (the services connect as `kaskan` with full access and
-Settings, System shows a warning) until you add them:
+`docker compose up -d`, nothing needs cleaning up). An older installation
+keeps running without them (the backend, and before 0.11 the services too, connect as `kaskan` with
+full access, and Settings, System shows a warning) until you add them:
 
 ```sh
-for s in FEEDS MATCHER NOTIFIER; do
+for s in APP FEEDS MATCHER NOTIFIER; do
   grep -q "^KASKAN_DB_PASSWORD_$s=." .env || {
     sed -i "/^KASKAN_DB_PASSWORD_$s=/d" .env
     echo "KASKAN_DB_PASSWORD_$s=$(openssl rand -hex 32)" >> .env
@@ -209,9 +220,13 @@ done
 docker compose up -d
 ```
 
-On every start the backend creates the roles if needed, sets their passwords and grants exactly the
-rights listed in `backend/app/dbroles.py`, before the services start. The `kaskan` user needs the
-right to create roles; it has it in the bundled `db` container.
+On every start the backend creates the service roles if needed, sets their passwords and grants exactly
+the rights listed in `backend/app/dbroles.py`, before the services start.
+
+If you empty `KASKAN_DB_PASSWORD_APP` again, `db-setup` disables the login of `kaskan_app` and the
+backend connects as `kaskan` as before; the objects stay owned by `kaskan_app`, which does not matter to
+the superuser. Backups (`ops/backup.sh`) dump the database as `kaskan`, and `ops/restore.sh` runs
+`db-setup` again right after the restore, so the restored objects return to `kaskan_app`.
 
 ### Egress firewall
 
@@ -231,7 +246,9 @@ afterwards (`docker compose restart scanner`): it checks the rules when it start
 
 ## Upgrade
 
-Read the release notes in [CHANGELOG.md](CHANGELOG.md) first, then:
+Read the release notes in [CHANGELOG.md](CHANGELOG.md) first. A release can add a variable to
+`.env.example`, such as `KASKAN_DB_PASSWORD_APP` (see [Database roles](#database-roles)): add it to your
+`.env` before `docker compose up -d`. Then:
 
 ```sh
 cd /opt/kaskan
@@ -240,7 +257,7 @@ git fetch --tags && git checkout vX.Y.Z
 ops/egress-firewall.sh --install       # refresh the installed copy of the egress firewall
 sed -i 's/^KASKAN_VERSION=.*/KASKAN_VERSION=X.Y.Z/' .env
 docker compose pull                    # backend, frontend, scanner and db images of the release
-docker compose up -d                   # the backend runs migrations
+docker compose up -d                   # db-setup prepares the backend role, the backend runs migrations
 docker compose ps                      # all services running, backend healthy
 # collector builds of the release: replace the contents of collector-dist, no restart needed
 curl -fsSLO https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/kaskan-collector-dist-X.Y.Z.tar.gz
@@ -330,7 +347,9 @@ the latest backup into a throwaway database and compares it with the live one
 of the current database (outside the rotation, so the file being restored is never
 removed), stops the services, recreates the `public` schema and loads the dump in one
 transaction (on any error the database stays as it was), then starts the services; the
-backend migrates the restored schema up to its own version. A backup made by an older
+backend migrates the restored schema up to its own version. It shares the lock with
+`ops/backup.sh`: while a backup runs (for example, the scheduled one) it stops with code 75,
+and a scheduled backup does not start in the middle of a restore. A backup made by an older
 version restores cleanly into a newer one. To return to the older version itself, see
 [Upgrade](#upgrade).
 

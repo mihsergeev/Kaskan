@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -255,6 +257,54 @@ func TestRetireRunningExe(t *testing.T) {
 	// путь kaskan-agent.exe свободен для следующей установки
 	if err := os.WriteFile(exe, []byte("new"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// kaskan-agent.exe uninstall (legacy-сборка, только Windows 6.1 SP1 - 6.3) не удаляет файлы, пока идет проверка
+// обновления: ждет update.lock и сразу его отпускает. Вживую на Server 2022 и Windows 11 эту команду не запустить
+// (checkInstallBuild), поэтому ожидание проверяется здесь
+func TestWaitUpdateCheck(t *testing.T) {
+	svc, data, _ := secureTree(t)
+	old := collectLockPoll
+	collectLockPoll = 20 * time.Millisecond
+	t.Cleanup(func() { collectLockPoll = old })
+	lock := filepath.Join(data, "update.lock")
+	release, err := acquireLockCtx(context.Background(), lock, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- waitUpdateCheck(svc) }()
+	select {
+	case err := <-done:
+		release()
+		t.Fatalf("returned while the update check holds the lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not return after the update check released the lock")
+	}
+	// замок отпущен сразу: его снова можно взять (и удалить каталог данных)
+	again, err := acquireLockCtx(context.Background(), lock, 0)
+	if err != nil {
+		t.Fatalf("lock after waitUpdateCheck: %v", err)
+	}
+	again()
+	// чужой каталог данных (не прошел assertSecureDir) не ждем: removeDataDir его и так оставит
+	kaskanDataDir = t.TempDir()
+	foreign, err := acquireLockCtx(context.Background(), filepath.Join(kaskanDataDir, "update.lock"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer foreign()
+	if err := waitUpdateCheck(svc); err != nil {
+		t.Fatalf("foreign data directory: %v", err)
 	}
 }
 

@@ -28,7 +28,7 @@ SCOPES = ("read", "ci")
 READ_PREFIXES = ("/api/health", "/api/assets", "/api/groups", "/api/findings", "/api/vulns", "/api/jobs",
                  "/api/alerts", "/api/hardening", "/api/reports", "/api/exports", "/api/ci/checks")
 # закрыто даже на чтение: здесь секреты подключений или доступ к кластеру
-READ_DENY = ("/connections", "/cluster-access", "/snapshots/")
+READ_DENY = ("/connections", "/cluster-access")
 CI_PATHS = ("/api/ci/sbom", "/api/ci/checks")
 
 

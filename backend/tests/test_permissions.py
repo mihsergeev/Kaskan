@@ -78,6 +78,20 @@ async def test_policy_table_matches_routes(app):
                   + [f"differ {k}: policy={p} actual={a}" for k, (p, a) in differ.items()]))
 
 
+async def test_read_deny_entries_are_live(app):
+    """Каждый пункт tokens.READ_DENY закрывает хотя бы один GET-маршрут, который READ_PREFIXES иначе открыли бы:
+    мертвый пункт (был "/snapshots/") создает видимость защиты, которой нет. Снимки по-прежнему: список снимков
+    актива читается токеном, SBOM снимка (/api/snapshots/...) - нет, он вне READ_PREFIXES."""
+    gets = [k.split(" ", 1)[1] for k in routes(app) if k.startswith("GET ")]
+    readable = [p for p in gets if p.startswith(tokens.READ_PREFIXES)]
+    dead = [d for d in tokens.READ_DENY if not any(d in p for p in readable)]
+    assert not dead, f"READ_DENY без маршрутов: {dead}"
+    assert tokens.allowed(["read"], "GET", "/api/assets/1/snapshots")
+    assert not tokens.allowed(["read"], "GET", "/api/snapshots/1/sbom")
+    assert not tokens.allowed(["read"], "GET", "/api/assets/1/connections")
+    assert not tokens.allowed(["read"], "GET", "/api/assets/1/cluster-access")
+
+
 def _path(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "1", path)
 

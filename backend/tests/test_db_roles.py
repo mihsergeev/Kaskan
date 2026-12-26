@@ -9,6 +9,7 @@
 import datetime as dt
 import importlib
 import inspect
+import json
 import logging
 import secrets
 from types import SimpleNamespace
@@ -28,6 +29,7 @@ from app.models import (
     Alert,
     AppSetting,
     DomainStatus,
+    EolProduct,
     FeedState,
     Finding,
     NotifyChannel,
@@ -38,7 +40,7 @@ from app.models import (
 from app.notify import watch
 from app.sessions import utcnow
 from tests import test_feeds, test_match, test_service_match
-from tests.conftest import TEST_DB_URL, make_asset
+from tests.conftest import SUPER_DB_URL, TEST_DB_URL, make_asset
 from tests.test_alerts import TOKEN, FakeTelegram, _channel
 from tests.test_hot import EXPLOIT, _vuln
 
@@ -62,6 +64,14 @@ async def roles(app):
     for engine, _ in made.values():
         await engine.dispose()
     await dbroles.apply(app.state.engine, get_settings())
+
+
+@pytest.fixture(scope="module")
+async def superuser():
+    """Учетка суперпользователя тестовой базы: видит состояние чужих сессий и хэши паролей."""
+    engine, factory = create_engine_and_factory(SUPER_DB_URL)
+    yield factory
+    await engine.dispose()
 
 
 async def denied(factory, sql: str, params: dict | None = None) -> str:
@@ -135,21 +145,47 @@ async def test_grants_in_database_match_the_list(app, roles):
             assert not await db.scalar(text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": role})
 
 
+async def _authid() -> list:
+    # хэши паролей видит только суперпользователь (pg_authid), бэкенд тестов - роль kaskan_app
+    engine, factory = create_engine_and_factory(SUPER_DB_URL)
+    try:
+        async with factory() as db:
+            return (await db.execute(text(
+                "SELECT rolname, rolpassword FROM pg_authid WHERE rolname = ANY(:r) ORDER BY rolname"),
+                {"r": list(dbroles.ROLES.values())})).all()
+    finally:
+        await engine.dispose()
+
+
 async def test_ensure_is_idempotent(app, roles):
-    """Повтор с теми же паролями не переписывает хэш пароля и не пересоздает политики строк."""
-    q = text("SELECT rolname, rolpassword FROM pg_authid WHERE rolname LIKE 'kaskan\\_%' ORDER BY rolname")
+    """Повтор с теми же паролями не пересоздает политики строк. Суперпользователь к тому же не переписывает хэш
+    пароля; роль kaskan_app хэша не видит и ставит тот же пароль заново (новая соль)."""
     pol = text("SELECT tablename, policyname FROM pg_policies WHERE policyname LIKE 'kaskan_services%' ORDER BY 1")
     async with app.state.session_factory() as db:
-        before = ((await db.execute(q)).all(), (await db.execute(pol)).all())
+        before = ((await _authid()), (await db.execute(pol)).all())
     for _ in range(2):
         async with app.state.engine.begin() as conn:
             await dbroles.ensure(conn, PASSWORDS)
     async with app.state.session_factory() as db:
-        after = ((await db.execute(q)).all(), (await db.execute(pol)).all())
-    assert before == after and len(before[1]) == len(dbroles.ROW_FILTERS)
-    # открытый пароль в базе не хранится
-    assert all(pw.startswith("SCRAM-SHA-256$") and PASSWORDS[name.split("_", 1)[1]] not in pw
-               for name, pw in before[0])
+        after = ((await _authid()), (await db.execute(pol)).all())
+    assert before[1] == after[1] and len(before[1]) == len(dbroles.ROW_FILTERS)
+    # открытый пароль в базе не хранится, хэш - от того же пароля
+    for name, pw in after[0]:
+        svc = name.split("_", 1)[1]
+        assert pw.startswith("SCRAM-SHA-256$") and PASSWORDS[svc] not in pw
+        assert dbroles.scram_matches(pw, PASSWORDS[svc]), name
+    # под суперпользователем хэш не переписывается
+    engine, _ = create_engine_and_factory(SUPER_DB_URL)
+    try:
+        for _ in range(2):
+            async with engine.begin() as conn:
+                await dbroles.ensure(conn, PASSWORDS)
+        once = await _authid()
+        async with engine.begin() as conn:
+            await dbroles.ensure(conn, PASSWORDS)
+        assert await _authid() == once
+    finally:
+        await engine.dispose()
 
 
 # ---------------------------------------------------------------- чего роли не могут
@@ -344,6 +380,9 @@ async def test_status_shows_roles(app, admin, roles):
         by = {s["service"]: s for s in got["services"]}
         assert got["applied"] and not got["error"] and all(s["configured"] for s in by.values())
         assert by["feeds"]["connected_as"] == ["kaskan_feeds"] and by["feeds"]["env"] == "KASKAN_DB_PASSWORD_FEEDS"
+        # бэкенд - ролью kaskan_app, не суперпользователем
+        assert got["backend"] == {"role": "kaskan_app", "env": "KASKAN_DB_PASSWORD_APP", "connected_as": "kaskan_app",
+                                  "superuser": False}
     finally:
         # бэкенд тестов - без паролей: роли без входа, «Система» предупреждает
         st = await dbroles.apply(app.state.engine, get_settings())
@@ -372,6 +411,9 @@ FEEDS_TESTS = [
     "test_upserts_skip_unchanged_rows",
     "test_feed_loop_wakes_osv_before_its_turn",
     "test_recent_cve_changes_bump_cve_generation",
+    # чистка OSV ролью feeds: удаленный из бакета бюллетень уходит, сбой бюллетеня не двигает курсор
+    "test_osv_incremental_drops_removed_advisory",
+    "test_osv_incremental_keeps_cursor_on_advisory_error",
 ]
 
 
@@ -413,7 +455,7 @@ MATCH_TESTS = [
 
 
 @pytest.mark.parametrize("name", MATCH_TESTS)
-async def test_match_tests_under_matcher_role(name, app, admin, factory, roles, monkeypatch):
+async def test_match_tests_under_matcher_role(name, app, admin, factory, roles, superuser, monkeypatch):
     """Тесты matcher как есть: подготовка и проверки - учеткой бэкенда, а проход сопоставления
     (service.tick, ci.tick) - ролью kaskan_matcher."""
     matcher = roles["matcher"]
@@ -421,6 +463,11 @@ async def test_match_tests_under_matcher_role(name, app, admin, factory, roles, 
     for mod in (service, ci):
         real = mod.tick
         monkeypatch.setattr(mod, "tick", lambda _f, _real=real: calls.append(_f) or _real(matcher))
+    # чужие сессии (роль kaskan_matcher) в pg_stat_activity без состояния и транзакции видит только
+    # суперпользователь: роль бэкенда kaskan_app прочитала бы NULL, и проверка «нет открытой транзакции» прошла бы
+    # впустую
+    real_state = test_match._db_state
+    monkeypatch.setattr(test_match, "_db_state", lambda _f, asset_id=None: real_state(superuser, asset_id))
     await _call(getattr(test_match, name), app=app, admin=admin, factory=factory, monkeypatch=monkeypatch)
     assert calls, "the test never ran the matcher"
 
@@ -673,3 +720,160 @@ async def test_notifier_writes_only_delivery_state(app, factory, roles):
     async with factory() as db:
         await db.execute(delete(NotifyChannel).where(NotifyChannel.id == 9001))
         await db.commit()
+
+
+# --------------------------------------------------------------- ревью 27.12: пути сервисов, которых не было под ролями
+# feeds: Canonical OpenVEX (ubuntu_vex), исправления MSRC (msrc_fixes), конец поддержки ОС (eol_products), чистка
+# ненужного выпуска OSV; matcher: решения Ubuntu; notifier: сводка, режим smart и действия канала
+
+FEEDS_EXTRA_TESTS = [
+    ("tests.test_ubuntu_decisions", "test_vex_feed_guards_against_truncated_archive"),
+    ("tests.test_windows", "test_msrc_feed"),
+]
+
+
+@pytest.mark.parametrize(("module", "name"), FEEDS_EXTRA_TESTS)
+async def test_feeds_sources_under_feeds_role(module, name, app, admin, roles, tmp_path, monkeypatch):
+    """Источник целиком ролью kaskan_feeds (factory теста - сессии роли), подготовка объектов - учеткой бэкенда
+    через API."""
+    as_feeds = SimpleNamespace(state=SimpleNamespace(session_factory=roles["feeds"]))
+    await _call(getattr(importlib.import_module(module), name), app=as_feeds, admin=admin, factory=roles["feeds"],
+                tmp_path=tmp_path, monkeypatch=monkeypatch)
+
+
+async def test_eol_feed_under_feeds_role(app, roles, tmp_path):
+    """endoflife.date: вставка и обновление eol_products ролью feeds; matcher читает."""
+    products = [{"name": f"product-{i}", "label": f"Product {i}", "category": "os",
+                 "releases": [{"name": "1", "isEol": False, "eolFrom": "2031-01-01"}]} for i in range(60)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"result": products})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        run = sources.Ctx(factory=roles["feeds"], http=http, workdir=tmp_path, cursor="", settings=None)
+        assert (await sources.eol(run))[0] == 60
+        products[0]["releases"][0]["eolFrom"] = "2030-01-01"
+        assert (await sources.eol(run))[0] == 60
+    async with roles["matcher"]() as db:
+        row = await db.get(EolProduct, "product-0")
+        assert row.releases[0]["eolFrom"] == "2030-01-01"
+        assert await db.scalar(select(func.count()).select_from(EolProduct)) == 60
+
+
+async def test_osv_release_cleanup_under_feeds_role(app, factory, roles, tmp_path):
+    """Выпуск OSV, не нужный дольше срока, вычищается (DELETE из osv_affected и osv_advisories) ролью feeds."""
+    from app.feeds import osv_scope, parse, store
+    from tests.test_feeds import add_server, osv_doc, osv_handler, osv_state
+    from tests.test_feeds import ctx as feeds_ctx
+
+    feeds = roles["feeds"]
+    as_feeds = SimpleNamespace(state=SimpleNamespace(session_factory=feeds))
+    d11 = osv_doc("DEBIAN-CVE-2099-0711", "Debian:11")
+    d12 = osv_doc("DEBIAN-CVE-2099-0712", "Debian:12")
+    async with feeds() as db:  # база, загруженная прежней версией целиком
+        await store.upsert_osv(db, [parse.parse_osv(d, "Debian") for d in (d11, d12)])
+        await db.commit()
+    await add_server(factory, "debian", "12", n=71)  # снимки серверов пишет бэкенд
+    cursor = json.dumps({"Debian": "2026-11-20T00:00:00+00:00"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(osv_handler({}))) as http:
+        run = feeds_ctx(as_feeds, http, tmp_path, cursor=cursor, feeds_osv_ecosystems="Debian")
+        await sources.osv(run)
+        by_eco, _, state = await osv_state(feeds)
+        assert set(by_eco) == {"Debian:11", "Debian:12"}
+        async with feeds() as db:
+            scope = osv_scope.Scope(bases=state["bases"], loaded=state["loaded"],
+                                    needed={**state["needed"],
+                                            "Debian:11": (utcnow() - dt.timedelta(days=8)).isoformat()})
+            await scope.save(db)
+            await db.commit()
+        await sources.osv(run)
+    by_eco, advisories, state = await osv_state(feeds)
+    assert by_eco == {"Debian:12": {d12["id"]}} and advisories == {d12["id"]}
+    assert "Debian:11" not in state["loaded"]
+
+
+UBUNTU_MATCH_TESTS = [
+    "test_coreutils_switch_metapackage",
+    "test_jaraco_system_copy_fixed_vendored_copy_stays",
+    "test_setuptools_vulnerable_stays_open",
+    "test_fix_rescan_rollback_and_revoked_basis",
+    "test_no_closing_without_proof",
+    "test_rule_off_by_default_and_preview",
+    "test_ghsa_only_with_confirmed_alias",
+]
+
+
+@pytest.mark.parametrize("name", UBUNTU_MATCH_TESTS)
+async def test_ubuntu_decisions_under_matcher_role(name, app, admin, factory, roles, monkeypatch):
+    """Решения Ubuntu (заявления Canonical VEX, правило ubuntu_rule, владельцы файлов): проход сопоставления -
+    ролью kaskan_matcher, подготовка и проверки - учеткой бэкенда."""
+    matcher = roles["matcher"]
+    calls = []
+    real = service.tick
+    monkeypatch.setattr(service, "tick", lambda _f, _real=real: calls.append(_f) or _real(matcher))
+    await _call(getattr(importlib.import_module("tests.test_ubuntu_decisions"), name), app=app, admin=admin,
+                factory=factory, monkeypatch=monkeypatch)
+    assert calls, "the test never ran the matcher"
+
+
+async def _process_as_notifier(notifier, http, ch_id: int, now) -> int:
+    from app.notify import deliver
+
+    async with notifier() as db:
+        ch = await db.get(NotifyChannel, ch_id)
+        n = await deliver.process_channel(db, http, ch, "", now)
+        await db.commit()
+    return n
+
+
+async def test_notifier_digest_smart_and_actions_under_role(app, factory, roles):
+    """Сводка (digest), режим smart и действия канала (поиск чатов, тест) ролью kaskan_notifier: роль пишет только
+    состояние доставки (last_digest_at, digest_alert_id, sent_ids, discovered, pending_action) и журнал доставок."""
+    from app.notify import deliver
+    from tests.test_alerts import _add_alerts
+
+    notifier = roles["notifier"]
+    tg = FakeTelegram()
+    async with factory() as db:
+        await _add_alerts(db, ("port_opened", "medium"), ("finding_new", "critical"), ("port_closed", "low"))
+        await db.commit()
+        now = utcnow() + deliver.HOLD + dt.timedelta(seconds=1)  # окно сведения событий прошло
+        dg = _channel(id=None, name="digest", mode="digest", digest_hour=now.hour, min_severity="low")
+        sm = _channel(id=None, name="smart", mode="smart", digest_hour=(now + dt.timedelta(hours=3)).hour,
+                      min_severity="low")
+        act = _channel(id=None, name="actions", enabled=False, pending_action="discover")
+        db.add_all([dg, sm, act])
+        await db.commit()
+        ids = {c.name: c.id for c in (dg, sm, act)}
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(tg.handler),
+                                     base_url="https://api.telegram.org") as http:
+            assert await _process_as_notifier(notifier, http, ids["digest"], now) >= 3
+            assert "сводка" in tg.sent[-1]["text"]
+            assert await _process_as_notifier(notifier, http, ids["digest"], now) == 0  # второй раз за день - нет
+            # smart: срочное (critical) сразу, остальное ждет сводки в свой час
+            assert await _process_as_notifier(notifier, http, ids["smart"], now) == 1
+            assert "critical" in tg.sent[-1]["text"]
+            # действия канала ставит админ (бэкенд), выполняет notifier
+            await _process_as_notifier(notifier, http, ids["actions"], now)
+            async with factory() as db:
+                await db.execute(text("UPDATE notify_channels SET pending_action = 'test' WHERE id = :i"),
+                                 {"i": ids["actions"]})
+                await db.commit()
+            before = len(tg.sent)
+            await _process_as_notifier(notifier, http, ids["actions"], now)
+            assert len(tg.sent) == before + 1
+        async with factory() as db:
+            dg = await db.get(NotifyChannel, ids["digest"])
+            sm = await db.get(NotifyChannel, ids["smart"])
+            act = await db.get(NotifyChannel, ids["actions"])
+            assert dg.last_digest_at is not None and dg.fail_count == 0 and not dg.last_error
+            assert sm.last_alert_id > 0 and sm.fail_count == 0
+            assert {c["id"] for c in act.discovered} == {"-100500", "42"} and act.pending_action == ""
+            assert await db.scalar(select(func.count()).select_from(NotifyDelivery)
+                                   .where(NotifyDelivery.channel_id == ids["actions"])) >= 2
+    finally:
+        async with factory() as db:
+            await db.execute(delete(NotifyDelivery).where(NotifyDelivery.channel_id.in_(ids.values())))
+            await db.execute(delete(NotifyChannel).where(NotifyChannel.id.in_(ids.values())))
+            await db.commit()

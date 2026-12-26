@@ -140,7 +140,7 @@ func TestAgentArchWindows(t *testing.T) {
 	if !strings.HasSuffix(defaultConfigPath, `\Kaskan\agent.conf`) {
 		t.Fatalf("config path %q", defaultConfigPath)
 	}
-	if a, u := updateReport(defaultConfigPath); a != nil || u != nil {
-		t.Fatal("no self-update on Windows")
-	}
+	// updateReport здесь не проверяем: он читает настоящие C:\Program Files\Kaskan и C:\ProgramData\Kaskan, и на
+	// машине с установленным агентом (задача самообновления есть) отчет не пустой. Прежняя проверка «на Windows
+	// самообновления нет» падала на живой Windows с агентом (27.12.2026); отчет проверяет TestWinUpdateReport
 }

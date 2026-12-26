@@ -1432,7 +1432,7 @@ Ubuntu often fixes a CVE with a patch in its own package revision and keeps the 
 - Some Kubernetes CVEs have no code fix: a feature gate protects instead. For CVE-2025-1767 (gitRepo volumes) it is `GitRepoVolumeDriver` turned off, for CVE-2024-7598 (network policies during namespace deletion) it is `OrderedNamespaceDeletion` turned on. The card of a `k8s.io/kubernetes` finding shows a **Mitigation by configuration** block: from which version the gate is locked in the protective state (LockToDefault, no flag can change it), and where it is only protective by default and has to be checked in the kubelet, kube-apiserver and kube-controller-manager flags. A dirty build and an unparsable version stay under review. The finding is not closed: if protection by configuration is enough, accept the risk with a reason.
 
 > [!NOTE]
-> The panel server administrator turns the rule on: `python -m app.match.ubuntu preview --asset N` shows what would change without changing statuses, `python -m app.match.ubuntu on` turns it on.
+> The panel server administrator turns the rule on with a command in the backend container, from the installation directory: `docker compose exec backend python -m app.match.ubuntu preview --asset N` shows what would change without changing statuses, `docker compose exec backend python -m app.match.ubuntu on` turns it on, `off` turns it off. It does not work in other containers: only the backend's database account may change the rule.
 
 {related}
 - [Priorities P1-P4](#priorities)

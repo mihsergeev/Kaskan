@@ -386,9 +386,7 @@ def _public(addr: str, guard: Guard | None) -> bool:
         return False
     if ip_class(ip) != "public":
         return False
-    v4 = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else ip
-    nets = guard.own_networks if guard is not None else []
-    return not (v4.version == 4 and any(v4 in n for n in nets))
+    return guard is None or not guard.own(ip)
 
 
 async def _connect(ip: str, host: str):

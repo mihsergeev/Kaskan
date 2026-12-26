@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import json
 
 import httpx
@@ -195,6 +196,39 @@ def test_guard_refuses_own_networks(tmp_path):
     with pytest.raises(Refused, match="own network"):
         g.check("172.18.0.3")
     assert str(g.check("192.0.2.10")) == "192.0.2.10"
+
+
+def test_guard_refuses_own_ipv6_networks(tmp_path):
+    """Сеть docker с IPv6 и свой адрес контейнера закрыты так же, как IPv4: раньше Guard знал только
+    /proc/net/route, и цель на адрес из IPv6-сети сканера (или на сам контейнер) проходила."""
+    from kaskan_scanner.guard import local_networks6
+    z = "0" * 32
+    route6 = tmp_path / "ipv6_route"
+    # формат /proc/net/ipv6_route: сеть, длина префикса (hex), источник, длина, шлюз, метрика, refcnt, use, флаги,
+    # интерфейс
+    route6.write_text(
+        f"fd000000000000010000000000000000 40 {z} 00 {z} 00000100 00000001 00000000 00000001 eth0\n"
+        f"fd000000000000010000000000000003 80 {z} 00 {z} 00000000 00000004 00000000 80200001 eth0\n"
+        f"00000000000000000000000000000001 80 {z} 00 {z} 00000000 00000002 00000000 80200001 lo\n"
+        f"{z} 00 {z} 00 fd000000000000010000000000000001 00000400 00000003 00000000 00000003 eth0\n"
+        "broken line\n"
+        f"zz000000000000010000000000000000 40 {z} 00 {z} 00000100 00000001 00000000 00000001 eth0\n")
+    nets = local_networks6(str(route6))
+    assert [str(n) for n in nets] == ["fd00:0:0:1::/64", "fd00:0:0:1::3/128", "::1/128"]
+    assert local_networks6(str(tmp_path / "missing")) == []
+    g = Guard(["fd00:0:0:1::3", "fd00:0:0:1::1", "2001:db8::10", "192.0.2.10"], own_networks=nets)
+    for own in ("fd00:0:0:1::3", "fd00:0:0:1::1"):
+        with pytest.raises(Refused, match="own network"):
+            g.check(own)
+    assert str(g.check("2001:db8::10")) == "2001:db8::10"
+    assert str(g.check("192.0.2.10")) == "192.0.2.10"
+    assert g.own(ipaddress.ip_address("fd00:0:0:1::9")) and not g.own(ipaddress.ip_address("2001:db8::10"))
+    # обе таблицы вместе: IPv4 и ::ffff:IPv4 по сети IPv4, IPv6 - по IPv6
+    both = Guard(["172.18.0.3", "::ffff:172.18.0.3", "fd00:0:0:1::5"],
+                 own_networks=[ipaddress.ip_network("172.18.0.0/16"), *nets])
+    for own in ("172.18.0.3", "::ffff:172.18.0.3", "fd00:0:0:1::5"):
+        with pytest.raises(Refused, match="own network"):
+            both.check(own)
 
 
 
