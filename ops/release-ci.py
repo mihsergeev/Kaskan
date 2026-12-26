@@ -21,7 +21,7 @@ REQUIRED = {
     'backend': {'Build test image', 'Lint and tests on PostgreSQL 19', 'Runtime image builds',
                 'Versions and guide copies in sync', 'Collector install script',
                 'Windows installer Ed25519 (RFC 8032 vectors and rejected forms)'},
-    'ops': {'Shell scripts', 'Release scripts', 'Egress firewall rules',
+    'ops': {'Shell scripts', 'Release scripts', 'Egress firewall rules', 'Backup and restore lock',
             'Backup target with sshd and rrsync (rsync 3.2.7 and 3.4.1)'},
     'collector': {'Modules match go.sum', 'Format, vet and tests', 'Static builds for amd64 and arm64',
                   'Windows (amd64) vet, test build and binary', 'Known vulnerabilities in reachable code'},
@@ -31,7 +31,7 @@ REQUIRED = {
     'nuclei': {'Known vulnerabilities in reachable Nuclei code'},
     'scanner': {'Build test image', 'Lint and tests', 'Runtime image builds'},
     'frontend': {'Build frontend image', 'nginx config is valid'},
-    'audit': {'Known vulnerabilities in backend dependencies', 'Known vulnerabilities in scanner dependencies',
+    'audit': {'Install pip-audit', 'Known vulnerabilities in backend dependencies', 'Known vulnerabilities in scanner dependencies',
               'Known vulnerabilities in frontend dependencies'},
 }
 
