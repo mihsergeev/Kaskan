@@ -130,6 +130,8 @@ SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "data:", "blob:", "ftp:", "sms
 MAX_BODY = 512 * 1024  # сколько тела одной страницы разбираем на ссылки
 MAX_SCRIPTS = 60  # своих JS-файлов на порт
 SCRIPT_EXT = re.compile(r"\.m?js$", re.I)
+REDIRECTS = frozenset({301, 302, 303, 307, 308})
+_ATTR_UNSAFE = re.compile(r"[\"'<>\s]")
 
 
 def _hostbr(ip: str) -> str:
@@ -144,11 +146,35 @@ def endpoint_key(url: str) -> tuple[str, frozenset]:
     return s.path, names
 
 
-def extract(body: str, base: str, origin: str) -> tuple[set[str], set[str], int]:
+def aliases(scheme: str, ip: str, port: int, hostname: str | None) -> frozenset[str]:
+    """Другие записи того же origin в абсолютных ссылках страницы: имя сайта с портом и без порта по умолчанию,
+    адрес без порта по умолчанию. Сайт ссылается на себя по имени (https://www.example.invalid/catalog?page=2), а
+    обход идет по адресу: без них такие ссылки считались чужими, и обход сайта на WordPress видел одну главную."""
+    default = port == (443 if scheme == "https" else 80)
+    out = {f"{scheme}://{_hostbr(ip)}"} if default else set()
+    if hostname and not _is_ip(hostname):
+        host = hostname.lower().rstrip(".")
+        out |= {f"{scheme}://{host}:{port}"} | ({f"{scheme}://{host}"} if default else set())
+    return frozenset(out)
+
+
+def _same_origin(s, origin: str, alias: frozenset[str]):
+    """Разобранная ссылка на тот же origin (по адресу или по имени из alias) - с netloc origin; чужая - None."""
+    if s.scheme not in ("http", "https"):
+        return None
+    here = f"{s.scheme}://{s.netloc}"
+    if here == origin:
+        return s
+    if here.lower() in alias:
+        return s._replace(netloc=origin.split("://", 1)[1])
+    return None
+
+
+def extract(body: str, base: str, origin: str, alias: frozenset[str] = frozenset()) -> tuple[set[str], set[str], int]:
     """Из тела страницы: (адреса к проверке, пути для дальнейшего обхода, сколько пропущено).
 
     base - абсолютный URL самой страницы (для разбора относительных ссылок), origin -
-    scheme://host:port цели. Берем только ссылки того же origin."""
+    scheme://host:port цели. Берем только ссылки того же origin (и его записей alias - aliases())."""
     targets: set[str] = set()
     follow: set[str] = set()
     skipped = 0
@@ -158,8 +184,11 @@ def extract(body: str, base: str, origin: str) -> tuple[set[str], set[str], int]
         raw = (raw or "").strip()
         if not raw or raw.lower().startswith(SKIP_SCHEMES):
             return
-        s = urlsplit(urljoin(base, raw))
-        if s.scheme not in ("http", "https") or f"{s.scheme}://{s.netloc}" != origin:
+        try:
+            s = _same_origin(urlsplit(urljoin(base, raw)), origin, alias)
+        except ValueError:
+            return
+        if s is None:
             return  # только тот же хост и порт, что сканируем
         clean = urlunsplit((s.scheme, s.netloc, s.path or "/", s.query, ""))  # без фрагмента
         if changes(clean):  # и для обхода, и для DAST
@@ -184,7 +213,7 @@ def extract(body: str, base: str, origin: str) -> tuple[set[str], set[str], int]
     return targets, follow, skipped
 
 
-def scripts(body: str, base: str, origin: str) -> list[str]:
+def scripts(body: str, base: str, origin: str, alias: frozenset[str] = frozenset()) -> list[str]:
     """Свои JS-файлы страницы (src и href на .js/.mjs того же origin): путь со строкой запроса, по порядку."""
     out: list[str] = []
     for m in LINK.finditer(body):
@@ -192,10 +221,10 @@ def scripts(body: str, base: str, origin: str) -> list[str]:
         if not raw or raw.lower().startswith(SKIP_SCHEMES):
             continue
         try:
-            s = urlsplit(urljoin(base, raw))
+            s = _same_origin(urlsplit(urljoin(base, raw)), origin, alias)
         except ValueError:
             continue
-        if s.scheme not in ("http", "https") or f"{s.scheme}://{s.netloc}" != origin or not SCRIPT_EXT.search(s.path):
+        if s is None or not SCRIPT_EXT.search(s.path):
             continue
         path = s.path + (f"?{s.query}" if s.query else "")
         if path not in out and len(path) <= 1000 and path.isprintable() and " " not in path:
@@ -207,6 +236,7 @@ async def crawl(guard: Guard, ip: str, port: int, hostname: str | None, tls: boo
                 max_pages: int, budget_s: float, bodies: dict[str, str] | None = None) -> tuple[list[str], dict]:
     scheme = "https" if tls else "http"
     origin = f"{scheme}://{_hostbr(ip)}:{port}"
+    alias = aliases(scheme, ip, port, hostname)
     host_header = hostname or _hostbr(ip)
     server_name = hostname if hostname and not _is_ip(hostname) else None
     seen: set[str] = set()
@@ -227,13 +257,29 @@ async def crawl(guard: Guard, ip: str, port: int, hostname: str | None, tls: boo
         status, headers, body = await fingerprint.http_get(guard, ip, port, path, host_header, tls, server_name,
                                                          limit=MAX_BODY)
         pages += 1
+        if status in REDIRECTS and (where := headers.get("location", "")):
+            # главная часто только перенаправляет (/ -> /ru/): тот же origin - идем дальше тем же фильтром, что ссылки;
+            # на другой хост, порт или схему не идем
+            body = f'<a href="{_ATTR_UNSAFE.sub("", where[:2000])}">'
+            headers = {**headers, "content-type": "text/html"}
+            redirect = True
+        else:
+            redirect = False
         if status is None or not body or "html" not in headers.get("content-type", ""):
             continue
-        targets, follow, sk = extract(body[:MAX_BODY], origin + path, origin)
+        targets, follow, sk = extract(body[:MAX_BODY], origin + path, origin, alias)
+        if redirect:
+            skipped += sk
+            for p in follow:
+                if p not in seen:
+                    queue.insert(0, p)
+            for url in targets:
+                by_endpoint.setdefault(endpoint_key(url), url)
+            continue
         skipped += sk
         if bodies is not None:
             bodies[path] = body[:MAX_BODY]
-        for js in scripts(body[:MAX_BODY], origin + path, origin):
+        for js in scripts(body[:MAX_BODY], origin + path, origin, alias):
             if js not in found_scripts and len(found_scripts) < MAX_SCRIPTS:
                 found_scripts.append(js)
         for url in targets:

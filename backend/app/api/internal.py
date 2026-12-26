@@ -4,7 +4,9 @@
 бэкенд только по отдельной внутренней сети и ходит сюда с токеном
 KASKAN_SCANNER_TOKEN. nginx фронтенда проксирует только /api/, поэтому снаружи
 /internal/ недоступен. Запрос, прошедший через прокси (есть X-Forwarded-For),
-отвергается на всякий случай.
+отвергается на всякий случай. Кроме токена проверяется адрес соединения: только сканер
+(KASKAN_SCANNER_IPS, по умолчанию сервис scanner compose) и loopback. Соседи бэкенда по
+сетям (фронтенд в app, feeds, matcher и notifier в db) до /internal не допускаются.
 
 Токен один на все сканеры панели: сканер - доверенный компонент той же установки (свой контейнер,
 своя внутренняя сеть scanapi). Задачу закрывает только тот, кто ее взял (runner в задаче), но сканер
@@ -18,6 +20,7 @@ import asyncio
 import hmac
 import ipaddress
 import json
+import logging
 import time
 import zlib
 from collections import deque
@@ -28,7 +31,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 
-from app import errors, jobs, system, targets, wayback_cache
+from app import clientip, errors, jobs, system, targets, wayback_cache
 from app import panel_errors as pe
 from app.api.collector import read_limited
 from app.collector import report as report_mod
@@ -40,6 +43,7 @@ from app.selfcheck import service as selfcheck_service
 from app.selfcheck.sources import MAX_SBOM, Got
 
 router = APIRouter(prefix="/internal", tags=["internal"], include_in_schema=False)
+log = logging.getLogger("kaskan.internal")
 
 MAX_RESULT = 512 * 1024
 # сжатый итог (/finish-gz): тексты находок повторяются по правилам и сжимаются в десятки раз
@@ -71,11 +75,30 @@ def reset_limits() -> None:
     _sbom_at = 0.0
 
 
+_foreign_at = 0.0
+
+
+def _note_foreign(request: Request) -> None:
+    """Отказ по адресу - в журнал бэкенда не чаще раза в минуту: видно, если сканер стоит не там, где ждут
+    (KASKAN_SCANNER_IPS)."""
+    global _foreign_at
+    now = time.monotonic()
+    if now - _foreign_at >= 60:
+        _foreign_at = now
+        log.warning("internal API refused for %s: not in KASKAN_SCANNER_IPS",
+                    request.client.host if request.client else "unknown")
+
+
 async def scanner_auth(request: Request) -> None:
     token = get_settings().scanner_token
     if len(token) < 32:
         raise errors.fail(errors.SCANNER_DISABLED, status.HTTP_503_SERVICE_UNAVAILABLE)
     if "x-forwarded-for" in request.headers:
+        raise errors.fail(errors.FORBIDDEN, status.HTTP_403_FORBIDDEN)
+    if not clientip.scanner_peer(request):
+        # токен один на установку: кроме сканера, в сети бэкенда его никто не должен предъявлять - фронтенд,
+        # feeds, matcher и notifier до /internal не допускаются, даже если токен утек
+        _note_foreign(request)
         raise errors.fail(errors.FORBIDDEN, status.HTTP_403_FORBIDDEN)
     given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     if not hmac.compare_digest(given.encode(), token.encode()):
@@ -232,7 +255,7 @@ async def wayback_put(job_id: int, _: Scanner, db: DbDep, request: Request) -> d
     body = await read_limited(request, wayback_cache.MAX_BODY)
     try:
         data = wayback_cache.validate(json.loads(body))
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if data is None:
         raise errors.fail("bad_request")

@@ -34,6 +34,7 @@ services:
     restart: "no"
     logging: *default-logging
     network_mode: none
+    read_only: true
     cap_drop:
       - ALL
     cap_add:
@@ -63,6 +64,12 @@ services:
     pids_limit: 512
     security_opt:
       - no-new-privileges:true
+    # корень только на чтение, как у остальных служб: пишет база только в свой том (данные, WAL и временные
+    # файлы сортировок - в каталоге кластера), сокет - в /var/run/postgresql (владелец postgres, uid 70)
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:uid=70,gid=70,mode=0775,size=8m
+      - /tmp:size=64m
     shm_size: 256m
     # в покое база занимает 0,4-0,8 ГБ (shared_buffers 256 МБ); запас - на autovacuum, индексы и загрузку
     # источников. Без предела разросшаяся база могла занять память всего сервера
@@ -131,6 +138,8 @@ services:
       KASKAN_SESSION_TTL_HOURS: ${KASKAN_SESSION_TTL_HOURS:-12}
       KASKAN_SESSION_IDLE_MINUTES: ${KASKAN_SESSION_IDLE_MINUTES:-120}
       KASKAN_SCANNER_TOKEN: ${KASKAN_SCANNER_TOKEN:?задайте KASKAN_SCANNER_TOKEN (openssl rand -hex 32)}
+      # с каких адресов принимать внутренний API сканера (/internal): сервис scanner; any - любой адрес
+      KASKAN_SCANNER_IPS: ${KASKAN_SCANNER_IPS:-scanner}
       KASKAN_SECRET_KEY: ${KASKAN_SECRET_KEY:?задайте KASKAN_SECRET_KEY (openssl rand -hex 32)}
       # Своя служба interactsh (self-hosted OAST) для слепых активных проверок (blind SSRF/SSTI/command
       # injection/XXE): адрес сервера и токен авторизации. Оба пустые (по умолчанию) - OAST выключен,

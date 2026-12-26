@@ -118,7 +118,7 @@ def _dpkg_split(v: str) -> tuple[int, str, str]:
     epoch = 0
     if ":" in v:
         e, v = v.split(":", 1)
-        epoch = int(e) if e.isdigit() else 0
+        epoch = int(e) if e.isdecimal() else 0
     if "-" in v:
         up, rev = v.rsplit("-", 1)
     else:
@@ -196,7 +196,7 @@ def _rpm_split(v: str) -> tuple[int, str, str]:
     v = v.strip()
     epoch = 0
     head, sep, rest = v.partition(":")
-    if sep and head.isdigit():
+    if sep and head.isdecimal():
         epoch, v = int(head), rest
     ver, sep, rel = v.rpartition("-")
     return (epoch, ver, rel) if sep else (epoch, v, "")
@@ -277,11 +277,11 @@ def _pre_cmp(a: str | None, b: str | None) -> int:
     for x, y in zip(a.split("."), b.split("."), strict=False):
         if x == y:
             continue
-        if x.isdigit() and y.isdigit():
+        if x.isdecimal() and y.isdecimal():
             return _cmp(int(x), int(y))
-        if x.isdigit():
+        if x.isdecimal():
             return -1
-        if y.isdigit():
+        if y.isdecimal():
             return 1
         return _cmp(x, y)
     return _cmp(len(a.split(".")), len(b.split(".")))
@@ -304,7 +304,7 @@ def pep440_compare(a: str, b: str) -> int:
 
 # ---------------------------------------------------------------- запасной вариант
 def _natural_key(v: str) -> list:
-    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", v) if p]
+    return [(0, int(p), "") if p.isdecimal() else (1, 0, p) for p in re.split(r"(\d+)", v) if p]
 
 
 def natural_compare(a: str, b: str) -> int:

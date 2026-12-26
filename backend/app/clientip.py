@@ -98,24 +98,48 @@ class _Proxies:
 
 
 _proxies = _Proxies()
+# сканеры, которым открыт внутренний API (/internal, app/api/internal.py): тот же разбор имен и подсетей
+_scanners = _Proxies()
 
 
 def reset() -> None:
     _proxies.reset()
+    _scanners.reset()
 
 
-def trusted_peer(request: Request) -> bool:
-    """Соединение пришло от своего прокси: loopback или адрес из trusted_proxies."""
+def _peer_ip(request: Request) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     peer = request.client.host if request.client else ""
     try:
         ip = ipaddress.ip_address(peer)
     except ValueError:
-        return False
+        return None
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
+    return ip
+
+
+def trusted_peer(request: Request) -> bool:
+    """Соединение пришло от своего прокси: loopback или адрес из trusted_proxies."""
+    ip = _peer_ip(request)
+    if ip is None:
+        return False
     if ip.is_loopback:
         return True
     return _proxies.contains(ip, get_settings().trusted_proxies)
+
+
+def scanner_peer(request: Request) -> bool:
+    """Соединение с внутренним API пришло от сканера: loopback или адрес из scanner_ips (по умолчанию имя
+    сервиса scanner в compose). any - без проверки адреса (сканер вне compose без постоянного адреса)."""
+    spec = get_settings().scanner_ips.strip()
+    if spec.lower() == "any":
+        return True
+    ip = _peer_ip(request)
+    if ip is None:
+        return False
+    if ip.is_loopback:
+        return True
+    return _scanners.contains(ip, spec)
 
 
 def client_ip(request: Request, hops: int | None = None) -> str:

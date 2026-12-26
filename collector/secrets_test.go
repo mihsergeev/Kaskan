@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/anchore/syft/syft/pkg"
+	"github.com/anchore/syft/syft/sbom"
 )
 
 // Отчет уходит в панель; если панель взломана, все из отчета у атакующего.
@@ -90,6 +93,51 @@ func TestRedactURLQuery(t *testing.T) {
 	} {
 		if !strings.Contains(out, keep) {
 			t.Errorf("lost %s: %s", keep, out)
+		}
+	}
+}
+
+// -ldflags Go-бинарника (-X main.apiKey=...) не идут в отчет: Syft 1.58 настройки сборки в CycloneDX не пишет, а
+// агент еще и убирает их из метаданных (на случай, если новая версия Syft начнет), платформа и ревизия остаются
+func TestSBOMDropsGoLdflags(t *testing.T) {
+	for _, meta := range []any{
+		pkg.GolangBinaryBuildinfoEntry{MainModule: "example.invalid/app", BuildSettings: pkg.KeyValues{
+			{Key: "-ldflags", Value: "-X main.apiKey=" + secretMarker}, {Key: "GOOS", Value: "linux"},
+			{Key: "CGO_LDFLAGS", Value: "-L/opt/" + secretMarker}, {Key: "vcs.revision", Value: "0123abcd"},
+		}},
+		&pkg.GolangBinaryBuildinfoEntry{MainModule: "example.invalid/app", BuildSettings: pkg.KeyValues{
+			{Key: "-gcflags", Value: secretMarker}, {Key: "GOOS", Value: "linux"}, {Key: "vcs.revision", Value: "0123abcd"},
+		}},
+	} {
+		p := pkg.Package{Name: "example.invalid/app", Version: "v1.2.3", Type: pkg.GoModulePkg, Metadata: meta}
+		p.SetID()
+		id := p.ID()
+		s := &sbom.SBOM{Artifacts: sbom.Artifacts{Packages: pkg.NewCollection(p)}}
+		redactGoBuildSettings(s)
+		got := s.Artifacts.Packages.Package(id)
+		if got == nil {
+			t.Fatal("package lost or its ID changed")
+		}
+		m, ok := got.Metadata.(pkg.GolangBinaryBuildinfoEntry)
+		if !ok {
+			t.Fatalf("metadata %T", got.Metadata)
+		}
+		var keys []string
+		for _, kv := range m.BuildSettings {
+			keys = append(keys, kv.Key)
+		}
+		if strings.Join(keys, " ") != "GOOS vcs.revision" || m.MainModule != "example.invalid/app" {
+			t.Fatalf("build settings %v, main module %q", keys, m.MainModule)
+		}
+		doc, count, err := encodeSBOM(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(doc), secretMarker) || !strings.Contains(string(doc), "example.invalid/app") {
+			t.Fatalf("sbom: %s", doc)
+		}
+		if count[string(pkg.GoModulePkg)] != 1 {
+			t.Errorf("package count %v", count)
 		}
 	}
 }

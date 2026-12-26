@@ -19,12 +19,14 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anchore/syft/syft"
 	"github.com/anchore/syft/syft/cataloging"
 	"github.com/anchore/syft/syft/cataloging/pkgcataloging"
 	"github.com/anchore/syft/syft/format/cyclonedxjson"
+	"github.com/anchore/syft/syft/pkg"
 	"github.com/anchore/syft/syft/sbom"
 	"github.com/anchore/syft/syft/source"
 	"github.com/anchore/syft/syft/source/directorysource"
@@ -184,6 +186,12 @@ func containerRoot(root, rel, name string) string {
 		return ""
 	}
 	parent = "./" + parent
+	// корень данных Docker и containerd создает их демон от root, без записи для группы и остальных. Иначе
+	// любой, кто пишет в каталог (взломанный www-data в /var/www), прятал бы его от SBOM подкаталогом
+	// io.containerd.x или overlay2 с image/overlay2
+	if !rootOnlyDir(filepath.Join(root, filepath.FromSlash(parent))) {
+		return ""
+	}
 	if strings.HasPrefix(name, "io.containerd.") {
 		return parent
 	}
@@ -193,6 +201,15 @@ func containerRoot(root, rel, name string) string {
 		}
 	}
 	return ""
+}
+
+// rootOnlyDir - каталог (не ссылка) принадлежит root или самому агенту и недоступен на запись группе и остальным
+func rootOnlyDir(p string) bool {
+	var st unix.Stat_t
+	if unix.Lstat(p, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o022 != 0 {
+		return false
+	}
+	return st.Uid == 0 || st.Uid == uint32(os.Geteuid())
 }
 
 // sbomMatcher - исключения обхода. Точные пути (каталоги списка, точки монтирования) ищутся в
@@ -736,6 +753,44 @@ var skipFSTypes = map[string]bool{
 	"hugetlbfs": true, "nsfs": true, "efivarfs": true, "devpts": true,
 }
 
+// unescapeMountPath - путь из /proc/mounts и mountinfo: ядро заменяет пробел, таб, перевод строки и обратную
+// косую восьмеричными \040, \011, \012 и \134 (seq_file mangle). Раньше декодировался только пробел, и точка
+// монтирования fuse с табом или обратной косой в имени не попадала в исключения: обход заходил внутрь
+func unescapeMountPath(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && isOctal3(s[i+1:i+4]) {
+			b.WriteByte((s[i+1]-'0')<<6 | (s[i+2]-'0')<<3 | (s[i+3] - '0'))
+			i += 3
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// globEscape - путь как шаблон, который совпадает только с ним самим: *, ?, [ и \ экранируются
+func globEscape(p string) string {
+	if !strings.ContainsAny(p, `*?[\`) {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if strings.IndexByte(`*?[\`, p[i]) >= 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
+func isOctal3(s string) bool {
+	return len(s) == 3 && s[0] >= '0' && s[0] <= '3' && s[1] >= '0' && s[1] <= '7' && s[2] >= '0' && s[2] <= '7'
+}
+
 func mountExcludes(data []byte) []string {
 	var out []string
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -746,8 +801,9 @@ func mountExcludes(data []byte) []string {
 		}
 		fstype := f[2]
 		if skipFSTypes[fstype] || strings.HasPrefix(fstype, "fuse") {
-			// пробелы в путях /proc/mounts кодирует как \040
-			p := strings.ReplaceAll(f[1], `\040`, " ")
+			// пробел, таб, перевод строки и обратную косую /proc/mounts кодирует как \040, \011, \012, \134
+			// в исключениях шаблоны (path.Match у агента, doublestar у Syft): путь точки монтирования - буквально
+			p := globEscape(unescapeMountPath(f[1]))
 			out = append(out, "."+p)
 		}
 	}
@@ -796,6 +852,24 @@ func collectSBOM(ctx context.Context, r *Report) {
 // MemoryMax=1G своей службы. Пока прошлый проход не закончился, новый не начинается.
 var sbomSlot = make(chan struct{}, 1)
 
+// sbomSlotSince - когда текущий проход Syft занял sbomSlot (UnixNano; 0 - слот свободен)
+var sbomSlotSince atomic.Int64
+
+// sbomStuckAfter - проход Syft, который держит слот дольше, считается зависшим. Сбор целиком ограничен 15 минутами,
+// а Syft открывает файлы обычным open: FIFO или файл fuse, подмененный пользователем после проверки типа,
+// держит open (и горутину, и индекс файлов в памяти) бесконечно, и без перезапуска службы SBOM хоста и образов
+// пропадал бы до ее рестарта
+var sbomStuckAfter = 30 * time.Minute
+
+// sbomStuck - проход Syft занимает слот дольше sbomStuckAfter: освободить его может только новый процесс
+func sbomStuck(now time.Time) bool {
+	since := sbomSlotSince.Load()
+	return since != 0 && now.Sub(time.Unix(0, since)) > sbomStuckAfter
+}
+
+// restartBeforeCollect - служба должна перезапуститься до сбора: проход Syft прошлого сбора завис
+func restartBeforeCollect() bool { return sbomStuck(time.Now()) }
+
 // buildSBOMFn - для тестов
 var buildSBOMFn = buildSBOM
 
@@ -806,6 +880,7 @@ var errSBOMBusy = errors.New("previous SBOM pass is still running")
 func sbomWithTimeout(ctx context.Context, root string, excludes []string) ([]byte, map[string]int, error) {
 	select {
 	case sbomSlot <- struct{}{}:
+		sbomSlotSince.Store(time.Now().UnixNano())
 	case <-ctx.Done():
 		return nil, nil, errSBOMBusy
 	}
@@ -821,6 +896,7 @@ func sbomWithTimeout(ctx context.Context, root string, excludes []string) ([]byt
 			if p := recover(); p != nil {
 				res.err = fmt.Errorf("panic: %v", p)
 			}
+			sbomSlotSince.Store(0)
 			<-sbomSlot
 			done <- res
 		}()
@@ -876,7 +952,66 @@ func buildSBOM(ctx context.Context, root string, excludes []string) ([]byte, map
 	return encodeSBOM(s)
 }
 
+// goBuildSettingsKept - настройки сборки Go-бинарника, которые остаются в SBOM: платформа, режим сборки, теги и
+// ревизия исходников. Прочие (-ldflags, -gcflags, -asmflags, CGO_CFLAGS, CGO_LDFLAGS) Syft переносил в свойства
+// CycloneDX как есть, а в -ldflags часто лежат секреты сборки: -X main.apiKey=..., DSN, лицензионные ключи.
+// Версию главного модуля из -X Syft берет еще при разборе бинарника, так что она не теряется.
+var goBuildSettingsKept = map[string]bool{
+	"GOOS": true, "GOARCH": true, "GOAMD64": true, "GOARM": true, "GOARM64": true, "GO386": true, "GOPPC64": true,
+	"GORISCV64": true, "GOMIPS": true, "GOMIPS64": true, "GOWASM": true, "CGO_ENABLED": true, "GOEXPERIMENT": true,
+	"GOFIPS140": true, "DefaultGODEBUG": true, "-buildmode": true, "-compiler": true, "-trimpath": true, "-race": true,
+	"-msan": true, "-asan": true, "-tags": true, "-pgo": true,
+	"vcs": true, "vcs.revision": true, "vcs.time": true, "vcs.modified": true,
+}
+
+// redactGoBuildSettings - из метаданных Go-бинарников убираются настройки сборки не из goBuildSettingsKept
+func redactGoBuildSettings(s *sbom.SBOM) {
+	if s == nil || s.Artifacts.Packages == nil {
+		return
+	}
+	var changed []pkg.Package
+	for p := range s.Artifacts.Packages.Enumerate() {
+		var settings pkg.KeyValues
+		switch m := p.Metadata.(type) {
+		case pkg.GolangBinaryBuildinfoEntry:
+			settings = m.BuildSettings
+		case *pkg.GolangBinaryBuildinfoEntry:
+			if m != nil {
+				settings = m.BuildSettings
+			}
+		}
+		if len(settings) == 0 {
+			continue
+		}
+		kept := settings[:0:0]
+		for _, kv := range settings {
+			if goBuildSettingsKept[kv.Key] {
+				kept = append(kept, kv)
+			}
+		}
+		if len(kept) == len(settings) {
+			continue
+		}
+		switch m := p.Metadata.(type) {
+		case pkg.GolangBinaryBuildinfoEntry:
+			m.BuildSettings = kept
+			p.Metadata = m
+		case *pkg.GolangBinaryBuildinfoEntry:
+			c := *m
+			c.BuildSettings = kept
+			p.Metadata = c
+		}
+		changed = append(changed, p)
+	}
+	// тот же ID: связи пакета в SBOM остаются
+	for _, p := range changed {
+		s.Artifacts.Packages.Delete(p.ID())
+		s.Artifacts.Packages.Add(p)
+	}
+}
+
 func encodeSBOM(s *sbom.SBOM) ([]byte, map[string]int, error) {
+	redactGoBuildSettings(s)
 	enc, err := cyclonedxjson.NewFormatEncoderWithConfig(cyclonedxjson.DefaultEncoderConfig())
 	if err != nil {
 		return nil, nil, err

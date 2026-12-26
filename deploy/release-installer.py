@@ -9,13 +9,18 @@ writes the files for the owner to attach to the release by hand:
   kaskan-install.sh   the installer with the release keys and a minimum version
   kaskan-install.ps1  the same for Windows Server (UTF-8 with BOM: Windows
                       PowerShell 5.1 reads a file without BOM as ANSI)
-  SHA256SUMS          their SHA-256, for `sha256sum -c SHA256SUMS`
+  SHA256SUMS          their SHA-256 and that of every --extra file (such as
+                      kaskan-collector-dist-X.Y.Z.tar.gz), for `sha256sum -c`
   SHA256SUMS.sig      ed25519 signature of SHA256SUMS (with --sign), base64
   release-notes.md    the text to paste into the release notes
 
 Usage (from the repository root):
 
   python deploy/release-installer.py --out DIR [--version 0.12.0] [--min-version 0.12.0] [--sign]
+         [--extra kaskan-collector-dist-0.12.0.tar.gz ...]
+
+--extra FILE (repeatable) adds the SHA-256 of another release file to SHA256SUMS
+before it is signed; the file itself is not copied.
 
 --sign reads the private signing key (raw 32 bytes in base64, the form kept in
 the offline key store) as one line from stdin and keeps it in memory only. The
@@ -55,13 +60,46 @@ def read_private_key():
     return Ed25519PrivateKey.from_private_bytes(raw)
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _extra_notes(base: str, extra_sums: list[tuple[str, str]]) -> list[str]:
+    """Release notes lines for the --extra files: how to check each one with SHA256SUMS."""
+    if not extra_sums:
+        return []
+    lines = ["Check the other release files with the same `SHA256SUMS`:", "", "```sh"]
+    for _h, name in extra_sums:
+        lines += [f"curl -fsSLO {base}/{name}",
+                  f"grep ' {name}$' SHA256SUMS | sha256sum -c"]
+    lines += ["```", ""]
+    lines += [f"`{name}` SHA-256: `{h}`" for h, name in extra_sums]
+    return [*lines, ""]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True, help="output directory (must be empty or missing)")
     ap.add_argument("--version", default=panel_version(), help="release version, default: backend VERSION")
     ap.add_argument("--min-version", default="", help="refuse collector builds below this, default: --version")
     ap.add_argument("--sign", action="store_true", help="sign SHA256SUMS with the key from stdin")
+    ap.add_argument("--extra", action="append", default=[], metavar="FILE",
+                    help="add the SHA-256 of this release file to SHA256SUMS (repeatable)")
     args = ap.parse_args()
+    extras = [Path(f) for f in args.extra]
+    names = [f.name for f in extras]
+    for f in extras:
+        if not f.is_file():
+            sys.exit(f"--extra: {f} is not a file")
+        # the name goes into SHA256SUMS as is: one word, no path, nothing a sha256sum line could not carry
+        if not re.fullmatch(r"[A-Za-z0-9._+-]+", f.name) or f.name in (dist.INSTALLER, WINDOWS_RELEASE_INSTALLER):
+            sys.exit(f"--extra: bad file name {f.name}")
+    if len(set(names)) != len(names):
+        sys.exit("--extra: the same file name twice")
 
     keys = list(dist.release_keys())
     if not keys:
@@ -81,7 +119,9 @@ def main() -> int:
     win_data = win_installer.encode("utf-8-sig")
     (out / WINDOWS_RELEASE_INSTALLER).write_bytes(win_data)
     win_digest = hashlib.sha256(win_data).hexdigest()
-    sums = f"{digest}  {dist.INSTALLER}\n{win_digest}  {WINDOWS_RELEASE_INSTALLER}\n".encode()
+    extra_sums = [(_sha256_file(f), f.name) for f in extras]
+    sums = (f"{digest}  {dist.INSTALLER}\n{win_digest}  {WINDOWS_RELEASE_INSTALLER}\n"
+            + "".join(f"{h}  {name}\n" for h, name in extra_sums)).encode()
     (out / "SHA256SUMS").write_bytes(sums)
 
     fps = [dist.fingerprint(dist.decode_pubkey(k)) for k in keys]
@@ -110,7 +150,8 @@ def main() -> int:
         "```sh",
         f"curl -fsSL --proto =https -O {base}/{dist.INSTALLER} -O {base}/SHA256SUMS",
         f"grep ' {dist.INSTALLER}$' SHA256SUMS > {dist.INSTALLER}.sha256 && sha256sum -c {dist.INSTALLER}.sha256",
-        f"printf '%s\\n' TOKEN | sudo sh {dist.INSTALLER} agent --panel https://PANEL",
+        "stty -echo; printf 'Kaskan token: '; read -r t; stty echo; echo    # paste the token, it is not shown",
+        f"printf '%s\\n' \"$t\" | sudo sh {dist.INSTALLER} agent --panel https://PANEL; unset t",
         "```",
         "",
         f"`{dist.INSTALLER}` SHA-256: `{digest}`",
@@ -127,6 +168,7 @@ def main() -> int:
         "",
         f"`{WINDOWS_RELEASE_INSTALLER}` SHA-256: `{win_digest}`",
         "",
+        *_extra_notes(base, extra_sums),
         "Collector signing keys built into the installer (compare with SECURITY.md):",
         "",
         *[f"- `{fp}`" for fp in fps],
@@ -142,6 +184,8 @@ def main() -> int:
         print(f"  {p.name:18} {p.stat().st_size} bytes")
     print(f"{dist.INSTALLER} sha256 {digest}")
     print(f"{WINDOWS_RELEASE_INSTALLER} sha256 {win_digest}")
+    for h, name in extra_sums:
+        print(f"{name} sha256 {h}")
     print("keys:", ", ".join(fps))
     if not args.sign:
         print("not signed: run again with --sign to add SHA256SUMS.sig")

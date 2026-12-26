@@ -38,18 +38,25 @@ func findTool(name string) (string, error) {
 type capped struct {
 	buf   bytes.Buffer
 	limit int
+	over  bool // вывод был длиннее limit: хвост отброшен
 }
 
 func (c *capped) Write(p []byte) (int, error) {
-	if room := c.limit - c.buf.Len(); room > 0 {
-		if len(p) > room {
+	room := c.limit - c.buf.Len()
+	if len(p) > room {
+		c.over = true
+		if room > 0 {
 			c.buf.Write(p[:room])
-		} else {
-			c.buf.Write(p)
 		}
+	} else {
+		c.buf.Write(p)
 	}
 	return len(p), nil
 }
+
+// errToolOutputTruncated - утилита вывела больше maxToolOutput: вывод неполный. Раньше хвост отбрасывался молча, и
+// обрезанный iptables-save (узел Kubernetes с kube-proxy) давал неверную доступность портов вместо «неизвестно»
+var errToolOutputTruncated = errors.New("output is larger than the limit and was cut")
 
 // runTool запускает только читающую системную утилиту с пределом времени и
 // вывода, минимальным окружением и без stdin.
@@ -73,6 +80,9 @@ func runTool(ctx context.Context, seconds int, name string, args ...string) ([]b
 			return out.buf.Bytes(), fmt.Errorf("%s: %v: %s", name, err, clip(msg, 200))
 		}
 		return out.buf.Bytes(), fmt.Errorf("%s: %v", name, err)
+	}
+	if out.over {
+		return out.buf.Bytes(), fmt.Errorf("%s: %w (%d MiB)", name, errToolOutputTruncated, maxToolOutput>>20)
 	}
 	return out.buf.Bytes(), nil
 }
@@ -104,12 +114,26 @@ func parseSshdT(data []byte) map[string]string {
 			continue
 		}
 		v = clip(strings.TrimSpace(v), 1000)
+		if k == "authorizedkeyscommand" {
+			v = commandNoArgs(v)
+		}
 		if prev, ok := out[k]; ok && (k == "listenaddress" || k == "port" || k == "subsystem") {
 			v = prev + " " + v
 		}
 		out[k] = v
 	}
 	return out
+}
+
+// commandNoArgs - команда без аргументов: «/usr/bin/x args» -> «/usr/bin/x <args>». В аргументах
+// AuthorizedKeysCommand бывают токены (curl -H "Authorization: Bearer ...", адрес с ?token=), панели нужен только
+// сам факт команды и программа. %-подстановки sshd (%u, %f) - тоже аргументы
+func commandNoArgs(cmd string) string {
+	f := strings.Fields(cmd)
+	if len(f) <= 1 {
+		return cmd
+	}
+	return f[0] + " " + sudoArgsMark
 }
 
 func collectSSH(ctx context.Context, r *Report) {
@@ -184,7 +208,7 @@ func parseNftJSON(data []byte) (rules int, inputPolicy string, err error) {
 func parseIptablesSave(data []byte) (rules int, inputPolicy string) {
 	table := ""
 	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	sc.Buffer(make([]byte, 64*1024), maxToolOutput+1) // строка правил не обрывает разбор молча
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		switch {

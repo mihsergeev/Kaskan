@@ -19,7 +19,9 @@ export function VulnModal({ id, onClose, onOpenAsset }: { id: string; onClose: (
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    getVuln(id).then(setV).catch((err) => setError(errorText(err, t)))
+    let live = true
+    getVuln(id).then((d) => { if (live) setV(d) }).catch((err) => { if (live) setError(errorText(err, t)) })
+    return () => { live = false }
   }, [id, t])
 
   return (

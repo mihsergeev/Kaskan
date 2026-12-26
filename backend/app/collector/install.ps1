@@ -887,6 +887,11 @@ function Uninstall-Agent {
     Assert-Admin
     # сначала задача: она не должна запуститься посреди удаления
     Remove-UpdateTask
+    # schtasks /Delete не останавливает уже запущенную проверку: она положила бы новый exe после удаления. Ждем ее
+    # конца по тому же замку (в своем каталоге данных) и сразу отпускаем его: новая проверка не начнется, задачи нет
+    if ((Test-Path -LiteralPath $DataDir) -and $null -eq (Test-SecureDir $DataDir (Get-ServiceSid $ServiceName) $DataSvcMask)) {
+        (Lock-Update).Close()
+    }
     if (Stop-AgentService) {
         Invoke-Sc @('delete', $ServiceName)
         Say "служба $ServiceName удалена"

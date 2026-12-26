@@ -83,7 +83,8 @@ def parse_sbom(body: bytes | bytearray) -> tuple[bytes, str, int]:
         items = []
     if not isinstance(items, list):
         raise ValueError("bad_sbom")
-    n = len(items)
+    # вместе с вложенными (components у компонента): иначе один верхний компонент нес сотни тысяч вложенных
+    n = len(items) if fmt == "spdx" else report_mod.count_components(items, MAX_COMPONENTS)
     if n > MAX_COMPONENTS:
         raise ValueError("too_many_components")
     del doc, items

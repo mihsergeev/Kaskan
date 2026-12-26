@@ -552,7 +552,12 @@ func collectWinSSH(r *Report, svcs map[string]svcState) {
 	if exe == "" {
 		return
 	}
-	if v := fileVersion(os.ExpandEnv(strings.ReplaceAll(exe, "%SystemRoot%", os.Getenv("SystemRoot")))); v != "" {
+	// ImagePath - REG_EXPAND_SZ: переменные Windows (%SystemRoot%, %ProgramFiles%) раскрывает система. os.ExpandEnv
+	// понимал только $VAR и портил пути с $, и sshd.exe в %ProgramFiles%\OpenSSH оставался без версии
+	if full, err := registry.ExpandString(exe); err == nil {
+		exe = full
+	}
+	if v := fileVersion(exe); v != "" {
 		parts := strings.SplitN(v, ".", 3)
 		if len(parts) >= 2 {
 			r.SSH.Version = "OpenSSH_for_Windows_" + parts[0] + "." + parts[1]

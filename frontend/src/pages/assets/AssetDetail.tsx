@@ -43,6 +43,7 @@ import { errorText } from '../../errors'
 import { fmtDate } from '../../format'
 import { groupPathLabels } from '../../groupPaths'
 import { useI18n } from '../../i18n'
+import { latestOnly } from '../../latest'
 import { Icon, type IconName } from '../../icons'
 import { INTERVALS, JOB_KIND_LABEL, KIND_LABEL, PROFILE_LABEL, jobKindText, jobOutcomeText, reasonText } from '../../labels'
 import { JobLink, LoadFailed, Progress, ScopePill, StatusPill, tabListKeys } from '../../ui'
@@ -843,11 +844,14 @@ function AssetFindings({ assetId, me, refresh, onChanged, hidden, showHidden: sh
   const [rows, setRows] = useState<Finding[] | null>(null)
   const [open, setOpen] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // «показать скрытые» переключают быстрее, чем отвечает сервер: применяем только последний ответ
+  const [start] = useState(latestOnly)
   const load = useCallback(() => {
+    const isLatest = start()
     listFindings({ asset_id: assetId, status: 'open', limit: 500, kind: 'findings', muted: showMuted || undefined })
-      .then((items) => { setRows(items); setError(null) })
-      .catch((err) => setError(errorText(err, t)))
-  }, [assetId, showMuted, t])
+      .then((items) => { if (isLatest()) { setRows(items); setError(null) } })
+      .catch((err) => { if (isLatest()) setError(errorText(err, t)) })
+  }, [assetId, showMuted, t, start])
   useEffect(load, [load, refresh])
   return (
     <div className="card">

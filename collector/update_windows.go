@@ -65,6 +65,10 @@ func manifestArtifact(arch string) string { return strings.TrimPrefix(arch, "win
 // syncDir - каталог на Windows для FlushFileBuffers не открыть; переносы идут с MOVEFILE_WRITE_THROUGH
 func syncDir(string) error { return nil }
 
+// renameDurable - замена файла с MOVEFILE_WRITE_THROUGH: syncDir на Windows ничего не делает, а os.Rename
+// (MoveFileEx без этого флага) мог не пережить потерю питания - update.json (pending) и version.txt тоже
+func renameDurable(from, to string) error { return moveReplace(from, to) }
+
 // readReleaseStamp - release.json: SHA-256 установленной сборки и дата ее выпуска
 func readReleaseStamp(path string) (sha, released string) {
 	f, err := os.Open(path)

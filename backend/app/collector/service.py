@@ -193,11 +193,39 @@ def _sq(value: str) -> str:
     return "'" + value.replace("'", "'\\''") + "'"
 
 
+# Скачанный файл должен быть скриптом (#! в начале). SPA панели отдает index.html с кодом 200 на любой путь, и при
+# неверном пути в адресе панели (https://host/kaskan вместо https://host) curl скачивал HTML, команда спрашивала
+# токен и запускала sudo sh на HTML. Теперь понятная ошибка до вопроса токена и без sudo. Текст по-английски, как
+# и вопрос токена: команда одна для обоих языков интерфейса, а ASCII читается при любой локали сервера. В тексте
+# нет «!»: интерактивный bash раскрывает его как подстановку из истории
+_NOT_SCRIPT = "kaskan: the panel address did not return the installer script, check the address (no extra path)"
+
+
+def _check_script(path: str) -> str:
+    return f"{{ head -c2 {path} | grep -q '^#!' || {{ echo {_sq(_NOT_SCRIPT)} >&2; false; }}; }}"
+
+
+# Токен читается целиком внутри $(...): это одно звено цепочки &&, поэтому ошибка mktemp, curl или проверки
+# скрипта не доходит до вопроса, а пустой или прерванный ввод - до sudo. Подоболочка возвращает эхо и при
+# неудачном read, и по Ctrl-C (ловушка INT), а ловушка не остается в shell пользователя (bash и dash одинаково).
+# Эхо выключается до приглашения: токен, вставленный сразу (или заранее, вместе с командой), иначе успевал
+# отобразиться между приглашением и stty
+_ASK = ("t=$(trap '[ -t 0 ] && stty echo; echo >&2; exit 130' INT; [ -t 0 ] && stty -echo; "
+              "printf 'Kaskan token: ' >&2; IFS= read -r t; rc=$?; [ -t 0 ] && stty echo; echo >&2; "
+              "[ \"$rc\" -eq 0 ] && printf '%s' \"$t\") && [ -n \"$t\" ]")
+
+
+def _panel_get(base: str) -> str:
+    """Скачать установщик с панели в свой каталог mktemp (файл в общем каталоге мог бы заранее создать другой
+    пользователь) и проверить, что это скрипт."""
+    proto = "--proto =https " if base.startswith("https://") else ""
+    return (f'd=$(mktemp -d) && curl -fsSL {proto}{_sq(base + "/api/collector/install.sh")} -o "$d/kaskan-install.sh"'
+            " && " + _check_script('"$d/kaskan-install.sh"'))
+
+
 def install_command(panel_url: str, mode: str, token: str) -> str:
     base = panel_url.rstrip("/")
-    # свой каталог от mktemp: файл в общем каталоге мог бы заранее создать другой пользователь
-    proto = "--proto =https " if base.startswith("https://") else ""
-    get = f'd=$(mktemp -d) && curl -fsSL {proto}{_sq(base + "/api/collector/install.sh")} -o "$d/kaskan-install.sh"'
+    get = _panel_get(base)
     run = "sh" if mode == "once" else "sudo sh"
     # токен идет установщику через stdin: аргументы процессов (ps, /proc/<pid>/cmdline)
     # видит любой пользователь сервера. printf - встроенная команда shell, отдельного
@@ -214,17 +242,10 @@ def prompt_install_command(panel_url: str, mode: str) -> str:
     shell попадает только сама команда. Токен вставляют отдельно, после запуска. stty - только если
     stdin терминал (команда без терминала, из скрипта, читает токен из stdin как есть)."""
     base = panel_url.rstrip("/")
-    proto = "--proto =https " if base.startswith("https://") else ""
-    get = f'd=$(mktemp -d) && curl -fsSL {proto}{_sq(base + "/api/collector/install.sh")} -o "$d/kaskan-install.sh"'
+    get = _panel_get(base)
     run = "sh" if mode == "once" else "sudo sh"
-    # Токен читается целиком внутри $(...): это одно звено цепочки &&, поэтому ошибка mktemp или curl не
-    # доходит до вопроса, а пустой или прерванный ввод - до sudo. Подоболочка возвращает эхо и при неудачном
-    # read, и по Ctrl-C (ловушка INT), а ловушка не остается в shell пользователя (bash и dash одинаково)
-    ask = ("t=$(trap '[ -t 0 ] && stty echo; echo >&2; exit 130' INT; printf 'Kaskan token: ' >&2; "
-           "[ -t 0 ] && stty -echo; IFS= read -r t; rc=$?; [ -t 0 ] && stty echo; echo >&2; "
-           "[ \"$rc\" -eq 0 ] && printf '%s' \"$t\") && [ -n \"$t\" ]")
-    return (f"{get} && {ask} && printf '%s\\n' \"$t\" | {run} \"$d/kaskan-install.sh\" {mode} --panel {_sq(base)}; "
-            "rc=$?; unset t; rm -rf \"$d\"; [ \"$rc\" -eq 0 ]")
+    return (f"{get} && {_ASK} && printf '%s\\n' \"$t\" | {run} \"$d/kaskan-install.sh\" {mode} "
+            f"--panel {_sq(base)}; rc=$?; unset t; rm -rf \"$d\"; [ \"$rc\" -eq 0 ]")
 
 
 def windows_install_command(panel_url: str, token: str, legacy_sha256: str = "") -> str:
@@ -248,18 +269,31 @@ def windows_install_command(panel_url: str, token: str, legacy_sha256: str = "")
             "$env:KASKAN_TOKEN=$null")
 
 
+def _release_get(release_dir: str) -> str:
+    return (f"curl -fsSL --proto =https -O {release_dir}/kaskan-install.sh -O {release_dir}/SHA256SUMS"
+            # в SHA256SUMS есть и установщик для Windows: проверяем только свою строку (sha256sum -c всего
+            # списка падает на нескачанном файле, а --ignore-missing нет в busybox); нет строки - grep остановит
+            " && grep ' kaskan-install.sh$' SHA256SUMS > kaskan-install.sh.sha256"
+            " && sha256sum -c kaskan-install.sh.sha256 && " + _check_script("kaskan-install.sh"))
+
+
 def verified_install_command(panel_url: str, mode: str, token: str, release_dir: str) -> str:
     """Проверенный способ: установщик и SHA256SUMS из релиза на GitHub, а не с панели.
-    Ключи подписи вшиты в установщик релиза, ключ панели он не принимает."""
+    Ключи подписи вшиты в установщик релиза, ключ панели он не принимает. Пробел в начале - как у
+    install_command: bash с HISTCONTROL=ignorespace или ignoreboth не пишет команду с токеном в историю."""
     base = panel_url.rstrip("/")
     run = "sh" if mode == "once" else "sudo sh"
-    get = (f"curl -fsSL --proto =https -O {release_dir}/kaskan-install.sh -O {release_dir}/SHA256SUMS"
-           # в SHA256SUMS есть и установщик для Windows: проверяем только свою строку (sha256sum -c всего
-           # списка падает на нескачанном файле, а --ignore-missing нет в busybox); нет строки - grep остановит
-           " && grep ' kaskan-install.sh$' SHA256SUMS > kaskan-install.sh.sha256"
-           " && sha256sum -c kaskan-install.sh.sha256")
-    return (f'd=$(mktemp -d) && (cd "$d" && {get} && printf \'%s\\n\' {token} | {run} kaskan-install.sh {mode} '
-            f'--panel {_sq(base)}); rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
+    return (f' d=$(mktemp -d) && (cd "$d" && {_release_get(release_dir)} && printf \'%s\\n\' {token} | {run} '
+            f'kaskan-install.sh {mode} --panel {_sq(base)}); rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
+
+
+def verified_prompt_install_command(panel_url: str, mode: str, release_dir: str) -> str:
+    """Проверенный способ без токена в команде: токен спрашивается после сверки SHA256SUMS, как у
+    prompt_install_command."""
+    base = panel_url.rstrip("/")
+    run = "sh" if mode == "once" else "sudo sh"
+    return (f'd=$(mktemp -d) && (cd "$d" && {_release_get(release_dir)} && {_ASK} && printf \'%s\\n\' "$t" | '
+            f'{run} kaskan-install.sh {mode} --panel {_sq(base)}); rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
 
 
 def uninstall_command(mode: str, panel_url: str = "") -> str:

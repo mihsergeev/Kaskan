@@ -215,7 +215,9 @@ func configOwnerSIDs() []*windows.SID {
 // trustedConfigSIDs - кому DACL конфига может давать доступ: владельцы, служба kaskan-agent и учетка процесса
 func trustedConfigSIDs() []*windows.SID {
 	out := configOwnerSIDs()
-	if sid, _, _, err := windows.LookupSID("", `NT SERVICE\`+serviceName); err == nil {
+	// SID службы считается из имени (как sc showsid): LookupSID не находит его, когда службы нет (update --auto
+	// после sc delete), и собственный конфиг отвергался бы
+	if sid, err := windows.StringToSid(serviceSID(serviceName)); err == nil {
 		out = append(out, sid)
 	}
 	// настоящий токен: псевдодескриптор GetCurrentProcessToken на Windows 7 / 2008 R2 не работает
@@ -243,3 +245,9 @@ func sidName(sid *windows.SID) string {
 	}
 	return sid.String()
 }
+
+// restartBeforeCollect - SBOM (Syft) на Windows не строится: перезапуск перед сбором не нужен
+func restartBeforeCollect() bool { return false }
+
+// sbomStuckAfter - только для журнала (restartBeforeCollect на Windows всегда false)
+const sbomStuckAfter time.Duration = 0

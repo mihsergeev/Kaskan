@@ -468,6 +468,17 @@ async def heartbeat(db: AsyncSession, job_id: int, runner: str, progress: int, m
     return stop
 
 
+def _asset_host(asset: Asset | None) -> str:
+    """Имя объекта (сайт или сервер по имени) для мест находок на имени; у адреса и сети - пусто."""
+    if asset is None:
+        return ""
+    try:
+        parsed = targets.parse_asset(asset)
+    except targets.TargetError:
+        return ""
+    return parsed.host if parsed.host and parsed.ip is None else ""
+
+
 async def finish(db: AsyncSession, job_id: int, runner: str, status: str, result: dict | None, error: str) -> bool:
     job = await db.get(Job, job_id, with_for_update=True)
     if job is None or job.status != "running" or job.runner != runner:
@@ -487,11 +498,17 @@ async def finish(db: AsyncSession, job_id: int, runner: str, status: str, result
         unchecked, unchecked_by = findings.parse_unchecked(result)
         if status == "succeeded" and isinstance(items, list):
             # сайт за CDN: место находок на адресе CDN - имя сайта и порт (адреса набора меняются от скана к скану)
-            host = cdn_place.site_host(await db.get(Asset, job.asset_id))
+            asset = await db.get(Asset, job.asset_id)
+            host = cdn_place.site_host(asset)
             ports = cdn_place.cdn_ports(result) if host else set()
             cdn_place.relocate(items, ports, host)
+            unchecked, unchecked_by = cdn_place.unchecked_places(unchecked, unchecked_by, ports, host)
+            # порты, которых этот скан не проверял (стандартный после глубокого, скан портов не уложился во время):
+            # их находки не закрываются
+            ips = (job.targets or {}).get("ips") if isinstance(job.targets, dict) else None
+            unscanned = findings.port_scope(result, ips if isinstance(ips, list) else [], [_asset_host(asset)])
             result["findings_stats"] = await findings.ingest(db, job, items, coverage, unchecked=unchecked,
-                                                             unchecked_by=unchecked_by,
+                                                             unchecked_by=unchecked_by, unscanned=unscanned,
                                                              moved=cdn_place.mover(ports, host))
         else:
             result["findings_stats"] = {"skipped": len(items) if isinstance(items, list) else 0}

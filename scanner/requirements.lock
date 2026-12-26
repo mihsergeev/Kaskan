@@ -277,7 +277,7 @@ pyyaml==6.0.5 \
     --hash=sha256:f7e4db8e8cc1b38cdbf6cc86f0908b3c274fa72c069ddd883eccd85161d79cc2 \
     --hash=sha256:ffdb7956c5bca882b520fa9c5a1e48393211028b32bd2220b10f26d001d7ae03
     # via kaskan-scanner (pyproject.toml)
-ssh-audit==3.9.0 \
-    --hash=sha256:3dad48d4678e0de31f6332cc7674f9d7dd1805f86babf3796f41c2fd879cb812 \
-    --hash=sha256:f1225d0364b3cb61c7dfb1f5065a6958dbb814d98b2c1dd2a779ba2cdef41f61
+ssh-audit==4.0.0 \
+    --hash=sha256:5823a5c25cbb6508293e156dc22414ebd3e679bfd3cf4bb82c073c0db89c7c29 \
+    --hash=sha256:9b3c14433b00b3da30a307bb463a77f83732b5e649383b9c2760b848dce0fd0e
     # via kaskan-scanner (pyproject.toml)

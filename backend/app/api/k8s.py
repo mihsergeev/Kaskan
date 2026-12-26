@@ -69,8 +69,11 @@ def _access_out(a: ClusterAccess | None) -> AccessOut:
                      last_ok_at=a.last_ok_at, last_error=a.last_error)
 
 
-async def _cluster(db: AsyncSession, asset_id: int) -> Asset:
-    asset = await db.get(Asset, asset_id)
+async def _cluster(db: AsyncSession, asset_id: int, *, lock: bool = False) -> Asset:
+    """lock - строка объекта FOR UPDATE, как у смены цели (assets.update_asset): иначе токен, заданный под цель A,
+    записывался после параллельной смены цели на B (та удаляет доступ, но удалять было еще нечего), и сканер
+    понес бы токен кластера на B."""
+    asset = await db.get(Asset, asset_id, with_for_update=lock or None, populate_existing=lock)
     if asset is None:
         raise errors.fail(errors.NOT_FOUND, status.HTTP_404_NOT_FOUND)
     if asset.kind != "cluster":
@@ -93,7 +96,7 @@ class AccessIn(BaseModel):
 @router.put("/assets/{asset_id}/cluster-access", response_model=AccessOut)
 async def set_access(asset_id: int, body: AccessIn, request: Request, auth: AdminElevatedDep,
                      db: DbDep) -> AccessOut:
-    asset = await _cluster(db, asset_id)
+    asset = await _cluster(db, asset_id, lock=True)
     try:
         subject = k8s.token_subject(body.token)
         k8s.ca_summary(body.ca_pem)

@@ -200,3 +200,42 @@ def test_oast_token_config_file_is_private(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     key, _, value = path.read_text().strip().partition(": ")
     assert key == "interactsh-token" and json.loads(value) == 'tok"en\nx'
+
+
+def test_extract_keeps_absolute_links_by_site_name():
+    """Сайт ссылается на себя по имени (WordPress: https://www.example.invalid/...), а обход идет по адресу. Раньше
+    такие ссылки считались чужими: обход видел одну главную, DAST и поиск секретов - почти ничего."""
+    origin = "https://192.0.2.10:443"
+    alias = crawl.aliases("https", "192.0.2.10", 443, "www.example.invalid")
+    page = ('<a href="https://WWW.example.invalid/catalog?page=2">c</a>'
+            '<a href="https://www.example.invalid:443/about">a</a>'
+            '<a href="http://www.example.invalid/plain?x=1">http</a>'        # другая схема - другой порт
+            '<a href="https://www.example.invalid:8443/x?y=1">port</a>'      # другой порт
+            '<a href="https://shop.example.invalid/x?y=1">sub</a>'           # другое имя
+            '<a href="https://www.example.invalid/logout?x=1">out</a>'       # изменяющая - пропуск, как всегда
+            '<a href="http://[broken/x">bad</a>'
+            '<script src="https://www.example.invalid/wp-includes/js/app.js?ver=6"></script>')
+    targets, follow, skipped = crawl.extract(page, origin + "/", origin, alias)
+    assert targets == {origin + "/catalog?page=2"} and follow == {"/about"} and skipped == 1
+    assert crawl.scripts(page, origin + "/", origin, alias) == ["/wp-includes/js/app.js?ver=6"]
+    assert crawl.extract(page, origin + "/", origin)[0] == set()  # без имени - как раньше
+    assert crawl.aliases("http", "2001:db8::1", 8080, None) == frozenset()
+    assert crawl.aliases("http", "2001:db8::1", 80, "192.0.2.10") == {"http://[2001:db8::1]"}
+
+
+async def test_crawl_follows_same_origin_redirect_only(monkeypatch):
+    """Главная только перенаправляет (/ -> /ru/): обход идет дальше, а на другой хост или изменяющий путь - нет."""
+    asked: list[str] = []
+    pages = {"/": (302, {"location": "https://www.example.invalid/ru/"}, ""),
+             "/ru/": (200, {"content-type": "text/html"}, '<a href="/ru/search?q=1">s</a><a href="/go">g</a>'),
+             "/go": (301, {"location": "https://evil.example.invalid/x?y=1"}, "")}
+
+    async def fake_get(guard, ip, port, path, host, tls, server_name=None, limit=0):
+        asked.append(path)
+        return pages.get(path, (404, {}, ""))
+
+    monkeypatch.setattr(crawl.fingerprint, "http_get", fake_get)
+    urls, stats = await crawl.crawl(Guard(["192.0.2.10"]), "192.0.2.10", 443, "www.example.invalid", True,
+                                    max_pages=10, budget_s=10)
+    assert asked == ["/", "/ru/", "/go"]
+    assert "https://192.0.2.10:443/ru/search?q=1" in urls and not any("evil" in u for u in urls)

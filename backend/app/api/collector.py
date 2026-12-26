@@ -726,8 +726,10 @@ def _conn_out(c: HostConnection) -> ConnectionOut:
     )
 
 
-async def _host_asset(db: AsyncSession, asset_id: int, mode: str = "") -> Asset:
-    asset = await db.get(Asset, asset_id)
+async def _host_asset(db: AsyncSession, asset_id: int, mode: str = "", *, lock: bool = False) -> Asset:
+    """lock - строка объекта FOR UPDATE, как у смены цели (assets.update_asset): подключение, выданное под
+    старую цель, не переживает параллельную смену цели (та отзывает подключения, но этого еще не было)."""
+    asset = await db.get(Asset, asset_id, with_for_update=lock or None, populate_existing=lock)
     if asset is None:
         raise errors.fail(errors.NOT_FOUND, status.HTTP_404_NOT_FOUND)
     if mode == "cluster":
@@ -772,6 +774,8 @@ class ConnectionCreated(BaseModel):
     verified_command: str = ""
     # быстрый способ без токена в команде: shell спрашивает токен после запуска (не попадает в историю shell)
     prompt_command: str = ""
+    # проверенный способ без токена в команде: токен спрашивается после сверки SHA256SUMS
+    verified_prompt_command: str = ""
     expires_at: datetime
     # помощник в кластере: манифест для kubectl apply (command - он же через heredoc)
     manifest: str = ""
@@ -797,6 +801,8 @@ def _created(conn: HostConnection, url: str, token: str) -> ConnectionCreated:
         connection=_conn_out(conn), token=token, command=service.install_command(url, conn.mode, token),
         prompt_command=service.prompt_install_command(url, conn.mode),
         verified_command=service.verified_install_command(url, conn.mode, token, dist_mod.release_download(VERSION)),
+        verified_prompt_command=service.verified_prompt_install_command(url, conn.mode,
+                                                                        dist_mod.release_download(VERSION)),
         windows_command=_windows_command(url, token) if conn.mode == "agent" else "",
         expires_at=conn.enroll_expires_at)
 
@@ -819,7 +825,7 @@ def _cluster_manifest(url: str, token: str, expires: datetime | None) -> str:
              status_code=status.HTTP_201_CREATED)
 async def create_connection(asset_id: int, body: ConnectionIn, request: Request, auth: AdminElevatedDep,
                             db: DbDep) -> ConnectionCreated:
-    asset = await _host_asset(db, asset_id, body.mode)
+    asset = await _host_asset(db, asset_id, body.mode, lock=True)
     url = (get_settings().panel_url or body.panel_url).rstrip("/")
     if not service.panel_url_ok(url):
         raise errors.fail("bad_panel_url")

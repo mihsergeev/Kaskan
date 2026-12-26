@@ -95,6 +95,13 @@ func newHTTPClient(roots *x509.CertPool, host string) *http.Client {
 		// Go 1.20 без исправлений: только HTTP/1.1 (без HTTP/2) и TLS 1.2 без возобновления сессий - так
 		// недостижимы ошибки HTTP/2, TLS 1.3, ECH и session resumption (vuln-accepted-legacy.txt)
 		tr.TLSClientConfig.MaxVersion = tls.VersionTLS12
+		// Go 1.20 по умолчанию предлагает и обмен ключами RSA без PFS, CBC и 3DES (новые Go их убрали из
+		// списка): только ECDHE с AEAD, как у обычной сборки
+		tr.TLSClientConfig.CipherSuites = []uint16{
+			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+		}
 		tr.ForceAttemptHTTP2 = false
 		tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 		if roots == nil {
@@ -317,6 +324,15 @@ var collectFn = collect
 func agentCollect(ctx context.Context, client *panelClient, timeout time.Duration, known map[string]bool,
 	maxImages int) (collected bool) {
 	markPendingCollect(pendingCollectFile, time.Now(), maxImages)
+	if restartBeforeCollect() {
+		// проход Syft прошлого сбора завис и держит слот SBOM (и память): этот сбор ушел бы без SBOM, а
+		// освобождает слот только новый процесс. Метка команды уже записана: systemd (Restart=always) запустит
+		// службу снова, и она доделает сбор сама (agent_pending.go)
+		log.Printf("the SBOM pass of an earlier collection has hung for over %s: restarting the service to free it",
+			sbomStuckAfter)
+		exitProcess(3)
+		return false
+	}
 	release, err := acquireCollectLockCtx(ctx, collectLockPath, collectLockWait("agent"))
 	if err != nil {
 		if ctx.Err() == nil {
@@ -351,6 +367,9 @@ func agentCollect(ctx context.Context, client *panelClient, timeout time.Duratio
 	}
 	return collected
 }
+
+// exitProcess - выход процесса (тесты подставляют свой)
+var exitProcess = os.Exit
 
 // minCollectGap - сколько агент сам выжидает от конца полного сбора до следующего. Панель просит собирать
 // не чаще раза в час (interval_minutes), повторяет несостоявшийся сбор через 30 минут, а «Собрать сейчас»

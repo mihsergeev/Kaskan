@@ -98,8 +98,8 @@
 `kaskan-sapi`, `kaskan-app` у внутренних), которому правила хоста из `ops/egress-firewall.sh`
 закрывают внутренние сети и сам хост. Бэкенд ходит наружу
 только для подтверждения владения, у сканера нет доступа к базе. Все постоянно работающие контейнеры
-запущены не от root и без capabilities, все, кроме PostgreSQL, - еще и с
-корневой ФС только на чтение и с пределами памяти и числа процессов. Подробности в
+запущены не от root, без capabilities, с корневой ФС только на чтение и с пределами памяти и
+числа процессов. Подробности в
 [SECURITY.md](SECURITY.md).
 
 ## Быстрый старт
@@ -250,7 +250,16 @@ sed -i 's/^KASKAN_VERSION=.*/KASKAN_VERSION=X.Y.Z/' .env
 docker compose pull                    # образы выпуска: backend, frontend, scanner и db
 docker compose up -d                   # бэкенд выполняет миграции
 docker compose ps                      # все сервисы работают, backend healthy
+# сборки коллектора выпуска: заменить содержимое collector-dist, перезапуск не нужен
+curl -fsSLO https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/kaskan-collector-dist-X.Y.Z.tar.gz
+find collector-dist -mindepth 1 -delete
+tar -xzf kaskan-collector-dist-X.Y.Z.tar.gz -C collector-dist
 ```
+
+Без новых сборок коллектора панель продолжает раздавать старые: новые серверы получают старый
+коллектор, а подключенные коллекторы не начинают самообновление. Заменяйте содержимое каталога, а
+не сам каталог: он смонтирован в бэкенд, и переименованный или созданный заново каталог работающий
+контейнер не увидит.
 
 Юнит systemd, хук Docker и таймер запускают копию в `/usr/local/sbin`, а не скрипт из каталога
 установки, поэтому без `--install` действуют правила старой версии (`ops/egress-firewall.sh --check`,
@@ -285,12 +294,14 @@ docker compose pull && docker compose up -d
 
 ```sh
 cd /opt/kaskan
+curl -fsSLO https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/kaskan-collector-dist-X.Y.Z.tar.gz
 mkdir -p collector-dist
 tar -xzf kaskan-collector-dist-X.Y.Z.tar.gz -C collector-dist
 ```
 
 Бэкенд подхватывает сборки без перезапуска. Без сборок окно подключения скажет, что коллектор
-недоступен (`no_dist`). Берите архив того же выпуска, что `KASKAN_VERSION`.
+недоступен (`no_dist`). Берите архив того же выпуска, что `KASKAN_VERSION`; при обновлении замените
+сборки, как в разделе [Обновление](#обновление).
 
 Сборки проверяются ключом выпуска из `KASKAN_COLLECTOR_PUBKEY`. В `.env.example` он есть с 1.1.0, но у
 установки, обновленной с 1.0.x, в `.env` остается прежнее пустое значение, и окно скажет `no_pubkey`.
@@ -300,6 +311,11 @@ tar -xzf kaskan-collector-dist-X.Y.Z.tar.gz -C collector-dist
 sed -i "s|^KASKAN_COLLECTOR_PUBKEY=$|$(grep '^KASKAN_COLLECTOR_PUBKEY=' .env.example)|" .env
 docker compose up -d backend
 ```
+
+`bad_signature` в окне подключения значит, что манифесты подписаны не ключом из
+`KASKAN_COLLECTOR_PUBKEY`: обычно в `.env` остался ключ другой установки или стенда. Впишите туда ключ
+выпуска из `.env.example` (`grep '^KASKAN_COLLECTOR_PUBKEY=' .env.example`) и выполните
+`docker compose up -d backend`.
 
 ## Бэкапы
 

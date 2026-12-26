@@ -7,6 +7,7 @@
 
 import gzip
 import json
+import re
 from datetime import date, timedelta
 
 from sqlalchemy import delete, func, inspect, select
@@ -42,11 +43,21 @@ def _components(sbom: object) -> list:
     return comps if isinstance(comps, list) else []
 
 
+# Имя и версия ОС из SBOM образа (недоверенный ввод) уходят в оценку защищенности (JSONB) и в текст находки:
+# нулевой символ или одиночный суррогат срывали запись всего отчета сервера (22P05/22021), управляющие
+# символы портили подпись. Остается печатный текст.
+_OS_BAD = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+
+
+def _os_text(value: object) -> str:
+    return _OS_BAD.sub("", str(value or "")[:256])[:32]
+
+
 def sbom_os(sbom: dict | None) -> tuple[str, str]:
     """ОС образа из SBOM CycloneDX (компонент operating-system от Syft)."""
     for c in _components(sbom):
         if isinstance(c, dict) and c.get("type") == "operating-system":
-            return str(c.get("name") or "")[:32].lower(), str(c.get("version") or "")[:32]
+            return _os_text(c.get("name")).lower(), _os_text(c.get("version"))
     return "", ""
 
 
@@ -55,8 +66,8 @@ def os_only(sbom: dict | None) -> dict | None:
     сотни образов (сервер Kubernetes) целиком держали бы в памяти сотни мегабайт."""
     for c in _components(sbom):
         if isinstance(c, dict) and c.get("type") == "operating-system":
-            return {"components": [{"type": "operating-system", "name": str(c.get("name") or "")[:32],
-                                    "version": str(c.get("version") or "")[:32]}]}
+            return {"components": [{"type": "operating-system", "name": _os_text(c.get("name")),
+                                    "version": _os_text(c.get("version"))}]}
     return None if sbom is None else {}
 
 

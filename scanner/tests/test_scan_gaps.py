@@ -73,13 +73,15 @@ async def test_nuclei_killed_run_is_an_error_even_with_output(tmp_path, monkeypa
 
 async def test_nuclei_host_dropped_by_mhe_is_incomplete(tmp_path, monkeypatch):
     """-mhe снимает адрес с прогона молча, с кодом 0: адрес с NUCLEI_MAX_HOST_ERRORS ошибками в -elog -
-    неполный, соседний (и ошибки на других портах того же адреса - порты из шаблонов) - нет."""
+    неполный. У соседнего три ошибки шаблона, которого нет в каталоге: какие находки он давал, неизвестно -
+    тоже неполный (раньше до порога не держалось ничего); цель без ошибок - полная."""
     calls = _fake_nuclei(monkeypatch, lines=[FINDING],
-                         elog={f"{IP}:8080": tools.NUCLEI_MAX_HOST_ERRORS, f"{IP}:9182": 99, "192.0.2.11:80": 3})
+                         elog={f"{IP}:8080": tools.NUCLEI_MAX_HOST_ERRORS, "192.0.2.11:80": 3})
     partial: list[str] = []
-    got = await tools.nuclei("http", [f"http://{IP}:8080", "http://192.0.2.11:80"], tmp_path, None, 60,
-                             incomplete=partial)
-    assert [f["rule_id"] for f in got] == ["nuclei.git-config"] and partial == [f"http://{IP}:8080"]
+    got = await tools.nuclei("http", [f"http://{IP}:8080", "http://192.0.2.11:80", "http://192.0.2.12:80"],
+                             tmp_path, None, 60, incomplete=partial)
+    assert [f["rule_id"] for f in got] == ["nuclei.git-config"]
+    assert partial == [f"http://{IP}:8080", "http://192.0.2.11:80"]
     argv = calls[0]
     assert argv[argv.index("-mhe") + 1] == str(tools.NUCLEI_MAX_HOST_ERRORS) and "-elog" in argv and "-stats" in argv
     # IPv6 в журнале - в скобках
@@ -230,7 +232,7 @@ async def test_nuclei_network_partial_and_killed_in_scan(monkeypatch):
     _fake_nuclei(monkeypatch, code=-9)
     result = await external.run(SPEC, _guard(), _report)
     assert "nuclei_network" not in result["coverage"]
-    assert any(e.startswith("nuclei network: nuclei network exit -9") for e in result["errors"])
+    assert any(e.startswith("nuclei network: exit -9") for e in result["errors"])
 
 
 async def test_deadline_hands_in_partial_result(monkeypatch):
@@ -485,5 +487,134 @@ async def test_killed_nuclei_message_in_scan_errors(monkeypatch):
     world(monkeypatch, [22, 2222])
     _fake_nuclei(monkeypatch, code=-9, stderr="WARNING: sonic/ast only supports (go1.17~1.26 and amd64 CPU)\n")
     result = await external.run(SPEC, _guard(), _report)
-    assert "nuclei network: nuclei network exit -9 (SIGKILL)" in result["errors"]
+    # имя прогона один раз (регрессия e2e 1.1.1: «nuclei panels: nuclei panels exit -9 (SIGKILL)»)
+    assert "nuclei network: exit -9 (SIGKILL)" in result["errors"]
     assert not any("sonic" in e for e in result["errors"])
+
+
+# ---------------------------------------------------------------- nuclei http: неполнота по шаблонам
+def _http_templates(tmp_path: Path) -> Path:
+    tpl = tmp_path / "tpl"
+    for rel, tid in (("http/exposures/configs/git-config.yaml", "git-config"),
+                     ("http/exposures/configs/laravel-env.yaml", "laravel-env"),
+                     ("http/exposed-panels/grafana-detect.yaml", "grafana-detect"),
+                     ("http/cves/2021/CVE-2021-41773.yaml", "CVE-2021-41773"),
+                     ("dast/vulnerabilities/sqli/sqli-error-based.yaml", "sqli-error-based")):
+        f = tpl / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"id: {tid}\n\ninfo:\n  name: {tid}\n  severity: high\n")
+    return tpl
+
+
+def _hrow(tpl: Path, rel: str, address: str, kind: str = "unknown-error",
+          error: str = 'cause="connection reset by peer"') -> dict:
+    return {"template": str(tpl / rel), "type": "http", "input": f"http://{address}/x", "address": address,
+            "error": error, "kind": kind}
+
+
+async def test_http_reset_holds_failed_templates_not_the_place(tmp_path, monkeypatch):
+    """Живой nuclei 3.11.1: WAF сбрасывает соединение на /.git и /.env (unknown-error) - -mhe этого не считает, адрес
+    получает все запросы. Не проверены только упавшие шаблоны, сколько бы строк ни было: раньше с 30 строк держались
+    все находки nuclei на месте, а до 30 - ни одной (упавший шаблон «исправлялся»)."""
+    tpl = _http_templates(tmp_path)
+    target, other = f"http://{IP}:8080", "http://192.0.2.11:80"
+    rows = [_hrow(tpl, "http/exposures/configs/git-config.yaml", f"{IP}:8080") for _ in range(40)]
+    rows += [_hrow(tpl, "http/exposures/configs/laravel-env.yaml", f"{IP}:8080") for _ in range(19)]
+    rows += [_hrow(tpl, "http/cves/2021/CVE-2021-41773.yaml", "192.0.2.11:80")]
+    _fake_nuclei(monkeypatch, elog_rows=rows, tpl=tpl)
+    partial: list[str] = []
+    failed: dict[str, list[str]] = {}
+    await tools.nuclei("http", [target, other], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert partial == []
+    assert failed == {target: ["nuclei.git-config", "nuclei.laravel-env"], other: ["nuclei.CVE-2021-41773"]}
+    # без failed - места целиком (tech: находок нет, упавший шаблон технологии - неполное определение)
+    partial = []
+    await tools.nuclei_tech([target], tmp_path, None, 60, incomplete=partial)
+    assert partial == [target]
+
+
+async def test_http_timeouts_may_drop_the_host(tmp_path, monkeypatch):
+    """Таймауты (network-temporary-error) -mhe считает и снимает адрес молча: с HTTP_COUNTED_ERRORS таких ошибок место
+    целиком неполное. Ошибка на своем порту шаблона ({{Host}}:9182) - у всех целей хоста."""
+    tpl = _http_templates(tmp_path)
+    target = f"https://{IP}:443"
+    rel = "http/exposures/configs/git-config.yaml"
+    rows = [_hrow(tpl, rel, f"{IP}:443", kind="network-temporary-error", error='cause="i/o timeout"')
+            for _ in range(tools.HTTP_COUNTED_ERRORS - 1)]
+    _fake_nuclei(monkeypatch, elog_rows=rows, tpl=tpl)
+    partial: list[str] = []
+    failed: dict[str, list[str]] = {}
+    await tools.nuclei("http", [target], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert (partial, failed) == ([], {target: ["nuclei.git-config"]})
+    # строка без kind считается так же (лишний раз не закрыть надежнее)
+    rows.append({k: v for k, v in rows[0].items() if k != "kind"})
+    _fake_nuclei(monkeypatch, elog_rows=rows, tpl=tpl)
+    partial, failed = [], {}
+    await tools.nuclei("http", [target], tmp_path, None, 60, incomplete=partial, failed=failed)
+    assert (partial, failed) == ([target], {})
+    # свой порт шаблона
+    _fake_nuclei(monkeypatch, elog_rows=[_hrow(tpl, "http/cves/2021/CVE-2021-41773.yaml", f"{IP}:9182")], tpl=tpl)
+    partial, failed = [], {}
+    await tools.nuclei("http", [target, "http://192.0.2.11:80"], tmp_path, None, 60, incomplete=partial,
+                       failed=failed)
+    assert (partial, failed) == ([], {target: ["nuclei.CVE-2021-41773"]})
+
+
+async def test_http_gaps_rules_of_panels_expose_and_dast(tmp_path, monkeypatch):
+    """Правила упавших шаблонов - как у находок прохода: panel.<id>, web.<группа>.<id>, nuclei.<id> у dast (место -
+    адрес цели фаззинга). Упавший в expose шаблон вне его наборов - группы нет, место целиком."""
+    tpl = _http_templates(tmp_path)
+    target = f"http://{IP}:8080"
+    panel = _hrow(tpl, "http/exposed-panels/grafana-detect.yaml", f"{IP}:8080")
+    config = _hrow(tpl, "http/exposures/configs/laravel-env.yaml", f"{IP}:8080")
+    sqli = _hrow(tpl, "dast/vulnerabilities/sqli/sqli-error-based.yaml", f"{IP}:8080")
+
+    async def gaps(rows, call):
+        _fake_nuclei(monkeypatch, elog_rows=rows, tpl=tpl)
+        partial: list[str] = []
+        failed: dict[str, list[str]] = {}
+        await call(partial, failed)
+        return partial, failed
+
+    assert await gaps([panel], lambda p, f: tools.nuclei_panels([target], tmp_path, None, 60, incomplete=p,
+                                                                failed=f)) == ([], {target: ["panel.grafana-detect"]})
+    got = await gaps([config], lambda p, f: tools.nuclei_expose([target], tmp_path, None, 60, incomplete=p,
+                                                                failed=f))
+    assert got == ([], {target: ["web.config.laravel-env"]})
+    assert await gaps([config, panel], lambda p, f: tools.nuclei_expose([target], tmp_path, None, 60, incomplete=p,
+                                                                        failed=f)) == ([target], {})
+    assert await gaps([sqli], lambda p, f: tools.nuclei_dast([f"{target}/?q=1"], tmp_path, None, target, 60,
+                                                             incomplete=p, failed=f)) == (
+        [], {target: ["nuclei.sqli-error-based"]})
+
+
+async def test_nuclei_output_over_limit_is_an_error(tmp_path, monkeypatch):
+    """Вывод nuclei - недоверенные данные: больше предела он не читается целиком в память, прогон - ToolError
+    (источник вне coverage), а не «находок нет»."""
+    _fake_nuclei(monkeypatch, lines=[FINDING] * 50)
+    monkeypatch.setattr(tools, "MAX_OUTPUT_BYTES", 1000)
+    with pytest.raises(tools.ToolError, match="over the"):
+        await tools.nuclei("http", [f"http://{IP}:8080"], tmp_path, None, 60, incomplete=[])
+    monkeypatch.setattr(tools, "MAX_OUTPUT_BYTES", 10_000_000)
+    assert len(await tools.nuclei("http", [f"http://{IP}:8080"], tmp_path, None, 60, incomplete=[])) == 50
+
+
+async def test_ssh_audit_output_is_capped(tmp_path, monkeypatch):
+    """Вывод ssh-audit - данные цели: больше предела не читается в память, это ошибка инструмента."""
+    import sys
+    real = asyncio.create_subprocess_exec
+    payload = {"big": 'import sys; sys.stdout.write("x" * 300000)',
+               "ok": 'import json; print(json.dumps({"banner": {"raw": "SSH-2.0-OpenSSH_9.6"}}))'}
+
+    def run(kind):
+        async def fake(*args, **kw):
+            return await real(sys.executable, "-c", payload[kind], **kw)
+        return fake
+
+    monkeypatch.setattr(tools, "SSH_AUDIT_MAX_OUTPUT", 100_000)
+    monkeypatch.setattr(tools.asyncio, "create_subprocess_exec", run("big"))
+    with pytest.raises(tools.ToolError, match="over the limit"):
+        await tools.ssh_audit("192.0.2.5", 22, tmp_path, 30)
+    monkeypatch.setattr(tools.asyncio, "create_subprocess_exec", run("ok"))
+    _items, banner = await tools.ssh_audit("192.0.2.5", 22, tmp_path, 30)
+    assert "OpenSSH" in banner

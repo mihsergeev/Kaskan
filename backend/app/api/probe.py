@@ -34,6 +34,9 @@ router = APIRouter(tags=["probe"])
 MAX_ENROLL_BODY = 8 * 1024
 MAX_POLL_BODY = 16 * 1024
 MAX_REPORT_BODY = 512 * 1024
+# тело читается, когда строка узла уже под FOR UPDATE и соединение пула занято: медленная загрузка не держит их
+# дольше этого (тела - килобайты)
+READ_SECONDS = 30
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -69,8 +72,8 @@ def _when(value: str, now: datetime) -> datetime | None:
 
 async def _json_body(request: Request, limit: int) -> dict:
     try:
-        body = json.loads(await read_limited(request, limit) or b"{}")
-    except ValueError:
+        body = json.loads(await read_limited(request, limit, READ_SECONDS) or b"{}")
+    except (ValueError, RecursionError):
         raise errors.fail("bad_request") from None
     if not isinstance(body, dict):
         raise errors.fail("bad_request")

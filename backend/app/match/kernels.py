@@ -173,7 +173,7 @@ def drop_binary_kernel(found: list, builds: set[str]) -> list:
 
 
 def _natural(v: str) -> list:
-    return [(0, int(x)) if x.isdigit() else (1, x) for x in re.split(r"(\d+)", v) if x]
+    return [(0, int(x)) if x.isdecimal() else (1, x) for x in re.split(r"(\d+)", v) if x]
 
 
 def is_old(location: str) -> bool:

@@ -236,7 +236,9 @@ export function RecentEvents({ assetId, refresh, onAll }: { assetId: number; ref
   const { t, lang } = useI18n()
   const [rows, setRows] = useState<AlertRow[] | null>(null)
   useEffect(() => {
-    listAlerts({ asset_id: assetId, limit: 5 }).then(setRows).catch(() => setRows([]))
+    let live = true
+    listAlerts({ asset_id: assetId, limit: 5 }).then((r) => { if (live) setRows(r) }).catch(() => { if (live) setRows([]) })
+    return () => { live = false }
   }, [assetId, refresh])
   return (
     <div className="card">

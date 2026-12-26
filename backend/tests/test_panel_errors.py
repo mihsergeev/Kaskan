@@ -36,6 +36,31 @@ async def test_api_exception_recorded_with_route_user_and_masked_secrets(app, ad
     assert "hunter22" not in text and "kat_AbCdEf123456" not in text and "***" in text
 
 
+async def test_api_5xx_recorded_with_error_code(client, factory, tmp_path, monkeypatch):
+    """Регрессия (e2e 1.1.1): 503 на manifest.txt писался как «HTTP 503» без причины, хотя в ответе есть код
+    (no_dist, no_pubkey, bad_signature). Теперь код и причина из тела ответа, только короткие слова."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "collector_dist", str(tmp_path))
+    r = await client.get("/api/collector/manifest.txt")
+    assert r.status_code == 503
+    [row] = await _rows(factory)
+    assert row.status == 503 and row.action == "GET /api/collector/manifest.txt"
+    assert row.message == "HTTP 503: collector_unavailable (no_dist)", row.message
+
+
+def test_error_reason_takes_only_short_words():
+    ok = b'{"detail": {"code": "collector_unavailable", "reason": "bad_signature"}}'
+    assert pe.error_reason(ok) == "collector_unavailable (bad_signature)"
+    assert pe.error_reason(b'{"detail": "not_found"}') == "not_found"
+    # чужой текст (разметка, пробелы, управляющие символы, длинная строка) не попадает в журнал
+    assert pe.error_reason(b'{"detail": {"code": "x", "reason": "<script>alert(1)</script>"}}') == "x"
+    assert pe.error_reason(b'{"detail": "a b\\u001b[31m"}') == ""
+    assert pe.error_reason(('{"detail": "' + "a" * 65 + '"}').encode()) == ""
+    for raw in (b"", b"<html>502 Bad Gateway</html>", b"[1]", b'{"detail": 5}', b'{"detail": {"code": 1}}'):
+        assert pe.error_reason(raw) == "", raw
+
+
 async def test_invalid_form_from_ui_recorded_without_values(admin, factory):
     body = {"name": "web", "kind": "planet", "target": "192.0.2.10"}
     for _ in range(2):

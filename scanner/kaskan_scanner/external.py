@@ -67,14 +67,17 @@ active:   отдельный флаг spec["active"] (включает бэке�
   - all - начала мест (location), не проверенных ни одним источником: порт с ошибкой HTTP или без ответа HTTP,
     порт, разбор которого упал, адрес без маршрута (IPv6 у сканера выключен), SYN-прокси;
   - sources - записи {"source", "place", "rules"?}: место не досмотрел один источник (прогон nuclei снял адрес
-    по -mhe, много ошибок), а с rules - только эти правила (начала rule_id): шаблоны nuclei network, упавшие на
-    месте по сети (tools.network_gaps). Находки других источников и других шаблонов на месте закрываются;
+    по -mhe, много ошибок), а с rules - только эти правила (начала rule_id): шаблоны nuclei (network, http, panels,
+    expose, dast), упавшие на месте по сети (tools.network_gaps, tools.http_gaps). Находки других источников и
+    других шаблонов на месте закрываются;
 - unchecked - все места из unchecked_by одним списком (формат 1.1.0): бэкенд 1.1.0 и раньше читает только его и не
   закрывает на этих местах находки всех источников, как раньше;
 - truncated - находки сверх предела (findings.MAX_ITEMS или размер итога) отброшены, их источники
   убраны из coverage (findings.cap, findings.fit);
 - web_only - сервер по имени, которого пускает только подтвержденное владение: проверены одни веб-порты
   (app/scope.py бэкенда);
+- scanned_ports - порты, проверенные на всех адресах; scanned_by_ip - по адресам, если они проверены по-разному
+  (бэкенд не закрывает находки на портах, которых скан не проверял, app/findings.port_scope);
 - timings - сколько секунд занял каждый этап (dns, ports, nuclei http, web crawl...);
 - nuclei_http - отбор шаблонов основного прогона: был ли (selection, иначе reason), сколько своих проб,
   прогоны (целей, пропущенные семейства, шаблонов и запросов по статистике nuclei);
@@ -251,6 +254,10 @@ def _tool_failed(result: dict, spec: dict, tool: str, where: str, exc: BaseExcep
     а упавший инструмент или непонятный вывод (ToolError) - сбой сканера, его видно и в журнале
     ошибок панели."""
     text = clean(str(exc) or "timeout", 200)
+    # текст ToolError от tools.tool_failure сам начинается с имени прогона («nuclei panels exit -9»): без
+    # повтора в строке «nuclei panels: nuclei panels exit -9 (SIGKILL)»
+    if text.startswith(where + " "):
+        text = text[len(where) + 1:]
     result["errors"].append(f"{where}: {text}")
     if isinstance(exc, tools.ToolError):
         log.error("%s: %s", where, text, extra={"panel_action": f"tool {tool}", "job_id": spec.get("id")})
@@ -328,6 +335,7 @@ def port_list(asset: dict, deep: bool) -> list[int]:
 
 
 RESULT_BUDGET = 360_000  # байт JSON без находок: бэкенд принимает результат до 512 КБ вместе с ними
+SCANNED_BY_IP_BUDGET = 60_000  # байт JSON портов по адресам (result["scanned_by_ip"])
 
 
 def fit(result: dict) -> None:
@@ -375,9 +383,11 @@ def port_signs(result: dict) -> dict[tuple[str, int], set[str]]:
 
 
 async def nuclei_plan(guard: Guard, targets: list[str], hostname: str | None,
-                      signs: dict[tuple[str, int], set[str]], select: bool) -> tuple[list[tuple[str, tuple]], int]:
+                      signs: dict[tuple[str, int], set[str]], select: bool,
+                      full: set[str] | frozenset[str] = frozenset()) -> tuple[list[tuple[str, tuple]], int]:
     """Отбор шаблонов nuclei http по целям: (цель, семейства продуктов, которых на ней не видно) и число своих
-    GET-проб. select=False (глубокий профиль, неполное определение технологий) - полный набор на всех целях."""
+    GET-проб. select=False (глубокий профиль, неполное определение технологий) - полный набор на всех целях,
+    full - цели, где определение неполное (упал шаблон panels или tech): на них тоже полный набор."""
     if not select:
         return [(url, ()) for url in targets], 0
     sem = asyncio.Semaphore(CRAWL_CONCURRENCY)
@@ -399,7 +409,10 @@ async def nuclei_plan(guard: Guard, targets: list[str], hostname: str | None,
                 log.warning("nuclei plan %s: %s", url, exc)
                 return (), 0
 
-    done = await asyncio.gather(*(one(url) for url in targets))
+    async def plain() -> tuple[tuple[str, ...], int]:
+        return (), 0
+
+    done = await asyncio.gather(*(plain() if url in full else one(url) for url in targets))
     return [(url, skip) for url, (skip, _n) in zip(targets, done, strict=True)], sum(n for _skip, n in done)
 
 
@@ -927,6 +940,12 @@ async def _scan(spec: dict, guard: Guard, report: Report, result: dict, deadline
         # какие порты проверялись на всех адресах: панель сравнивает сканы только по общим портам
         common = set.intersection(*done_by_ip.values()) if done_by_ip else set()
         result["scanned_ports"] = compact_ports(common)
+        if any(done != common for done in done_by_ip.values()):
+            # адреса проверены по-разному (глубокий скан: все порты только на первых адресах, срок скана портов):
+            # по ним бэкенд не закрывает находки на портах, которых этот скан на адресе не проверял (port_scope)
+            by_ip = {ip: compact_ports(done) for ip, done in done_by_ip.items()}
+            if len(json.dumps(by_ip)) <= SCANNED_BY_IP_BUDGET:  # больше - бэкенд держит по общим портам, это надежнее
+                result["scanned_by_ip"] = by_ip
         if complete:
             coverage.append("ports")
         else:
@@ -1201,18 +1220,27 @@ async def _scan(spec: dict, guard: Guard, report: Report, result: dict, deadline
         signs = port_signs(result)
         tech_ok = len(http_targets) <= max_http
         detect_ok = True  # проходы panels и tech отработали: по ним можно отбирать шаблоны
+        undetected: set[str] = set()  # цели, где упал шаблон panels или tech: на них полный набор шаблонов http
         try:
             # панели управления, видные из интернета (шаблоны уровня info; уровни low и выше - в прогоне http)
             partial: list[str] = []
+            failed_p: dict[str, list[str]] = {}
             findings += await tools.nuclei_panels(http_targets[:max_http], workdir, hostname,
-                                                  limit(1800 if deep else 600), tech, signs, incomplete=partial)
+                                                  limit(1800 if deep else 600), tech, signs, incomplete=partial,
+                                                  failed=failed_p)
             drop_bitrix_panel_dups(findings)
             edge.drop_panel_dups(findings, hostname)
+            # адрес снят с прогона (-mhe), ошибок много или упали отдельные шаблоны: находки упавших не закрываются,
+            # признаки и технологии по цели неполные
+            hold("nuclei_panels", partial, failed_p)
+            if partial or failed_p:
+                tech_ok = False
+                undetected |= {*partial, *failed_p}
             if partial:
-                # адрес снят с прогона (-mhe) или ошибок много: признаки и технологии по нему неполные
-                tech_ok = detect_ok = False
-                hold("nuclei_panels", partial)
                 result["errors"].append(f"nuclei panels: {len(partial)} target(s) checked partly (network errors)")
+            if failed_p:
+                result["errors"].append(f"nuclei panels: {sum(len(r) for r in failed_p.values())} template(s) failed "
+                                        f"on {len(failed_p)} target(s) (network errors), their findings are kept")
             if len(http_targets) <= max_http:
                 coverage.append("nuclei_panels")
         except (tools.ToolError, TimeoutError) as exc:
@@ -1227,7 +1255,8 @@ async def _scan(spec: dict, guard: Guard, report: Report, result: dict, deadline
                                                          incomplete=partial)).items():
                 tech.setdefault(where, []).extend(items)
             if partial:
-                tech_ok = detect_ok = False
+                tech_ok = False
+                undetected |= set(partial)
                 result["errors"].append(f"nuclei tech: {len(partial)} target(s) checked partly (network errors)")
         except (tools.ToolError, TimeoutError) as exc:
             tech_ok = detect_ok = False
@@ -1245,16 +1274,25 @@ async def _scan(spec: dict, guard: Guard, report: Report, result: dict, deadline
         # отбор шаблонов: семейства продуктов, которых на цели не видно, не запускаются (tools.NUCLEI_FAMILIES).
         # Глубокий профиль и неполное определение (упал проход panels или tech) - полный набор
         select = not deep and detect_ok
-        plan, probes = await nuclei_plan(guard, http_targets[:max_http], hostname, signs, select)
+        plan, probes = await nuclei_plan(guard, http_targets[:max_http], hostname, signs, select, undetected)
         runs: list[dict] = []
         result["nuclei_http"] = {"selection": select, "probes": probes, "runs": runs,
                                  "reason": "" if select else ("deep" if deep else "detection incomplete")}
+        if select and undetected:
+            result["nuclei_http"]["full"] = len(undetected)
         try:
             partial = []
-            await tools.nuclei_http(plan, workdir, hostname, limit(7200 if deep else 2400), findings, runs, partial)
+            failed_h: dict[str, list[str]] = {}
+            await tools.nuclei_http(plan, workdir, hostname, limit(7200 if deep else 2400), findings, runs, partial,
+                                    failed_h)
+            hold("nuclei", partial, failed_h)
+            result["nuclei_http"]["failed_templates"] = sum(len(r) for r in failed_h.values())
             if partial:
-                hold("nuclei", partial)
                 result["errors"].append(f"nuclei http: {len(partial)} target(s) checked partly (network errors)")
+            if failed_h:
+                result["errors"].append(f"nuclei http: {result['nuclei_http']['failed_templates']} template(s) "
+                                        f"failed on {len(failed_h)} target(s) (network errors), "
+                                        "their findings are kept")
             if len(http_targets) <= max_http:
                 coverage.append("nuclei")
         except (tools.ToolError, TimeoutError) as exc:
@@ -1437,11 +1475,15 @@ async def _scan(spec: dict, guard: Guard, report: Report, result: dict, deadline
         try:
             # открытые файлы, документация API, логи, служебные страницы (отобранные шаблоны уровня info)
             partial = []
+            failed_e: dict[str, list[str]] = {}
             findings += await tools.nuclei_expose(http_targets[:max_http], workdir, hostname,
-                                                  limit(1800 if deep else 600), incomplete=partial)
+                                                  limit(1800 if deep else 600), incomplete=partial, failed=failed_e)
+            hold("nuclei_expose", partial, failed_e)
             if partial:
-                hold("nuclei_expose", partial)
                 result["errors"].append(f"nuclei expose: {len(partial)} target(s) checked partly (network errors)")
+            if failed_e:
+                result["errors"].append(f"nuclei expose: {sum(len(r) for r in failed_e.values())} template(s) failed "
+                                        f"on {len(failed_e)} target(s) (network errors), their findings are kept")
             if len(http_targets) <= max_http:
                 coverage.append("nuclei_expose")
         except (tools.ToolError, TimeoutError) as exc:
@@ -1538,11 +1580,15 @@ async def _scan(spec: dict, guard: Guard, report: Report, result: dict, deadline
                 fuzzed += len(take)
                 try:
                     partial = []
+                    failed_d: dict[str, list[str]] = {}
                     findings += await tools.nuclei_dast(take, workdir, host, origin, limit(5400 if deep else 1800),
-                                                         oast=oast, incomplete=partial)
+                                                         oast=oast, incomplete=partial, failed=failed_d)
+                    hold("dast", partial, failed_d)
                     if partial:
-                        hold("dast", partial)
                         result["errors"].append(f"dast {origin}: checked partly (network errors)")
+                    elif failed_d:
+                        result["errors"].append(f"dast {origin}: {sum(len(r) for r in failed_d.values())} template(s) "
+                                                "failed (network errors), their findings are kept")
                 except (tools.ToolError, TimeoutError) as exc:
                     dast_ok = False
                     _tool_failed(result, spec, "nuclei", f"dast {origin}", exc)

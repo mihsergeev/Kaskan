@@ -1,5 +1,6 @@
 """Запись SBOM компонентов панели в снимок объекта панели (см. app/selfcheck/__init__.py)."""
 
+import asyncio
 import gzip
 import hashlib
 import json
@@ -29,7 +30,7 @@ def validate(raw: bytes) -> tuple[dict, int, str]:
         raise ValueError("too_large")
     try:
         doc = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise ValueError("bad_sbom") from None
     if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
         raise ValueError("bad_sbom")
@@ -93,16 +94,19 @@ async def apply(db: AsyncSession, got: dict[str, Got]) -> dict:
         g = got.get(spec.name)
         doc, error = None, ""
         if g is not None and g.sbom is not None:
+            # разбор, хэш и сжатие до 32 МБ - в потоке: SBOM сканера приходит запросом, цикл событий не стоит
+            raw = g.sbom
             try:
-                doc, count, generated = validate(g.sbom)
+                doc, count, generated = await asyncio.to_thread(validate, raw)
             except ValueError as exc:
                 error = str(exc)
             else:
-                image_id = "sha256:" + hashlib.sha256(g.sbom).hexdigest()
+                image_id = "sha256:" + (await asyncio.to_thread(hashlib.sha256, raw)).hexdigest()
                 if prev is not None and prev.image_id == image_id:
                     items.append(_Item(spec, image_id, prev.sbom, prev.components, None))
                 else:
-                    items.append(_Item(spec, image_id, gzip.compress(g.sbom, compresslevel=6, mtime=0), count, doc))
+                    packed = await asyncio.to_thread(gzip.compress, raw, compresslevel=6, mtime=0)
+                    items.append(_Item(spec, image_id, packed, count, doc))
                     info["received_at"] = now.isoformat()
                 info.update(status="ok", packages=count, generated_at=generated, error="")
         elif g is not None:

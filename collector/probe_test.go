@@ -42,7 +42,7 @@ func TestPublicTarget(t *testing.T) {
 		"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "169.254.169.254", "0.1.2.3",
 		"224.0.0.1", "255.255.255.255", "192.0.2.10", "198.51.100.7", "203.0.113.5", "198.18.0.1", "240.0.0.1",
 		"::1", "::", "fe80::1", "fd00::5", "ff02::1", "2001:db8::1", "64:ff9b::a00:1", "2002:a00:1::1",
-		"::ffff:10.0.0.1", "::ffff:127.0.0.1",
+		"::ffff:10.0.0.1", "::ffff:127.0.0.1", "::808:808", "::ffff:0:808:808",
 	} {
 		if publicTarget(netip.MustParseAddr(s)) {
 			t.Errorf("%s must be refused", s)
@@ -176,6 +176,26 @@ func TestProbeRefusesPrivateTargetsAtDial(t *testing.T) {
 	res := p.run(context.Background(), task(probeTarget{AssetID: 1, Addr: netip.MustParseAddr("10.0.0.5"), Ports: []uint16{22}},
 		probeTarget{AssetID: 2, Addr: netip.MustParseAddr("127.0.0.1"), Ports: []uint16{22}}))
 	if len(res) != 0 || dials.Load() != 0 {
+		t.Fatalf("dials %d results %+v", dials.Load(), res)
+	}
+}
+
+// Регрессия (ревью): собственный публичный адрес узла проверялся через lo, мимо внешнего фаервола, и панель видела
+// службы узла, закрытые снаружи. Свои адреса узел пропускает, как частные
+func TestProbeSkipsOwnAddresses(t *testing.T) {
+	if !ownAddress(netip.MustParseAddr("127.0.0.1")) {
+		t.Fatal("127.0.0.1 is an address of this machine")
+	}
+	own := netip.MustParseAddr("8.8.8.8")
+	var dials atomic.Int32
+	p := prober{allow: publicTarget, now: time.Now, self: func(a netip.Addr) bool { return a == own },
+		dial: func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			return nil, syscall.ECONNREFUSED
+		}}
+	res := p.run(context.Background(), task(probeTarget{AssetID: 1, Addr: own, Ports: []uint16{22}},
+		probeTarget{AssetID: 2, Addr: netip.MustParseAddr("1.1.1.1"), Ports: []uint16{22}}))
+	if len(res) != 1 || res[0].AssetID != 2 || dials.Load() != 1 {
 		t.Fatalf("dials %d results %+v", dials.Load(), res)
 	}
 }

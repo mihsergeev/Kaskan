@@ -18,7 +18,9 @@ from app.match.names import normalize_name, wanted_ecosystem
 from app.match.ranges import intervals_from_osv
 
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,8}$")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# управляющие символы и одиночные суррогаты (\ud800 из экранирования JSON): PostgreSQL не принимает NUL, драйвер не
+# кодирует суррогат - одна такая запись источника срывала всю пачку, и фид каждый раз падал на ней снова
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 
 
 def clip(value, limit: int) -> str:

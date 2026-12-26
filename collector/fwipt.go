@@ -70,7 +70,9 @@ func parseIptablesRules(data []byte, fam int) *iptSave {
 	var tab *fwTable
 	tables := map[string]*fwTable{}
 	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	// предел строки - весь вывод утилиты: длинная строка (ipset, комментарий) не обрывает разбор молча, хвост
+	// правил не теряется
+	sc.Buffer(make([]byte, 64*1024), maxToolOutput+1)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		switch {

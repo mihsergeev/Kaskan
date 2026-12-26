@@ -509,7 +509,9 @@ export function ConnectWizard({ assetId, info, onClose, onCreated, start = 'choo
   const [asset, setAsset] = useState<{ name: string; target: string } | null>(null)
 
   useEffect(() => {
-    getAsset(assetId).then((a) => setAsset({ name: a.name, target: a.target })).catch(() => {})
+    let live = true
+    getAsset(assetId).then((a) => { if (live) setAsset({ name: a.name, target: a.target }) }).catch(() => {})
+    return () => { live = false }
   }, [assetId])
 
   async function submit(how: 'create' | 'reissue' = 'create') {
@@ -909,7 +911,7 @@ export function CommandBox({ created, info, panelFirst, onCopied }: CommandBoxPr
       </div>
       {mode === 'ssh' && !created.connection.ssh_from && <p className="small fact-warn">{t(NO_FROM_HINT)}</p>}
       <p className="muted small">
-        {current === 'fast' && created.prompt_command
+        {(current === 'fast' && created.prompt_command) || (current === 'verified' && created.verified_prompt_command)
           ? t('Токен одноразовый и действует до {date}.', { date: fmtDate(created.expires_at, lang) })
           : t('Токен в команде одноразовый и действует до {date}.', { date: fmtDate(created.expires_at, lang) })}
       </p>
@@ -997,7 +999,12 @@ function InstallWays({ created, info, panelFirst, onCopied, current, setWay }: C
           <p className="small muted">
             {t('Команда загружает установщик из релиза Kaskan на GitHub и сверяет SHA256SUMS. Установщик проверяет сборки ключами релиза.')}
           </p>
-          <SecretCommand key={current} command={verified} secret={created.token} onCopied={onCopied} />
+          {created.verified_prompt_command ? (
+            <PromptInstall key={current} created={created} prompt={created.verified_prompt_command} inline={verified}
+              onCopied={onCopied} />
+          ) : (
+            <SecretCommand key={current} command={verified} secret={created.token} onCopied={onCopied} />
+          )}
           {!published && (
             <p className="small fact-warn">
               {t('Ключ этой панели отсутствует в релизе. Для ее сборок выберите «Скрипт с панели».')}
@@ -1014,7 +1021,8 @@ function InstallWays({ created, info, panelFirst, onCopied, current, setWay }: C
             {t('Источником скрипта служит эта панель. Перед запуском с правами администратора можно посмотреть его содержимое.')}
           </p>
           {created.prompt_command ? (
-            <PromptInstall created={created} onCopied={onCopied} />
+            <PromptInstall key={current} created={created} prompt={created.prompt_command} inline={created.command}
+              onCopied={onCopied} />
           ) : (
             <SecretCommand key={current} command={created.command} secret={created.token} onCopied={onCopied} />
           )}
@@ -1032,21 +1040,24 @@ function InstallWays({ created, info, panelFirst, onCopied, current, setWay }: C
   )
 }
 
-/** Быстрый способ без токена в команде (prompt_command): команда спрашивает токен и не показывает ввод, в историю
- *  shell попадает только она сама. Токен копируется отдельно и вставляется после запуска. Команда с токеном внутри
- *  (одной строкой, для скриптов) - запасной вариант под ней. */
-function PromptInstall({ created, onCopied }: Pick<CommandBoxProps, 'created' | 'onCopied'>) {
+/** Способ без токена в команде (prompt_command, verified_prompt_command): команда спрашивает токен и не показывает
+ *  ввод, в историю shell попадает только она сама. Токен копируется отдельно и вставляется после запуска. Команда с
+ *  токеном внутри (одной строкой, для скриптов) - запасной вариант под ней. */
+function PromptInstall({ created, prompt, inline, onCopied }: Pick<CommandBoxProps, 'created' | 'onCopied'> & {
+  prompt: string
+  inline: string
+}) {
   const { t } = useI18n()
   return (
     <>
       <p className="small">{t('1. Запустите команду. Токена в ней нет: в историю shell он не попадет.')}</p>
-      <SecretCommand key="prompt" command={created.prompt_command ?? ''} secret="" onCopied={onCopied} />
+      <SecretCommand key="prompt" command={prompt} secret="" onCopied={onCopied} />
       <p className="small">{t('2. Когда команда спросит Kaskan token, вставьте токен. Ввод не отображается.')}</p>
       <SecretCommand key="prompt-token" command={created.token} secret={created.token} onCopied={onCopied} />
       <details className="small">
         <summary>{t('Команда с токеном внутри, одной строкой')}</summary>
         <p className="small muted">{t('Для запуска без терминала, например из скрипта. Пробел в начале не дает bash записать ее в историю при HISTCONTROL=ignorespace (по умолчанию в Debian и Ubuntu).')}</p>
-        <SecretCommand key="inline" command={created.command} secret={created.token} onCopied={onCopied} />
+        <SecretCommand key="inline" command={inline} secret={created.token} onCopied={onCopied} />
       </details>
     </>
   )
@@ -1189,9 +1200,11 @@ function Overview({ state }: { state: HostState }) {
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
+    let live = true
     listSnapshots(s.asset_id)
-      .then((rows) => { setHistory(rows); setHistoryError(null) })
-      .catch((err) => setHistoryError(errorText(err, t)))
+      .then((rows) => { if (live) { setHistory(rows); setHistoryError(null) } })
+      .catch((err) => { if (live) setHistoryError(errorText(err, t)) })
+    return () => { live = false }
   }, [s.asset_id, s.id, attempt, t])
   const fw = r.firewall
   return (

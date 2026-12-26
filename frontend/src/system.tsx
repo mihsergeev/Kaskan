@@ -127,8 +127,8 @@ export function evaluate(st: SystemStatus, t: T): { cards: HealthCard[]; problem
     problems.push({
       place: 'feeds', level: 'warn',
       title: f.last_success_at
-        ? t('{name}: последнее обновление {ago}', { name: feedName(f.name), ago: ago(f.last_success_at, t, now) })
-        : t('{name} еще ни разу не обновился', { name: feedName(f.name) }),
+        ? t('{name}: последнее обновление {ago}', { name: t(feedName(f.name)), ago: ago(f.last_success_at, t, now) })
+        : t('{name} еще ни разу не обновился', { name: t(feedName(f.name)) }),
       detail: f.last_error ? f.last_error.slice(0, 140) : t('данные об уязвимостях могут быть неполными'),
     })
   }

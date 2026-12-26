@@ -208,7 +208,7 @@ var nonPublicPrefixes = func() []netip.Prefix {
 		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15",
 		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
 		"64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20",
-		"5f00::/16", "fc00::/7",
+		"5f00::/16", "fc00::/7", "::/96", "::ffff:0:0:0/96",
 	} {
 		out = append(out, netip.MustParsePrefix(s))
 	}
@@ -313,12 +313,28 @@ type prober struct {
 	now   func() time.Time
 	// budget - часовой предел проверок узла; nil - без предела (тесты)
 	budget *checkBudget
+	// self - адрес принадлежит самому узлу (nil - не проверять, тесты)
+	self func(netip.Addr) bool
 }
 
 func newProber() prober {
 	d := &net.Dialer{KeepAlive: -1}
 	return prober{dial: d.DialContext, allow: publicTarget, now: time.Now,
-		budget: &checkBudget{limit: probeHourlyChecks, window: time.Hour}}
+		budget: &checkBudget{limit: probeHourlyChecks, window: time.Hour}, self: ownAddress}
+}
+
+// ownAddress - адрес назначен самому узлу: ядро выбрало бы его же адресом отправителя. Соединение с собственным
+// публичным адресом идет через lo, мимо внешнего фаервола, и показало бы панели службы узла, закрытые снаружи
+// (то, от чего узел и защищен: он не сканер своих и соседних сетей). connect у UDP ничего не отправляет, только
+// выбирает маршрут; netlink для списка адресов службе узла закрыт (RestrictAddressFamilies)
+func ownAddress(a netip.Addr) bool {
+	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(a, 9)))
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	la, ok := c.LocalAddr().(*net.UDPAddr)
+	return ok && la.AddrPort().Addr().Unmap() == a.Unmap()
 }
 
 // classifyDial - что значит ошибка соединения: closed (RST), filtered (таймаут, ICMP
@@ -360,7 +376,7 @@ func (p prober) run(ctx context.Context, t probeTask) []probeResult {
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				if !p.allow(j.target.Addr) {
+				if !p.allow(j.target.Addr) || (p.self != nil && p.self(j.target.Addr)) {
 					continue
 				}
 				dctx, dcancel := context.WithTimeout(bctx, t.Timeout)

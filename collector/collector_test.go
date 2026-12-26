@@ -173,6 +173,15 @@ func TestParseSshdT(t *testing.T) {
 	if _, ok := cfg["hostkey"]; ok {
 		t.Fatal("host key paths are not needed")
 	}
+	// аргументы AuthorizedKeysCommand (токены в заголовках и адресах) в отчет не идут
+	cfg = parseSshdT([]byte("authorizedkeyscommand /usr/local/bin/keys --header Authorization:Bearer-S3cr3t %u\n" +
+		"authorizedkeyscommanduser nobody\n"))
+	if cfg["authorizedkeyscommand"] != "/usr/local/bin/keys <args>" {
+		t.Fatalf("authorizedkeyscommand %q", cfg["authorizedkeyscommand"])
+	}
+	if cfg = parseSshdT([]byte("authorizedkeyscommand none\n")); cfg["authorizedkeyscommand"] != "none" {
+		t.Fatalf("authorizedkeyscommand none: %q", cfg["authorizedkeyscommand"])
+	}
 }
 
 func TestFirewallParsers(t *testing.T) {
@@ -203,6 +212,22 @@ func TestOSReleaseAndMounts(t *testing.T) {
 	ex := mountExcludes([]byte("/dev/sda1 / ext4 rw 0 0\nserver:/data /mnt/my\\040share nfs4 rw 0 0\n/dev/sdb1 /srv ext4 rw 0 0\n"))
 	if len(ex) != 1 || ex[0] != "./mnt/my share" {
 		t.Fatalf("excludes: %+v", ex)
+	}
+	// fuse пользователя с табом и обратной косой в имени: тоже исключение, а не обход внутри
+	ex = mountExcludes([]byte("u /home/ops/a\\011b\\134c fuse.sshfs rw 0 0\n"))
+	if len(ex) != 1 || ex[0] != "./home/ops/a\tb\\\\c" || !newSBOMMatcher(ex).match("./home/ops/a\tb\\c") {
+		t.Fatalf("excludes: %q", ex)
+	}
+	// [x] и * в имени точки монтирования - буквально, а не шаблон (иначе обход зашел бы внутрь)
+	ex = mountExcludes([]byte("u /home/ops/[x]* fuse rw 0 0\n"))
+	if m := newSBOMMatcher(ex); !m.match("./home/ops/[x]*") || m.match("./home/ops/x1") {
+		t.Fatalf("excludes: %q", ex)
+	}
+	for in, want := range map[string]string{`a\040b`: "a b", `a\012b`: "a\nb", `a\\b`: `a\\b`, `a\9xyz`: `a\9xyz`,
+		`tail\04`: `tail\04`, `\134\040`: `\ `} {
+		if got := unescapeMountPath(in); got != want {
+			t.Errorf("unescapeMountPath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -297,7 +322,7 @@ func TestUserControlledPathsOnlyRegularFiles(t *testing.T) {
 	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGthc2thbi1zeW50aGV0aWMtdGVzdC1rZXktMDAwMDAx "
 	write("etc/passwd", "ops:x:1001:1001::/home/ops:/bin/bash\ndev:x:1002:1002::/home/dev:/bin/bash\n"+
 		"qa:x:1003:1003::/home/qa:/bin/bash\neve:x:1004:1004::/home/eve:/bin/bash\n"+
-		"fay:x:1005:1005::/home/fay:/bin/bash\n")
+		"fay:x:1005:1005::/home/fay:/bin/bash\ngus:x:1006:1006::/home/gus:/bin/bash\n")
 	write("home/ops/.ssh/authorized_keys2", key+"ops\n")
 	fifo := filepath.Join(dir, "home/ops/.ssh/authorized_keys")
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
@@ -323,6 +348,17 @@ func TestUserControlledPathsOnlyRegularFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../../../root/.ssh/authorized_keys", filepath.Join(dir, "home/eve/.ssh/authorized_keys")); err != nil {
+		t.Fatal(err)
+	}
+	// жесткая ссылка на тот же файл root (fs.protected_hardlinks=0): путь внутри домашнего каталога, но файл
+	// чужой и закрыт - тоже не ключи gus
+	if err := os.Chmod(filepath.Join(dir, "root/.ssh/authorized_keys"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "home/gus/.ssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "root/.ssh/authorized_keys"), filepath.Join(dir, "home/gus/.ssh/authorized_keys")); err != nil {
 		t.Fatal(err)
 	}
 	// ссылка на открытый всем файл вне домашнего каталога (общий каталог ключей) читается, как и sshd
@@ -411,5 +447,21 @@ func TestSBOMReserveCapped(t *testing.T) {
 	}
 	if host := timeout - sbomReserve(maxImageSBOMs, timeout); host < 9*time.Minute {
 		t.Fatalf("host SBOM keeps only %v of %v", host, timeout)
+	}
+}
+
+// Регрессия (ревью): вывод утилиты сверх maxToolOutput обрезался молча, и обрезанный iptables-save давал неверную
+// доступность портов. Теперь это ошибка, а вывод в пределе остается
+func TestRunToolReportsTruncatedOutput(t *testing.T) {
+	if _, err := findTool("head"); err != nil {
+		t.Skip("no head")
+	}
+	out, err := runTool(context.Background(), 20, "head", "-c", strconv.Itoa(maxToolOutput+10), "/dev/zero")
+	if !errors.Is(err, errToolOutputTruncated) || len(out) != maxToolOutput {
+		t.Fatalf("over the limit: %d bytes, %v", len(out), err)
+	}
+	out, err = runTool(context.Background(), 20, "head", "-c", "100", "/dev/zero")
+	if err != nil || len(out) != 100 {
+		t.Fatalf("small output: %d bytes, %v", len(out), err)
 	}
 }

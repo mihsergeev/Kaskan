@@ -215,7 +215,6 @@ async def test_matcher_takes_service_match_jobs_only(app, roles):
                               "svc_attempts = 0 WHERE false"))
     await denied(matcher, "UPDATE jobs SET status = 'done' WHERE false")
     await denied(matcher, "UPDATE jobs SET targets = targets WHERE false")
-    await denied(matcher, "UPDATE jobs SET facts = facts WHERE false")
     await denied(matcher, "DELETE FROM jobs")
     # метку свежих CVE пишет feeds, matcher читает
     async with roles["feeds"]() as db:
@@ -626,3 +625,51 @@ async def test_service_roles_cannot_create_temp_tables(app, roles):
     # временная таблица с именем настоящей подменяла бы ее в поиске имен (pg_temp ищется первым)
     for svc in dbroles.SERVICES:
         await denied(roles[svc], "CREATE TEMP TABLE data_versions (name text, version bigint)")
+
+
+# ---------------------------------------------------------------- ревью 26.12 (второй круг)
+async def test_matcher_result_write_recomputes_facts(app, admin, factory, roles):
+    """matcher пишет result задачи через ORM, слушатель Job пересчитывает facts. У задачи со старым facts (после смены
+    job_facts.summarize) UPDATE включает и facts: без права на столбец matcher падал на каждой такой задаче."""
+    from app.models import Job
+
+    a = await make_asset(admin, "host", "192.0.2.66", "srv-66")
+    async with factory() as db:
+        job = Job(asset_id=a["id"], kind="external", profile="standard", status="succeeded", svc_match="queued",
+                  result={"hosts": []})
+        db.add(job)
+        await db.commit()
+        jid = job.id
+        await db.execute(text("UPDATE jobs SET facts = NULL WHERE id = :i"), {"i": jid})
+        await db.commit()
+    async with roles["matcher"]() as db:
+        job = await db.get(Job, jid, with_for_update=True)
+        job.result = {"hosts": [], "services": "done"}
+        job.svc_match = "done"
+        await db.commit()
+    async with factory() as db:
+        assert (await db.get(Job, jid)).facts is not None
+        await db.execute(delete(Job).where(Job.id == jid))
+        await db.commit()
+
+
+async def test_notifier_writes_only_delivery_state(app, factory, roles):
+    """notifier меняет у канала только состояние доставки: адрес и секреты (config), включение и фильтры задает
+    админ, и взломанный notifier их не перепишет. События он не удаляет (чистит бэкенд)."""
+    async with factory() as db:
+        db.add(_channel(id=9001, name="roles"))
+        await db.commit()
+    notifier = roles["notifier"]
+    async with notifier() as db:
+        await db.execute(text(
+            "UPDATE notify_channels SET last_error = '', fail_count = 0, next_try_at = NULL, pending_action = '', "
+            "discovered = '[]', sent_ids = '[]', last_alert_id = 0, digest_alert_id = 0, last_digest_at = NULL, "
+            "last_ok_at = now() WHERE id = 9001"))
+        await db.execute(text("SELECT id FROM notify_channels FOR UPDATE"))
+        await db.commit()
+    await denied(notifier, "UPDATE notify_channels SET config = '{}'::jsonb WHERE id = 9001")
+    await denied(notifier, "UPDATE notify_channels SET enabled = false, kinds = '{}' WHERE id = 9001")
+    await denied(notifier, "DELETE FROM alerts")
+    async with factory() as db:
+        await db.execute(delete(NotifyChannel).where(NotifyChannel.id == 9001))
+        await db.commit()

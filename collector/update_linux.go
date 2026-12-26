@@ -67,6 +67,9 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
+// renameDurable - rename поверх; на диск его доводит syncDir каталога
+func renameDurable(from, to string) error { return os.Rename(from, to) }
+
 // ---------------------------------------------------------------- служба
 
 type systemdService struct {

@@ -6,6 +6,8 @@
 !.env.example
 data/
 backups/
+# сборки коллектора, которые раздает панель (KASKAN_COLLECTOR_DIST)
+collector-dist/
 secret/
 *.sealed
 *.key

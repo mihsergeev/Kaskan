@@ -85,7 +85,8 @@ while [ $# -gt 0 ]; do
 	-K) if [ "$2" = - ]; then cat >>"$LOG/curl-config"; fi; shift 2 ;;
 	-o) out=$2; shift 2 ;;
 	-O) remote=1; shift ;;
-	-w | --proto | --max-redirs | -X | -H | --data-binary | --retry | --max-filesize) shift 2 ;;
+	-w | --proto | --max-redirs | -X | -H | --data-binary | --retry | --max-filesize | --connect-timeout | \
+		--speed-limit | --speed-time) shift 2 ;;
 	-*) shift ;;
 	*)
 		if [ "$remote" = 1 ]; then serve "$1" "${1##*/}" || exit 22; remote=0; else url=$1; fi
@@ -196,6 +197,22 @@ def test_installer_wget_reads_token_from_private_file(tmp_path):
 
 
 @needs_sh
+def test_installer_refuses_busybox_wget(tmp_path):
+    """Регрессия (ревью): wget из BusyBox не знает --max-redirect, --config и --content-on-error, и установка
+    падала на «не удалось скачать» без причины. Теперь сразу понятный отказ, до запросов к панели."""
+    env, log = _sandbox(tmp_path, with_curl=False, with_wget=True)
+    busybox = '#!/bin/sh\nif [ "$1" = --help ]; then echo "BusyBox v1.36.1 multi-call binary."; exit 0; fi\n' \
+              'printf \'%s\\n\' "wget $*" >>"$LOG/argv"\nexit 1\n'
+    (tmp_path / "bin" / "wget").write_text(busybox)
+    script = shlex.quote(env["SCRIPT"])
+    r = subprocess.run(["/bin/sh", "-c", f"printf '%s\\n' {TOKEN} | sh {script} once --panel {PANEL}"],  # noqa: S603
+                       env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+    err = r.stderr.decode()
+    assert r.returncode != 0 and "wget из BusyBox" in err, err
+    assert "/api/collector/" not in _read(log / "argv")
+
+
+@needs_sh
 def test_installer_requires_token(tmp_path):
     env, log = _sandbox(tmp_path)
     script = shlex.quote(env["SCRIPT"])
@@ -279,15 +296,22 @@ def test_prompt_command_without_token_does_not_run_installer(tmp_path, shell, st
 @needs_sh
 @pytest.mark.skipif(shutil.which("stty") is None, reason="нужен stty")
 @pytest.mark.parametrize("shell", SHELLS)
-def test_prompt_command_restores_echo_on_interrupt(tmp_path, shell):
-    """Ctrl-C на вопросе токена: эхо терминала возвращается, установщик не запускается."""
+@pytest.mark.parametrize("way", ["panel", "release"])
+def test_prompt_command_restores_echo_on_interrupt(tmp_path, shell, way):
+    """Ctrl-C на вопросе токена: эхо терминала возвращается, установщик не запускается.
+    Регрессия (e2e 1.1.1): приглашение печаталось до stty -echo, и токен, вставленный сразу, был виден.
+    Теперь эхо выключено уже к моменту, когда приглашение появилось."""
     import select
     import signal
     import termios
     import time
 
     env, log = _sandbox(tmp_path)
-    command = service.prompt_install_command(PANEL, "ssh")
+    if way == "release":
+        env["RELEASE_SRC"] = str(_release(tmp_path))
+        command = service.verified_prompt_install_command(PANEL, "ssh", RELEASE_DIR)
+    else:
+        command = service.prompt_install_command(PANEL, "ssh")
     master, slave = os.openpty()
     proc = subprocess.Popen([shell, "-c", command], env=env, stdin=slave, stdout=subprocess.DEVNULL,  # noqa: S603
                             stderr=subprocess.PIPE, start_new_session=True)
@@ -297,10 +321,7 @@ def test_prompt_command_restores_echo_on_interrupt(tmp_path, shell):
             if select.select([proc.stderr], [], [], 0.2)[0]:
                 err += os.read(proc.stderr.fileno(), 4096)
         assert b"Kaskan token: " in err, err
-        # эхо выключено на время вопроса (stty идет сразу после приглашения)
-        deadline = time.monotonic() + 5
-        while termios.tcgetattr(slave)[3] & termios.ECHO and time.monotonic() < deadline:
-            time.sleep(0.05)
+        # эхо выключено до приглашения: проверка сразу, без ожидания
         assert not termios.tcgetattr(slave)[3] & termios.ECHO
         time.sleep(0.2)  # read уже ждет ввода
         os.killpg(proc.pid, signal.SIGINT)
@@ -319,6 +340,116 @@ def test_prompt_command_restores_echo_on_interrupt(tmp_path, shell):
         os.close(master)
         os.close(slave)
 
+
+
+# ---------------------------------------------------------------- неверный адрес панели и проверенный способ
+# Регрессия (e2e 1.1.1): SPA панели отдает index.html с кодом 200 на любой путь, и команда с адресом
+# https://host/kaskan скачивала HTML, спрашивала токен и запускала на нем sudo sh. Теперь до вопроса токена
+# понятная ошибка, ни sh, ни sudo не запускаются.
+RELEASE_DIR = "https://github.com/mihsergeev/Kaskan/releases/download/v0.11.0"
+HTML = "<!doctype html><html><head><title>Kaskan</title></head><body></body></html>\n"
+
+
+def _release(tmp_path: Path, script: str | None = None) -> Path:
+    """Файлы релиза для фальшивого curl: установщик (как его отдает песочница) и SHA256SUMS с его строкой."""
+    rel = tmp_path / "release"
+    rel.mkdir(exist_ok=True)
+    data = (script if script is not None else (tmp_path / "kaskan-install.sh").read_text()).encode()
+    (rel / "kaskan-install.sh").write_bytes(data)
+    (rel / "SHA256SUMS").write_text(f"{hashlib.sha256(data).hexdigest()}  kaskan-install.sh\n"
+                                    f"{'0' * 64}  kaskan-install.ps1\n")
+    return rel
+
+
+def _commands(way: str) -> str:
+    return {"inline": service.install_command(PANEL, "ssh", TOKEN),
+            "prompt": service.prompt_install_command(PANEL, "ssh"),
+            "verified": service.verified_install_command(PANEL, "ssh", TOKEN, RELEASE_DIR),
+            "verified-prompt": service.verified_prompt_install_command(PANEL, "ssh", RELEASE_DIR)}[way]
+
+
+@needs_sh
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("way", ["inline", "prompt", "verified", "verified-prompt"])
+def test_command_refuses_html_instead_of_installer(tmp_path, shell, way):
+    env, log = _sandbox(tmp_path)
+    Path(env["SCRIPT"]).write_text(HTML)
+    env["RELEASE_SRC"] = str(_release(tmp_path, HTML))
+    r = subprocess.run([shell, "-c", _commands(way)], env=env, input=f"{TOKEN}\n".encode(),  # noqa: S603
+                       capture_output=True, timeout=60, check=False)
+    err = r.stderr.decode()
+    assert r.returncode != 0
+    assert "did not return the installer script" in err, err
+    assert "Kaskan token" not in err, err
+    assert not _ran_installer(_read(log / "argv")), _read(log / "argv")
+    assert list(Path(env["TMPDIR"]).iterdir()) == []
+
+
+@needs_sh
+@pytest.mark.parametrize("shell", SHELLS)
+def test_verified_prompt_command_installs_with_token_from_stdin(tmp_path, shell):
+    """Проверенный способ без токена в команде: SHA256SUMS сверяется до вопроса, токен доходит до установщика
+    через stdin, в аргументы процессов не попадает."""
+    env, log = _sandbox(tmp_path)
+    env["RELEASE_SRC"] = str(_release(tmp_path))
+    command = service.verified_prompt_install_command(PANEL, "once", RELEASE_DIR)
+    assert TOKEN not in command and "/api/collector/" not in command
+    r = subprocess.run([shell, "-c", command], env=env, input=f"{TOKEN}\n".encode(),  # noqa: S603
+                       capture_output=True, timeout=60, check=False)
+    out, err = r.stdout.decode(), r.stderr.decode()
+    assert "kaskan-install.sh: OK" in out and "Kaskan token: " in err, out + err
+    assert "токен и адрес сервера приняты" in err, err
+    argv = _read(log / "argv")
+    assert TOKEN not in argv and "/api/collector/install.sh" not in argv, argv
+    assert _read(log / "curl-config") == f'header = "Authorization: Bearer {TOKEN}"\n'
+    assert list(Path(env["TMPDIR"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("way", ["inline", "verified"])
+def test_commands_with_token_start_with_space(way):
+    """Регрессия (e2e 1.1.1): у проверенной команды не было пробела в начале, и bash с HISTCONTROL=ignorespace
+    (ignoreboth по умолчанию в Debian и Ubuntu) записывал ее вместе с токеном в историю."""
+    command = _commands(way)
+    assert TOKEN in command and command.startswith(" ") and not command.startswith("  ")
+
+
+# ---------------------------------------------------------------- тайм-ауты загрузок установщика
+# Регрессия (e2e 1.1.1): у curl и wget в установщике не было тайм-аутов, и verify или установка на зависшем
+# соединении висели бесконечно. Теперь подключение до 20 с и обрыв, если 60 с нет данных (скорость < 1 КБ/с).
+CURL_LIMITS = "--connect-timeout 20 --speed-limit 1024 --speed-time 60"
+
+
+def _panel_lines(argv: str, tool: str) -> list[str]:
+    return [line for line in argv.splitlines() if line.startswith(tool + " ") and "/api/collector/" in line]
+
+
+@needs_sh
+def test_installer_curl_has_timeouts(tmp_path):
+    env, log = _sandbox(tmp_path)
+    script = shlex.quote(env["SCRIPT"])
+    r = subprocess.run(["/bin/sh", "-c", f"printf '%s\\n' {TOKEN} | sh {script} once --panel {PANEL}"],  # noqa: S603
+                       env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+    lines = _panel_lines(_read(log / "argv"), "curl")
+    # hello (POST) и манифест (GET): у обоих пределы
+    assert any("/hello" in line for line in lines) and any("/manifest.txt" in line for line in lines), \
+        lines + [r.stderr.decode()]
+    assert all(CURL_LIMITS in line for line in lines), lines
+
+
+@needs_sh
+def test_installer_wget_has_timeouts(tmp_path):
+    env, log = _sandbox(tmp_path, with_curl=False, with_wget=True)
+    script = shlex.quote(env["SCRIPT"])
+    r = subprocess.run(["/bin/sh", "-c", f"printf '%s\\n' {TOKEN} | sh {script} once --panel {PANEL}"],  # noqa: S603
+                       env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+    lines = _panel_lines(_read(log / "argv"), "wget")
+    hello = [line for line in lines if "/hello" in line]
+    fetch = [line for line in lines if "/manifest.txt" in line]
+    assert hello and fetch, lines + [r.stderr.decode()]
+    for line in lines:
+        assert "--connect-timeout=20" in line and "--read-timeout=60" in line and "--dns-timeout=20" in line, line
+    # POST с токеном без повторов, скачивание - с ограниченным числом попыток (по умолчанию у wget 20)
+    assert all("--tries=1" in line for line in hello) and all("--tries=3" in line for line in fetch), lines
 
 # ---------------------------------------------------------------- from= для SSH
 async def test_ssh_from_setting(app, admin):

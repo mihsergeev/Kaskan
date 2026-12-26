@@ -251,3 +251,36 @@ def test_unreviewed_templates_are_blocked_in_every_run(tmp_path):
         assert set(blocked) <= eid and "chamilo-lms-sqli" in eid and "plain-get" not in eid
     expose = tools.nuclei_expose_args(tmp_path / "t", tmp_path / "o", None, tmp_path)
     assert "keycloak-openid-config" in expose[expose.index("-eid") + 1].split(",")
+
+
+JS_NET = """
+javascript:
+  - code: |
+      const net = require('nuclei/net');
+      const s = net.Open('tcp', Host + ":" + Port);
+      s.SendHex("aced0005");
+"""
+
+
+def test_script_protocol_is_a_signal_even_next_to_plain_http():
+    """Код javascript/code делает с целью что угодно (свой TCP, десериализация, тело на 23 МБ): разбирается каждый.
+    -pt http такие шаблоны не отсекает, если в них есть и http (CVE-2025-53770: flow с javascript и http)."""
+    assert nucleisafe.signals(tpl("js", JS_NET))["script"] == "javascript: require('nuclei/net')"
+    assert "script" in sig(tpl("mixed", GET_PLAIN + JS_NET))
+    assert nucleisafe.signals(tpl("py", "\ncode:\n  - engine:\n      - py\n    source: |\n      print(1)\n"))[
+        "script"] == "code"
+    assert "script" not in sig(tpl("a", GET_PLAIN))
+
+
+def test_duplicate_id_is_unreviewed(tmp_path):
+    """Два файла с признаками и одним id: разбор привязан к одному отпечатку, а -eid снимает id целиком. Раньше
+    nuclei_flagged брал последний файл, и файл с другими запросами шел под разбором первого."""
+    post = raw("POST /api/search HTTP/1.1\nHost: {{Hostname}}\n\nq=1")
+    _write(tmp_path, "http/cves/a.yaml", tpl("same-id", post))
+    flagged = tools.nuclei_flagged(tmp_path)
+    review = {"excluded": {}, "safe": {"same-id": ["read", flagged["same-id"][1], "поиск"]}}
+    assert nucleisafe.unreviewed(flagged, review) == {}
+    _write(tmp_path, "http/cves/b.yaml", tpl("same-id", raw("PUT /api/items/1 HTTP/1.1\nHost: {{Hostname}}\n\nx=1")))
+    flagged = tools.nuclei_flagged(tmp_path)
+    assert flagged["same-id"][1] == tools.DUPLICATE_DIGEST and "duplicate-id" in flagged["same-id"][2]
+    assert list(nucleisafe.unreviewed(flagged, review)) == ["same-id"]

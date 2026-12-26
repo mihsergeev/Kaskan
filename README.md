@@ -92,8 +92,8 @@ same guide is built into the panel (gear menu, Help, and the "?" next to each pa
 `kaskan-sapi`, `kaskan-app` for the internal ones) that host rules from `ops/egress-firewall.sh`
 close to internal networks and the host. The backend reaches out
 only to verify asset ownership, and the scanner has no database access. Every long-running container
-runs as a non-root user with all capabilities dropped; all but PostgreSQL also have a read-only
-root filesystem and memory and process limits. Details: [SECURITY.md](SECURITY.md).
+runs as a non-root user with all capabilities dropped, with a read-only root filesystem and
+memory and process limits. Details: [SECURITY.md](SECURITY.md).
 
 ## Quick start
 
@@ -242,7 +242,16 @@ sed -i 's/^KASKAN_VERSION=.*/KASKAN_VERSION=X.Y.Z/' .env
 docker compose pull                    # backend, frontend, scanner and db images of the release
 docker compose up -d                   # the backend runs migrations
 docker compose ps                      # all services running, backend healthy
+# collector builds of the release: replace the contents of collector-dist, no restart needed
+curl -fsSLO https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/kaskan-collector-dist-X.Y.Z.tar.gz
+find collector-dist -mindepth 1 -delete
+tar -xzf kaskan-collector-dist-X.Y.Z.tar.gz -C collector-dist
 ```
+
+Without the new collector builds the panel keeps serving the old ones: new servers get the old
+collector, and connected collectors do not start updating themselves. Replace the contents of the
+directory rather than the directory itself: the backend has it mounted, and a renamed or recreated
+directory stays invisible to the running container.
 
 The systemd unit, the Docker hook and the timer run the copy in `/usr/local/sbin`, not the script in
 the install directory, so without `--install` the rules of the old version stay in force
@@ -277,12 +286,14 @@ the release key, so they work with the verified install:
 
 ```sh
 cd /opt/kaskan
+curl -fsSLO https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/kaskan-collector-dist-X.Y.Z.tar.gz
 mkdir -p collector-dist
 tar -xzf kaskan-collector-dist-X.Y.Z.tar.gz -C collector-dist
 ```
 
 The backend picks up the builds without a restart. Without them the connect dialog says the collector
-is unavailable (`no_dist`). Take the archive of the same release as `KASKAN_VERSION`.
+is unavailable (`no_dist`). Take the archive of the same release as `KASKAN_VERSION`; on upgrade,
+replace the builds as shown in [Upgrade](#upgrade).
 
 The builds are checked with the release key in `KASKAN_COLLECTOR_PUBKEY`. `.env.example` has it since
 1.1.0, but an installation upgraded from 1.0.x keeps the empty value from its old `.env`, and the
@@ -293,6 +304,11 @@ dialog says `no_pubkey`. Copy the key from `.env.example` and recreate the backe
 sed -i "s|^KASKAN_COLLECTOR_PUBKEY=$|$(grep '^KASKAN_COLLECTOR_PUBKEY=' .env.example)|" .env
 docker compose up -d backend
 ```
+
+`bad_signature` in the dialog means the manifests are not signed by the key in
+`KASKAN_COLLECTOR_PUBKEY`: usually a key of another installation or a test stand was left in `.env`.
+Put the release key from `.env.example` there (`grep '^KASKAN_COLLECTOR_PUBKEY=' .env.example`) and run
+`docker compose up -d backend`.
 
 ## Backups
 

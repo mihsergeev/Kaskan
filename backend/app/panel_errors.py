@@ -53,6 +53,7 @@ SOURCES = ("api", "backend", "feeds", "matcher", "notifier", "scanner", "interfa
 _MSG_MAX = 2000
 _DETAIL_MAX = 8000
 _RESP_KEPT = 65536  # ответ 422 читаем целиком до этого предела: в нем список полей
+_ERR_KEPT = 4096  # у ответа 5xx - только начало: код отказа (detail) в нем первым
 _TB_LINES = 30
 # одинаковая ошибка чаще раза в _THROTTLE_S из процесса - только счетчик в памяти, без записи
 _THROTTLE_S = 5.0
@@ -309,6 +310,26 @@ def invalid_fields(raw: bytes) -> tuple[list[dict], str]:
     return out[:20], ""
 
 
+_REASON_WORD = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def error_reason(raw: bytes) -> str:
+    """Код отказа из тела ответа 5xx: detail «код» или {"code": ..., "reason": ...} (errors.fail), например
+    «collector_unavailable (bad_signature)». Без него в журнале было только «HTTP 503», и причину (нет сборок,
+    чужой ключ) приходилось искать по журналам контейнера. Тело ответа - недоверенный текст: берутся только
+    короткие слова из букв, цифр и _.-, остальное отбрасывается."""
+    try:
+        data = json.loads(raw.decode("utf-8", "replace")) if raw else None
+    except (ValueError, RecursionError):
+        return ""
+    d = data.get("detail") if isinstance(data, dict) else None
+    code, reason = (d, "") if isinstance(d, str) else (
+        (d.get("code"), d.get("reason")) if isinstance(d, dict) else ("", ""))
+    if not (isinstance(code, str) and _REASON_WORD.fullmatch(code)):
+        return ""
+    return f"{code} ({reason})" if isinstance(reason, str) and _REASON_WORD.fullmatch(reason) else code
+
+
 class PanelErrorMiddleware:
     """Исключения и 5xx на /api/, 422 на запрос из интерфейса панели."""
 
@@ -328,8 +349,10 @@ class PanelErrorMiddleware:
             nonlocal code
             if msg["type"] == "http.response.start":
                 code = msg["status"]
-            elif msg["type"] == "http.response.body" and code == INVALID and len(resp) < _RESP_KEPT:
-                resp.extend(msg.get("body", b"")[: _RESP_KEPT - len(resp)])
+            elif msg["type"] == "http.response.body" and (code == INVALID or code >= 500):
+                kept = _RESP_KEPT if code == INVALID else _ERR_KEPT
+                if len(resp) < kept:
+                    resp.extend(msg.get("body", b"")[: kept - len(resp)])
             await send(msg)
 
         try:
@@ -338,7 +361,7 @@ class PanelErrorMiddleware:
             self._note(scope, path, method, 500, exc)
             raise
         if code >= 500:
-            self._note(scope, path, method, code, None)
+            self._note(scope, path, method, code, None, bytes(resp))
         elif code == INVALID and _from_ui(scope) and _who(scope):
             self._invalid(scope, path, method, bytes(resp))
 
@@ -346,12 +369,13 @@ class PanelErrorMiddleware:
     def _factory(scope):
         return getattr(getattr(scope.get("app"), "state", None), "session_factory", None)
 
-    def _note(self, scope, path, method, code, exc) -> None:
+    def _note(self, scope, path, method, code, exc, resp: bytes = b"") -> None:
         try:
             if exc is not None:
                 message, detail = f"{type(exc).__name__}: {exc}", short_tb(exc)
             else:
-                message, detail = f"HTTP {code}", ""
+                reason = error_reason(resp)
+                message, detail = (f"HTTP {code}: {reason}" if reason else f"HTTP {code}"), ""
             record_soon(self._factory(scope), source="api", action=f"{method} {_route(scope, path)}",
                         message=message, detail=detail, status=code, username=_who(scope),
                         page=_header(scope, b"x-kaskan-page")[:300])

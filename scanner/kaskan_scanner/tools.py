@@ -59,8 +59,8 @@ NUCLEI_EXCLUDED_DIRS = ["http/fuzzing/", "http/default-logins/", "http/credentia
                         "dast/", "headless/", "code/", "file/", "javascript/", "cloud/", "workflows/", "helpers/"]
 _EXCLUDED_TAG_SET = set(NUCLEI_EXCLUDED_TAGS.split(","))
 # -mhe: после стольких сетевых ошибок nuclei молча снимает адрес с прогона (код выхода 0, проверено на 3.11.1).
-# Такой прогон неполный: ошибки по адресам считает nuclei_incomplete (-elog и итог -stats). Действует только на
-# шаблоны http: сетевые nuclei с прогона не снимает, их неполноту считает network_gaps по упавшим шаблонам.
+# Такой прогон неполный: что не проверено, считает http_gaps (-elog и итог -stats). Действует только на шаблоны
+# http: сетевые nuclei с прогона не снимает, их неполноту считает network_gaps по упавшим шаблонам.
 NUCLEI_MAX_HOST_ERRORS = 30
 NUCLEI_RATE = ["-c", "25", "-rl", "50", "-bs", "10", "-timeout", "6", "-retries", "1",
                "-mhe", str(NUCLEI_MAX_HOST_ERRORS)]
@@ -208,6 +208,7 @@ def exclude_external(tpl: Path) -> list[str]:
 
 
 _blocked_cache: dict[str, list[str]] = {}
+DUPLICATE_DIGEST = "duplicate"  # не совпадает ни с одним отпечатком разбора (12 hex)
 
 
 def nuclei_flagged(tpl: Path) -> dict[str, tuple[str, str, dict[str, str]]]:
@@ -235,7 +236,12 @@ def nuclei_flagged(tpl: Path) -> dict[str, tuple[str, str, dict[str, str]]]:
                     and not any(f == d or f.is_relative_to(d) for d in info_sets)):
                 continue
             if (sig := nucleisafe.signals(text)) and (tid := nucleisafe.template_id(text)):
-                found[tid] = (str(f), nucleisafe.request_digest(text), sig)
+                digest = nucleisafe.request_digest(text)
+                if tid in found and found[tid][1] != digest:
+                    # два файла с признаками и одним id: разбор привязан к одному отпечатку, а -eid снимает id
+                    # целиком - такой id считается неразобранным (иначе второй файл шел бы под разбором первого)
+                    sig, digest = {**found[tid][2], **sig, "duplicate-id": found[tid][0]}, DUPLICATE_DIGEST
+                found[tid] = (str(f), digest, sig)
     return found
 
 
@@ -319,9 +325,9 @@ async def nuclei(kind: str, targets: list[str], workdir: Path, hostname: str | N
                  skip_tags: tuple[str, ...] = (), stats: dict | None = None, name: str = "",
                  incomplete: list[str] | None = None, failed: dict[str, list[str]] | None = None) -> list[dict]:
     """stats - заполнить итогом nuclei: templates, requests, errors. name - свое имя файлов прогона.
-    incomplete - дописать цели, которые прогон проверил не целиком (nuclei_incomplete, для network -
-    network_gaps). failed - только для network: место -> начала rule_id шаблонов, упавших там по сети
-    (network_gaps); без него такие места целиком идут в incomplete."""
+    incomplete - дописать цели, которые прогон проверил не целиком (http_gaps, для network - network_gaps).
+    failed - место -> начала rule_id шаблонов, упавших там по сети; без него такие места целиком идут в
+    incomplete."""
     if not targets:
         return []
     name = name or kind
@@ -336,7 +342,7 @@ async def nuclei(kind: str, targets: list[str], workdir: Path, hostname: str | N
     if kind == "network":
         lines = await network_outcome(code, err, out, targets, tpl, incomplete, failed)
         return parse_nuclei(lines, f"nuclei_{kind}")
-    lines = await nuclei_outcome(kind, code, err, out, targets, incomplete)
+    lines = await nuclei_outcome(kind, code, err, out, targets, incomplete, failed, tpl)
     return parse_nuclei(lines, "nuclei" if kind == "http" else f"nuclei_{kind}")
 
 
@@ -345,9 +351,9 @@ async def nuclei(kind: str, targets: list[str], workdir: Path, hostname: str | N
 # прошел. Убитый процесс (SIGKILL по памяти, код -9) оставляет пустой или неполный файл, а сработавший -mhe
 # снимает адрес с прогона молча, с кодом 0. Поэтому:
 # - ненулевой код - ToolError: источник не попадает в coverage, прошлые находки не закрываются;
-# - адрес, по которому в журнале ошибок (-elog) не меньше NUCLEI_MAX_HOST_ERRORS ошибок, - проверен не целиком;
+# - что не проверено по журналу ошибок (-elog), считает http_gaps (по шаблонам) и network_gaps;
 # - ошибок по итогу -stats не меньше NUCLEI_ERROR_SHARE от запросов - не целиком проверены все цели прогона
-#   (ошибки не всегда удается отнести к адресу). Такие цели вызывающий кладет в result["unchecked"].
+#   (ошибки не всегда удается отнести к адресу). Такие цели вызывающий кладет в result["unchecked_by"].
 NUCLEI_ERROR_SHARE = 0.3
 MAX_ELOG_BYTES = 64 * 1024 * 1024
 
@@ -381,46 +387,110 @@ def target_address(value: str) -> tuple[str, int] | None:
     return (host, port) if host and port else None
 
 
-def host_errors(elog: Path, limit: int = MAX_ELOG_BYTES) -> dict[tuple[str, int], int]:
-    """Число ошибок запросов по адресам из журнала nuclei -elog (JSONL: template, input, address, error, kind)."""
-    counts: dict[tuple[str, int], int] = {}
+async def nuclei_outcome(name: str, code: int, err: str, out: Path, targets: list[str],
+                         incomplete: list[str] | None, failed: dict[str, list[str]] | None = None,
+                         tpl: Path | None = None, rule_of: Callable[[str, Path, dict], str] | None = None
+                         ) -> list[str]:
+    """Строки вывода прогона http. Ненулевой код (в том числе -9 от SIGKILL) - ToolError, даже если файл -o есть:
+    nuclei создает его при старте. Цели, проверенные не целиком, - в incomplete, шаблоны, упавшие на цели, - в
+    failed (http_gaps; без failed такие цели целиком идут в incomplete). rule_of - начало rule_id находок шаблона
+    по его пути (по умолчанию nuclei.<id>, как parse_nuclei)."""
+    if code != 0:
+        raise ToolError(tool_failure(f"nuclei {name}", code, err))
+    if incomplete is not None:
+        whole, by_place = await asyncio.to_thread(http_gaps, targets, elog_path(out), nuclei_stats(err),
+                                                  tpl or BUILTIN_TEMPLATES, rule_of or template_rule)
+        incomplete += whole
+        if failed is None:
+            incomplete += list(by_place)
+        else:
+            for place, rules in by_place.items():
+                failed[place] = sorted({*failed.get(place, []), *rules})
+    return await asyncio.to_thread(_output_lines, out)
+
+
+# ---------------------------------------------------------------- полнота прогона nuclei http по шаблонам
+# Проверено на nuclei 3.11.1 (сервер, который сбрасывает соединение на /.git, /.env, /config*, и tarpit, который
+# принимает соединение и молчит, рядом с обычным; шаблоны http/exposures/configs): сброс соединения (kind
+# unknown-error, connection reset by peer) -mhe не считает - адрес получил все запросы, включая повторы, 21 шаблон
+# из 152 упал, остальные отработали. Таймауты (network-temporary-error) считает: tarpit получил чуть больше
+# половины запросов и был снят молча, шаблоны после снятия в журнал не попадают. Поэтому:
+# - ошибок, которые считает -mhe (временные и постоянные сетевые, а также без kind), по адресу не меньше
+#   HTTP_COUNTED_ERRORS - адрес мог быть снят, проверен не целиком (порог вдвое ниже -mhe: считает ли nuclei
+#   повторы отдельно, по журналу не видно);
+# - остальные ошибки - не проверены только шаблоны, которые упали: их находки на месте не закрываются, находки
+#   остальных шаблонов - закрываются. Раньше до 30 ошибок не держалось ничего (ложное «исправлено» у упавшего
+#   шаблона), а с 30 - все находки источника на месте (WAF, который сбрасывает /.git и /.env, держал их вечно).
+HTTP_COUNTED_ERRORS = NUCLEI_MAX_HOST_ERRORS // 2
+_UNCOUNTED_KINDS = frozenset({"unknown-error"})
+
+
+def http_failures(elog: Path, limit: int | None = None
+                  ) -> tuple[dict[tuple[str, int], set[str]], dict[tuple[str, int], int], bool]:
+    """Журнал -elog прогона http: (адрес, порт) -> пути упавших шаблонов, (адрес, порт) -> число ошибок, которые
+    считает -mhe, прочитан ли журнал целиком. Адрес - поле address (куда шаблон подключался), иначе input."""
+    limit = MAX_ELOG_BYTES if limit is None else limit
+    found: dict[tuple[str, int], set[str]] = {}
+    counted: dict[tuple[str, int], int] = {}
     read = 0
     try:
         with elog.open("rb") as f:
             for raw in f:
                 read += len(raw)
                 if read > limit:
-                    break
+                    return found, counted, False
                 try:
                     d = json.loads(raw)
                 except (ValueError, RecursionError):
                     continue
-                if isinstance(d, dict) and (where := target_address(str(d.get("address") or ""))):
-                    counts[where] = counts.get(where, 0) + 1
+                if not isinstance(d, dict):
+                    continue
+                where = target_address(str(d.get("address") or "")) or target_address(str(d.get("input") or ""))
+                if where is None:
+                    continue
+                found.setdefault(where, set()).add(d.get("template") if isinstance(d.get("template"), str) else "")
+                if d.get("kind") not in _UNCOUNTED_KINDS:
+                    counted[where] = counted.get(where, 0) + 1
+    except FileNotFoundError:
+        return found, counted, True  # nuclei пишет журнал, только если были ошибки
     except OSError:
-        pass
-    return counts
+        return found, counted, False
+    return found, counted, True
 
 
-def nuclei_incomplete(targets: list[str], elog: Path, stats: dict[str, int]) -> list[str]:
-    """Цели, которые прогон проверил не целиком: по адресу цели не меньше NUCLEI_MAX_HOST_ERRORS ошибок
-    (сработал или вот-вот сработал бы -mhe), а при большой доле ошибок в итоге -stats - все цели."""
+def http_gaps(targets: list[str], elog: Path, stats: dict[str, int], tpl: Path,
+              rule_of: Callable[[str, Path, dict], str]) -> tuple[list[str], dict[str, list[str]]]:
+    """Что прогон nuclei http (panels, tech, expose, dast) не проверил: (цели целиком, цель -> начала rule_id
+    упавших там шаблонов). Целиком - все цели при большой доле ошибок в итоге -stats или нечитаемом журнале; цель -
+    если по ее адресу ошибок, которые считает -mhe, не меньше HTTP_COUNTED_ERRORS, упал шаблон, чьих находок не
+    определить, или упавших шаблонов больше MAX_FAILED_RULES. Ошибка по адресу, которого нет среди целей, но на том
+    же хосте (шаблон со своим портом), относится ко всем целям этого хоста."""
     errors, requests = stats.get("errors", 0), stats.get("requests", 0)
     if errors >= NUCLEI_MAX_HOST_ERRORS and errors >= NUCLEI_ERROR_SHARE * max(requests, 1):
-        return list(targets)
-    counts = host_errors(elog)
-    return [t for t in targets if counts.get(target_address(t) or ("", 0), 0) >= NUCLEI_MAX_HOST_ERRORS]
-
-
-async def nuclei_outcome(name: str, code: int, err: str, out: Path, targets: list[str],
-                         incomplete: list[str] | None) -> list[str]:
-    """Строки вывода прогона. Ненулевой код (в том числе -9 от SIGKILL) - ToolError, даже если файл -o есть:
-    nuclei создает его при старте. Цели, проверенные не целиком, - в incomplete."""
-    if code != 0:
-        raise ToolError(tool_failure(f"nuclei {name}", code, err))
-    if incomplete is not None:
-        incomplete += await asyncio.to_thread(nuclei_incomplete, targets, elog_path(out), nuclei_stats(err))
-    return await asyncio.to_thread(_output_lines, out)
+        return list(targets), {}
+    found, counted, whole = http_failures(elog)
+    if not whole:
+        return list(targets), {}
+    by_addr: dict[tuple[str, int], list[str]] = {}
+    for t in targets:
+        if a := target_address(t):
+            by_addr.setdefault(a, []).append(t)
+    incomplete: list[str] = []
+    failed: dict[str, set[str]] = {}
+    cache: dict[str, str] = {}
+    for addr, paths in sorted(found.items()):
+        # свой порт в адресе шаблона ({{Host}}:9182) - ошибка относится ко всем целям этого хоста
+        own = by_addr.get(addr) or [t for a, ts in by_addr.items() if a[0] == addr[0] for t in ts]
+        if not own:
+            continue
+        rules = {rule_of(path, tpl, cache) for path in paths}
+        if counted.get(addr, 0) >= HTTP_COUNTED_ERRORS or "" in rules or len(rules) > MAX_FAILED_RULES:
+            incomplete += own
+        else:
+            for t in own:
+                failed.setdefault(t, set()).update(rules)
+    incomplete = list(dict.fromkeys(incomplete))
+    return incomplete, {t: sorted(r) for t, r in failed.items() if t not in incomplete}
 
 
 # ---------------------------------------------------------------- полнота прогона nuclei network
@@ -483,6 +553,19 @@ def template_rule(path: str, tpl: Path, cache: dict[str, str]) -> str:
     return cache[path]
 
 
+def panel_rule(path: str, tpl: Path, cache: dict[str, str]) -> str:
+    """Начало rule_id находок шаблона прохода panels (panel.<id>, parse_panels)."""
+    rule = template_rule(path, tpl, cache)
+    return "panel." + rule.removeprefix("nuclei.") if rule else ""
+
+
+def expose_rule(path: str, tpl: Path, cache: dict[str, str]) -> str:
+    """Начало rule_id находок шаблона прохода expose (web.<группа>.<id>, parse_expose); "" - группы нет."""
+    rule = template_rule(path, tpl, cache)
+    group = expose_group(path)
+    return f"web.{group[0]}.{rule.removeprefix('nuclei.')}" if rule and group else ""
+
+
 def _place(addr: tuple[str, int]) -> str:
     return f"[{addr[0]}]:{addr[1]}" if ":" in addr[0] else f"{addr[0]}:{addr[1]}"
 
@@ -532,8 +615,20 @@ async def network_outcome(code: int, err: str, out: Path, targets: list[str], tp
     return await asyncio.to_thread(_output_lines, out)
 
 
-def _output_lines(out: Path) -> list[str]:
-    return out.read_text(errors="replace").splitlines() if out.exists() else []
+# Вывод nuclei (-jsonl -or) - недоверенные данные: шаблон с экстрактором по телу ответа на тысячах путей дает строки
+# в мегабайты. Больше предела вывод не читается: прогон - ToolError, источник вне coverage (а не «нет находок»)
+MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+
+
+def _output_lines(out: Path, limit: int | None = None) -> list[str]:
+    limit = MAX_OUTPUT_BYTES if limit is None else limit
+    try:
+        size = out.stat().st_size
+    except FileNotFoundError:
+        return []
+    if size > limit:
+        raise ToolError(f"nuclei output is {size // (1024 * 1024)} MB, over the {limit // (1024 * 1024)} MB limit")
+    return out.read_text(errors="replace").splitlines()
 
 
 # ---------------------------------------------------------------- отбор шаблонов nuclei http по семействам продуктов
@@ -668,7 +763,8 @@ def nuclei_stats(err: str) -> dict[str, int]:
 
 
 async def nuclei_http(plan: list[tuple[str, tuple[str, ...]]], workdir: Path, hostname: str | None, limit_s: float,
-                      findings: list[dict], runs: list[dict], incomplete: list[str] | None = None) -> None:
+                      findings: list[dict], runs: list[dict], incomplete: list[str] | None = None,
+                      failed: dict[str, list[str]] | None = None) -> None:
     """Основной прогон nuclei http с отбором: plan - (цель, пропускаемые семейства). Цели с одинаковым набором -
     одним прогоном, прогоны по очереди (темп -rl общий на задачу), время - общее. Находки и сводка прогонов
     (targets, skipped, templates, requests) дописываются в findings и runs по мере готовности."""
@@ -683,7 +779,7 @@ async def nuclei_http(plan: list[tuple[str, tuple[str, ...]]], workdir: Path, ho
             raise TimeoutError("nuclei http: no time left")
         stats: dict = {}
         findings += await nuclei("http", targets, workdir, hostname, left, family_tags(skip), stats,
-                                 name=f"http-{n}" if n else "http", incomplete=incomplete)
+                                 name=f"http-{n}" if n else "http", incomplete=incomplete, failed=failed)
         runs.append({"targets": len(targets), "skipped": list(skip), **stats})
 
 
@@ -738,9 +834,10 @@ def parse_panels(lines: list[str]) -> list[dict]:
 async def nuclei_panels(targets: list[str], workdir: Path, hostname: str | None, limit_s: float,
                         tech: dict[tuple[str, int], list[dict]] | None = None,
                         signs: dict[tuple[str, int], set[str]] | None = None,
-                        incomplete: list[str] | None = None) -> list[dict]:
+                        incomplete: list[str] | None = None,
+                        failed: dict[str, list[str]] | None = None) -> list[dict]:
     """Находки по панелям; в tech (если передан) - технологии с CPE и версией из тех же ответов, в signs -
-    признаки продуктов для отбора шаблонов nuclei http (parse_signs)."""
+    признаки продуктов для отбора шаблонов nuclei http (parse_signs). failed - как у nuclei()."""
     if not targets:
         return []
     tfile = workdir / "nuclei-panels-targets.txt"
@@ -749,7 +846,7 @@ async def nuclei_panels(targets: list[str], workdir: Path, hostname: str | None,
     tpl, _version = templates()
     await warm(tpl)
     code, err = await run(nuclei_panels_args(tfile, out, hostname, tpl), limit_s, workdir, nuclei_env(tpl))
-    lines = await nuclei_outcome("panels", code, err, out, targets, incomplete)
+    lines = await nuclei_outcome("panels", code, err, out, targets, incomplete, failed, tpl, panel_rule)
     if tech is not None:
         for where, items in parse_tech(lines).items():
             tech.setdefault(where, []).extend(items)
@@ -872,8 +969,9 @@ def parse_expose(lines: list[str]) -> list[dict]:
 
 
 async def nuclei_expose(targets: list[str], workdir: Path, hostname: str | None, limit_s: float,
-                        incomplete: list[str] | None = None) -> list[dict]:
-    """Открытые файлы, документация API, логи и служебные страницы по корню веб-портов."""
+                        incomplete: list[str] | None = None,
+                        failed: dict[str, list[str]] | None = None) -> list[dict]:
+    """Открытые файлы, документация API, логи и служебные страницы по корню веб-портов. failed - как у nuclei()."""
     if not targets:
         return []
     tfile = workdir / "nuclei-expose-targets.txt"
@@ -882,7 +980,7 @@ async def nuclei_expose(targets: list[str], workdir: Path, hostname: str | None,
     tpl, _version = templates()
     await warm(tpl)
     code, err = await run(nuclei_expose_args(tfile, out, hostname, tpl), limit_s, workdir, nuclei_env(tpl))
-    return parse_expose(await nuclei_outcome("expose", code, err, out, targets, incomplete))
+    return parse_expose(await nuclei_outcome("expose", code, err, out, targets, incomplete, failed, tpl, expose_rule))
 
 
 # ---------------------------------------------------------------- технологии с версиями (CVE - в панели)
@@ -1017,7 +1115,8 @@ async def nuclei_tech(targets: list[str], workdir: Path, hostname: str | None, l
             raise TimeoutError(f"nuclei {name}: no time left")
         code, err = await run(nuclei_tech_args(tfile, out, hostname, tpl, wordpress=wordpress), left, workdir,
                               nuclei_env(tpl))
-        lines = await nuclei_outcome(name, code, err, out, targets, incomplete)
+        # находок у прохода нет: упавший шаблон технологии - цель проверена не целиком (failed не передается)
+        lines = await nuclei_outcome(name, code, err, out, targets, incomplete, None, tpl)
         if signs is not None:
             for where, words in parse_signs(lines).items():
                 signs.setdefault(where, set()).update(words)
@@ -1072,7 +1171,7 @@ def write_oast_config(path: Path, oast: dict) -> None:
 
 async def nuclei_dast(targets: list[str], workdir: Path, hostname: str | None, origin: str,
                       limit_s: float, aggression: str = "low", oast: dict | None = None,
-                      incomplete: list[str] | None = None) -> list[dict]:
+                      incomplete: list[str] | None = None, failed: dict[str, list[str]] | None = None) -> list[dict]:
     """Активные проверки по собранным адресам: DAST-шаблоны nuclei (инъекции, XSS, обход путей,
     открытые редиректы). oast - своя служба interactsh (адрес+токен): задана и это активный скан -
     включаются слепые проверки через обратные колбэки, иначе их нет (-ni). Источник находок - dast.
@@ -1095,7 +1194,7 @@ async def nuclei_dast(targets: list[str], workdir: Path, hostname: str | None, o
     finally:
         oast_config_path(out).unlink(missing_ok=True)
     # неполноту считаем по адресу цели (origin): адреса фаззинга - пути одного хоста и порта
-    lines = await nuclei_outcome("dast", code, err, out, [origin] if origin else targets, incomplete)
+    lines = await nuclei_outcome("dast", code, err, out, [origin] if origin else targets, incomplete, failed, tpl)
     found = parse_nuclei(lines, "dast")
     for f in found:  # отпечаток стабилен между сканами: в адресе - имена параметров, не значения-пейлоады
         f["location"] = _stable_location(f["location"])
@@ -1264,6 +1363,22 @@ def parse_ssh_audit(data: dict, location: str) -> tuple[list[dict], str]:
     return out, banner
 
 
+SSH_AUDIT_MAX_OUTPUT = 4 * 1024 * 1024
+
+
+async def _read_capped(proc, cap: int) -> bytes:
+    """stdout процесса до конца, но не больше cap + 1 байт (больше - признак превышения), затем ожидание выхода."""
+    assert proc.stdout is not None
+    chunks: list[bytes] = []
+    size = 0
+    while size <= cap and (chunk := await proc.stdout.read(65536)):
+        chunks.append(chunk)
+        size += len(chunk)
+    if size <= cap:
+        await proc.wait()
+    return b"".join(chunks)
+
+
 async def ssh_audit(ip: str, port: int, workdir: Path, limit_s: float) -> tuple[list[dict], str]:
     out = workdir / f"ssh-{ip.replace(':', '_')}-{port}.json"
     proc = await asyncio.create_subprocess_exec(
@@ -1271,10 +1386,14 @@ async def ssh_audit(ip: str, port: int, workdir: Path, limit_s: float) -> tuple[
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
     )
     try:
-        raw, _ = await asyncio.wait_for(proc.communicate(), limit_s)
+        # вывод - недоверенные данные цели (баннер, списки алгоритмов): читаем не больше предела
+        raw = await asyncio.wait_for(_read_capped(proc, SSH_AUDIT_MAX_OUTPUT), limit_s)
     except (TimeoutError, asyncio.CancelledError):
         await stop(proc)
         raise
+    if len(raw) > SSH_AUDIT_MAX_OUTPUT:
+        await stop(proc)
+        raise ToolError("ssh-audit: output over the limit")
     out.write_bytes(raw[:1_000_000])
     try:
         data = json.loads(raw.decode("utf-8", "replace"))

@@ -6,7 +6,15 @@
 introduced "0" - с самой первой версии.
 """
 
+import re
+
 MAX_VERSIONS = 300
+# версии из бюллетеня - недоверенный текст: NUL или одиночный суррогат срывали запись всей пачки фида (22P05)
+_BAD = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]")
+
+
+def _v(value) -> str:
+    return _BAD.sub("", str(value)[:80])
 # интервалов на запись affected: у обычного бюллетеня их единицы. Раньше брались первые 50 без отметки, и интервал с
 # версией сервера мог не попасть в базу; сверх предела - флаг "t" (обрезано), видно в данных
 MAX_RANGES = 200
@@ -23,16 +31,16 @@ def intervals_from_osv(affected_entry: dict) -> dict | None:
             if not isinstance(ev, dict):
                 continue
             if "introduced" in ev:
-                start = str(ev["introduced"])[:80]
+                start = _v(ev["introduced"])
             elif "fixed" in ev and start is not None:
-                out.append({"i": start, "f": str(ev["fixed"])[:80]})
+                out.append({"i": start, "f": _v(ev["fixed"])})
                 start = None
             elif "last_affected" in ev and start is not None:
-                out.append({"i": start, "l": str(ev["last_affected"])[:80]})
+                out.append({"i": start, "l": _v(ev["last_affected"])})
                 start = None
         if start is not None:
             out.append({"i": start})  # исправления нет
-    versions = [str(v)[:80] for v in (affected_entry.get("versions") or []) if isinstance(v, str)]
+    versions = [_v(v) for v in (affected_entry.get("versions") or []) if isinstance(v, str)]
     if not out and not versions:
         return None
     doc: dict = {"r": out[:MAX_RANGES]}

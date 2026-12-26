@@ -122,6 +122,12 @@ func openRegularWith(p string, opt openOpts) (*os.File, *unix.Stat_t, error) {
 		if !pathWithin(resolved, opt.within) && !readableBy(resolved, &st, opt.user) {
 			return nil, nil, &os.PathError{Op: "open", Path: p, Err: errOutsideOfHome}
 		}
+		// жесткая ссылка (при fs.protected_hardlinks=0) на чужой закрытый файл лежит внутри каталога и
+		// по пути не отличается: чужой файл с несколькими ссылками принимается, только если пользователь
+		// прочел бы его сам
+		if st.Nlink > 1 && st.Uid != opt.user && !readableBy(resolved, &st, opt.user) {
+			return nil, nil, &os.PathError{Op: "open", Path: p, Err: errOutsideOfHome}
+		}
 	}
 	// fstatfs по O_PATH - с Linux 3.12; на старых ядрах (CentOS 7) - EBADF, тогда по открытому файлу ниже.
 	// Открытие файла fuse тоже идет к ее серверу, поэтому сначала, где можно, по O_PATH

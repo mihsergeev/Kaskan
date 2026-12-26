@@ -24,8 +24,8 @@ MAX_ROWS = 15000  # как DEEP_MAX_ROWS сканера
 MAX_BODY = 6 * 1024 * 1024
 MAX_PATH = 500
 
-_SINCE = re.compile(r"^\d{8}$")
-_SAFE = re.compile(r"^/[!-~]*$")
+_SINCE = re.compile(r"^\d{8}\Z", re.ASCII)
+_SAFE = re.compile(r"^/[!-~]*\Z")
 
 
 def _row(raw) -> list | None:

@@ -1,6 +1,6 @@
 [project]
 name = "kaskan-scanner"
-version = "1.1.1"
+version = "1.1.2"
 description = "Kaskan - isolated scanner worker"
 license = "BSD-3-Clause"
 requires-python = ">=3.13"
@@ -8,7 +8,7 @@ dependencies = [
     "httpx>=0.28",
     "dnspython>=2.8",
     "cryptography>=46",
-    "ssh-audit==3.9.0",
+    "ssh-audit==4.0.0",
     # спецификации OpenAPI в YAML (apidocs.py), только безопасный загрузчик; та же версия, что у бэкенда
     "pyyaml>=6.0.4",
 ]

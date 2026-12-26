@@ -182,7 +182,9 @@ async def test_connection_permissions(app, admin):
     # пробел в начале: bash с HISTCONTROL=ignorespace не пишет команду с токеном в историю
     # адрес панели - в одинарных кавычках: в нем бывают [ ] (IPv6), а без кавычек shell раскрыл бы их как маску
     assert created["command"] == (f" d=$(mktemp -d) && curl -fsSL --proto =https '{PANEL}/api/collector/install.sh' "
-                                  f'-o "$d/kaskan-install.sh" && printf \'%s\\n\' {created["token"]} | '
+                                  '-o "$d/kaskan-install.sh" && { head -c2 "$d/kaskan-install.sh" | grep -q \'^#!\' || '
+                                  f'{{ echo {service._sq(service._NOT_SCRIPT)} >&2; false; }}; }} && '
+                                  f'printf \'%s\\n\' {created["token"]} | '
                                   f'sudo sh "$d/kaskan-install.sh" ssh --panel \'{PANEL}\'; '
                                   'rc=$?; rm -rf "$d"; [ "$rc" -eq 0 ]')
     await elevate(admin)  # управление пользователями по-прежнему с подтверждением пароля

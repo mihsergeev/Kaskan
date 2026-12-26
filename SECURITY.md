@@ -63,7 +63,9 @@ vulnerability" on the repository's Security tab) rather than opening a public is
 - **The scanner is isolated.** It runs in its own container without database
   credentials or access to the database network, and reaches the backend only over
   an internal network with a token. The internal API is not routed through the
-  public nginx. The backend reaches out only to verify asset ownership (DNS and
+  public nginx, and the backend accepts it only from the scanner's address
+  (`KASKAN_SCANNER_IPS`, the `scanner` service by default): the frontend, feeds,
+  matcher and notifier are refused even with the token. The backend reaches out only to verify asset ownership (DNS and
   `/.well-known/kaskan-verify.txt` on public addresses).
 - **Scanning is non-destructive by design.** Own checks only read (Redis PING,
   Memcached stats, GET requests). Nuclei runs with intrusive, DoS, fuzzing,
@@ -83,11 +85,12 @@ vulnerability" on the repository's Security tab) rather than opening a public is
   paths, `..` or links outside), and upstream files that look truncated are rejected
   instead of wiping data.
 - **Least privilege in containers.** Every long-running service runs as a non-root user with
-  all capabilities dropped and `no-new-privileges`; all but PostgreSQL also with
-  a read-only root filesystem and memory and process limits. PostgreSQL starts
-  directly as `postgres` (uid 70, no `gosu` in the image) on an internal network;
+  all capabilities dropped, `no-new-privileges`, a read-only root filesystem and
+  memory and process limits (`ops/check-consistency.py` checks `compose.yml` for
+  this). PostgreSQL starts directly as `postgres` (uid 70, no `gosu` in the image)
+  on an internal network and writes only to its data volume and the socket tmpfs;
   the one-shot `db-init` step only hands the data directory to that user with
-  `CAP_CHOWN` and no network.
+  `CAP_CHOWN`, a read-only root and no network.
 - **Client addresses come from your proxies only.** uvicorn does not trust
   `X-Forwarded-For`; the panel takes the client address from the header by the number
   of its own proxies (`KASKAN_TRUSTED_PROXY_HOPS`), so a client cannot pick a new
@@ -144,8 +147,13 @@ checks the signed manifest and the SHA-256 of the binary before running it.
   curl -fsSL --proto =https -O https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/kaskan-install.sh \
        -O https://github.com/mihsergeev/Kaskan/releases/download/vX.Y.Z/SHA256SUMS
   grep ' kaskan-install.sh$' SHA256SUMS > kaskan-install.sh.sha256 && sha256sum -c kaskan-install.sh.sha256
-  printf '%s\n' TOKEN | sudo sh kaskan-install.sh agent --panel https://PANEL
+  stty -echo; printf 'Kaskan token: '; read -r t; stty echo; echo    # paste the token, it is not shown
+  printf '%s\n' "$t" | sudo sh kaskan-install.sh agent --panel https://PANEL; unset t
   ```
+
+  The token is read without echo, so it stays out of the screen and the shell history. The dialog also
+  has the command with the token inside on one line, for scripts: it starts with a space, so bash with
+  `HISTCONTROL=ignorespace` or `ignoreboth` (the default on Debian and Ubuntu) does not save it either.
 
   Check that the links point to this repository and that the sum matches the
   release notes. To check `SHA256SUMS` itself against a key below:

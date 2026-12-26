@@ -312,7 +312,9 @@ def mark_sbom_queued(doc: dict | None) -> dict | None:
 
 class SBOMStatsIn(_M):
     format: S(32) = ""
-    components: int = 0
+    # пишется в колонки integer (host_snapshots.sbom_components, image_sboms.components): больше 2^31 - отказ
+    # отчета с причиной, а не DataError базы и ответ 404
+    components: int = Field(default=0, ge=0, le=2**31 - 1)
     by_type: dict[S(32), int] = Field(default_factory=dict, max_length=64)
     duration_ms: int = 0
     error: S(300) = ""
@@ -745,7 +747,11 @@ def decode(raw: bytes | bytearray) -> str:
 # Предел вложенности JSON агента: без него границу задает стек интерпретатора (RecursionError на одной
 # машине, успешный разбор 100 000 уровней на другой). Отчеты агента вложены на единицы уровней.
 JSON_MAX_DEPTH = 200
-_JSON_STR = re.compile(r'"(?:[^"\\]|\\.)*"')
+# Строка JSON - захватом без возврата (possessive), и незакрытая строка тоже совпадает до конца текста.
+# Прежний r'"(?:[^"\\]|\\.)*"' на незакрытой строке из \" доходил до конца и не совпадал, а sub начинал
+# заново с каждой следующей кавычки: квадратичное время под GIL (2 МБ текста - часы, весь бэкенд стоял).
+# Незакрытую строку json.loads все равно отвергнет.
+_JSON_STR = re.compile(r'"(?:[^"\\]++|\\.?)*+(?:"|\Z)', re.S)
 _JSON_BRACKET = re.compile(r"[\[{\]}]")
 
 
@@ -776,6 +782,42 @@ def load_json(text: str | bytes | bytearray) -> Any:
         raise ReportError("bad_json") from None
 
 
+# Компонентов в одном SBOM (сервера, образа, из CI) вместе с вложенными. Предел числа строк host_packages
+# (MAX_SBOM_PACKAGES) SBOM не ограничивал: Grype получает его целиком, память растет ~31 КБ на компонент
+# (app/match/engines.py), и SBOM из сотен тысяч мелких компонентов (64 МБ gzip) ронял matcher по памяти -
+# а после перезапуска он брал тот же объект снова, и сопоставление стояло у всех. У настоящих серверов и
+# образов - единицы тысяч компонентов.
+MAX_SBOM_COMPONENTS = 50_000
+SBOM_TOO_BIG = "too_many_components"
+
+
+def count_components(comps: Any, limit: int = MAX_SBOM_COMPONENTS) -> int:
+    """Компоненты CycloneDX вместе с вложенными (components у компонента); счет останавливается на limit + 1.
+    Без рекурсии: вложенность ограничивает JSON_MAX_DEPTH, но обход не должен зависеть от стека."""
+    n = 0
+    stack = [comps]
+    while stack:
+        items = stack.pop()
+        for c in items if isinstance(items, list) else []:
+            if isinstance(c, dict):
+                n += 1
+                if n > limit:
+                    return n
+                if isinstance(c.get("components"), list):
+                    stack.append(c["components"])
+    return n
+
+
+def _sbom_too_big(sbom: dict) -> bool:
+    return count_components(sbom.get("components")) > MAX_SBOM_COMPONENTS
+
+
+def _note_sbom_error(holder: dict, key: str) -> None:
+    """SBOM отброшен: причина - в статистике сбора (видна в карточке), как у сбоя SBOM на стороне агента."""
+    st = holder.get(key)
+    holder[key] = {**(st if isinstance(st, dict) else {}), "error": SBOM_TOO_BIG, "queued": False}
+
+
 def parse(body: bytes | bytearray) -> tuple[ReportIn, dict | None, dict[str, dict]]:
     text = decode(decompress(body))
     doc = load_json(text)
@@ -783,6 +825,9 @@ def parse(body: bytes | bytearray) -> tuple[ReportIn, dict | None, dict[str, dic
     if not isinstance(doc, dict):
         raise ReportError("bad_json")
     sbom = doc.pop("sbom", None)
+    if isinstance(sbom, dict) and _sbom_too_big(sbom):
+        sbom = None
+        _note_sbom_error(doc, "sbom_stats")
     # SBOM образов хранятся отдельно от отчета, по id образа
     image_sboms: dict[str, dict] = {}
     docker = doc.get("docker")
@@ -792,7 +837,10 @@ def parse(body: bytes | bytearray) -> tuple[ReportIn, dict | None, dict[str, dic
                 isb = img.pop("sbom", None)
                 valid = isinstance(isb, dict) and isb.get("bomFormat") == "CycloneDX"
                 if valid and isinstance(img.get("image_id"), str):
-                    image_sboms[img["image_id"][:80]] = isb
+                    if _sbom_too_big(isb):
+                        _note_sbom_error(img, "stats")
+                    else:
+                        image_sboms[img["image_id"][:80]] = isb
     try:
         report = ReportIn.model_validate(doc)
     except ValidationError as exc:

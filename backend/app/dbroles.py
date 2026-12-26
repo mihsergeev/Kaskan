@@ -84,8 +84,11 @@ TABLES: dict[str, dict[str, tuple[str, ...]]] = {
     # берет задачу (SELECT ... FOR UPDATE требует UPDATE хотя бы на столбец), пишет ее состояние и итог,
     # метку базы, кэш Grype и счетчик попыток (app/match/services.py, ретро-сопоставление и повтор
     # зависших); остальные столбцы задачи ему менять нельзя. Вставить он может только завершенную задачу
-    # сбора (INSERT_CHECKS): не скан в очередь
-    "jobs": {"matcher": (SEL, INS, "UPDATE (svc_match, result, svc_inputs, svc_cache, svc_at, svc_attempts)")},
+    # сбора (INSERT_CHECKS): не скан в очередь. facts - производное от result (слушатель Job в app/models.py
+    # пересчитывает его при записи result): после смены job_facts.summarize UPDATE старой задачи включал бы
+    # facts, и без права на столбец matcher падал на каждой такой задаче
+    "jobs": {"matcher": (SEL, INS,
+                         "UPDATE (svc_match, result, facts, svc_inputs, svc_cache, svc_at, svc_attempts)")},
     # счетчик изменений для кэша сводок: пишет триггер (SECURITY DEFINER), читает бэкенд
     "data_versions": {},
     # строки - по ROW_FILTERS
@@ -115,9 +118,13 @@ TABLES: dict[str, dict[str, tuple[str, ...]]] = {
     "host_match": {"matcher": (SEL, INS, UPD)},
     "image_sboms": {"matcher": (SEL,)},
     "ci_checks": {"matcher": (SEL, UPD, DEL)},
-    # события: matcher пишет о находках, notifier - радар, горячее, поверхность, и чистит старые
-    "alerts": {"matcher": (SEL, INS), "notifier": (SEL, INS, DEL)},
-    "notify_channels": {"notifier": (SEL, UPD)},
+    # события: matcher пишет о находках, notifier - радар, горячее, поверхность. Старые события чистит
+    # бэкенд (app/retention.py), notifier их не удаляет
+    "alerts": {"matcher": (SEL, INS), "notifier": (SEL, INS)},
+    # notifier пишет только состояние доставки: адрес, секреты (config), включение и фильтры канала задает
+    # админ в бэкенде, и взломанный notifier не должен их переписать
+    "notify_channels": {"notifier": (SEL, "UPDATE (last_alert_id, digest_alert_id, sent_ids, fail_count, next_try_at, "
+                                          "last_digest_at, last_ok_at, last_error, pending_action, discovered)")},
     "notify_deliveries": {"notifier": (SEL, INS, DEL)},
     "watch_terms": {"notifier": (SEL,)},
     # имена из журналов сертификатов и маршрутов кластера и куда они резолвятся (app/surface.py); остальное в

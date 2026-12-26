@@ -30,10 +30,15 @@
   источники: порт без ответа HTTP) или только одним источником, а внутри него - отдельными правилами
   (unchecked_by: шаблоны nuclei network, которые на порту упали по сети). Так неполный проход одного
   инструмента не держит открытыми находки других источников на том же месте (parse_unchecked).
+- Находки на порту, которого этот скан не проверял, тоже не закрываются (port_scope): глубокий скан нашел службу на
+  порту 31337, следующий стандартный проверяет ~1200 портов - раньше ее находки закрывались как исправленные и
+  открывались снова на следующем глубоком; так же порты, до которых скан портов не дошел по времени.
 """
 
 import hashlib
+import ipaddress
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Literal
@@ -42,7 +47,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import alerts, vendor_fix
+from app import alerts, exposure, vendor_fix
 from app.models import Finding, FindingEvent, Job
 from app.sessions import utcnow
 
@@ -260,10 +265,69 @@ def _held_by(unchecked_by: tuple[UncheckedBy, ...] | list[UncheckedBy]) -> Calla
     return held
 
 
+# место находки с портом: «192.0.2.1:443», «[2001:db8::1]:443», «site.example:443», «https://192.0.2.1:8443/.env»
+_LOC_URL = re.compile(r"^(?P<scheme>[a-z][a-z0-9+.-]{0,15})://(?P<host>\[[0-9a-f:.]{2,45}\]|[^/:?#\[\]\s]{1,253})"
+                      r"(?::(?P<port>\d{1,5}))?(?:[/?#]|$)", re.I)
+_LOC_PORT = re.compile(r"^(?P<host>\[[0-9a-f:.]{2,45}\]|[^/:?#\[\]\s]{1,253}):(?P<port>\d{1,5})(?:[/?#]|$)", re.I)
+_DEFAULT_PORT = {"http": 80, "https": 443}
+
+
+def _norm_host(host: str) -> str:
+    host = host.strip("[]").lower().rstrip(".")
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return host
+
+
+def location_port(location: str) -> tuple[str, int] | None:
+    """(хост, порт) места находки или None, если порта в месте нет (зона DNS, имя домена)."""
+    if m := _LOC_URL.match(location):
+        port = int(m.group("port")) if m.group("port") else _DEFAULT_PORT.get(m.group("scheme").lower())
+    elif m := _LOC_PORT.match(location):
+        port = int(m.group("port"))
+    else:
+        return None
+    return (_norm_host(m.group("host")), port) if port and 0 < port < 65536 else None
+
+
+def port_scope(result: dict, ips: list[str], names: list[str]) -> Callable[[str], bool] | None:
+    """Проверка «порт места не сканировался этим прогоном» для findings.ingest(unscanned=...). Только для мест на
+    адресах задачи (ips) и именах объекта (names): находки на чужих хостах (политика MTA-STS, бакет) к скану портов
+    не относятся. Порты - result["scanned_ports"] (общие для всех адресов), по адресу - result["scanned_by_ip"],
+    если адреса проверены по-разному (глубокий скан: все порты только на первых адресах); для места на имени - порт,
+    проверенный хоть на одном адресе. None - скана портов в итоге нет."""
+    common = exposure.port_set(result.get("scanned_ports"))
+    if common is None:
+        return None
+    by_ip: dict[str, set[int]] = {}
+    raw = result.get("scanned_by_ip")
+    if isinstance(raw, dict):
+        for ip, ports in list(raw.items())[:256]:
+            got = exposure.port_set(ports)
+            if isinstance(ip, str) and got is not None:
+                by_ip[_norm_host(ip)] = got
+    union = common.union(*by_ip.values())
+    own_ips = {_norm_host(str(ip)) for ip in ips}
+    own_names = {_norm_host(n) for n in names if n}
+
+    def unscanned(location: str) -> bool:
+        hit = location_port(location)
+        if hit is None:
+            return False
+        host, port = hit
+        if host in own_ips:
+            return port not in by_ip.get(host, common)
+        return host in own_names and port not in union
+
+    return unscanned
+
+
 async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str], *,
                  sources: list[str] | None = None, limit: int = MAX_PER_JOB,
                  seen_every: timedelta | None = None, unchecked: tuple[str, ...] = (),
                  unchecked_by: tuple[UncheckedBy, ...] = (),
+                 unscanned: Callable[[str], bool] | None = None,
                  over_limit: frozenset[str] = frozenset(),
                  moved: Callable[[str], str | None] | None = None,
                  gone_note: Callable[[Finding], str | None] | None = None) -> dict:
@@ -276,6 +340,7 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
     их открытые находки не закрываются (образ, SBOM которого еще в очереди или не собрался).
     unchecked_by - то же для одного источника и, если правила заданы, только для этих правил (parse_unchecked):
     шаблон nuclei network упал на порту - не закрываются только его находки там, а не находки всех источников.
+    unscanned - место на порту, которого прогон не сканировал (port_scope): его находки не закрываются.
 
     over_limit - отпечатки находок, которые прогон нашел, но не записал (сверх предела matcher):
     они не закрываются, остальные закрываются как обычно.
@@ -339,7 +404,8 @@ async def ingest(db: AsyncSession, job: Job, raw_items: list, coverage: list[str
     held_by = _held_by(unchecked_by)
 
     def held(r) -> bool:
-        return r.location.startswith(unchecked) or held_by(r.source, r.rule_id, r.location)
+        return (r.location.startswith(unchecked) or held_by(r.source, r.rule_id, r.location)
+                or (unscanned is not None and unscanned(r.location)))
     # решения «исправлено поставщиком»: копии компонента сейчас против копий на момент решения
     decided = {fp: r for fp, r in light.items() if r.decision is not None and r.status == NOT_AFFECTED}
     revoke: dict[str, str] = {}

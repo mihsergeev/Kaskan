@@ -14,6 +14,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app import cdn_place, site_links
+from app import findings as findings_mod
 from app.findings import fingerprint
 from app.match import services
 from app.match.osv_engine import Match
@@ -54,11 +55,11 @@ def _svc(version: str, cdn: str = "") -> dict:
 
 
 async def _scan(app, factory, asset_id: int, hosts: list[dict], findings: list[dict] | None = None,
-                coverage: tuple[str, ...] = ("ports", "service", "http", "testssl")) -> int:
+                coverage: tuple[str, ...] = ("ports", "service", "http", "testssl"), extra: dict | None = None) -> int:
     """Внешний скан, который сканер взял и сдал (задача прямо в базе: DNS сайта в тесте не резолвится)."""
     async with factory() as db:
         job = Job(asset_id=asset_id, kind="external", profile="standard", status="running", runner="s1",
-                  started_at=utcnow(), heartbeat_at=utcnow())
+                  started_at=utcnow(), heartbeat_at=utcnow(), targets={"ips": [h["ip"] for h in hosts]})
         db.add(job)
         await db.commit()
         job_id = job.id
@@ -66,7 +67,7 @@ async def _scan(app, factory, asset_id: int, hosts: list[dict], findings: list[d
         r = await s.post(f"/internal/jobs/{job_id}/finish", json={
             "runner": "s1", "status": "succeeded",
             "result": {"profile": "standard", "findings": findings or [], "coverage": list(coverage),
-                       "scanned_ports": [[1, 1024]], "summary": {}, "hosts": hosts}})
+                       "scanned_ports": [[1, 1024]], "summary": {}, "hosts": hosts, **(extra or {})}})
         assert r.json() == {"accepted": True}
     return job_id
 
@@ -351,6 +352,105 @@ async def test_cdn_address_change_does_not_close_tls_findings(app, admin, factor
                 [_tls("192.0.2.95")])
     async with factory() as db:
         assert (await db.scalar(select(Finding.location).where(Finding.asset_id == srv["id"]))) == "192.0.2.95:443"
+
+
+def _nuclei(ip: str, path: str = "/.env", rule: str = "nuclei.generic-env") -> dict:
+    return {"source": "nuclei", "rule_id": rule, "title": "Exposed .env", "severity": "high",
+            "location": f"https://{ip}:443{path}", "evidence": "APP_KEY"}
+
+
+def test_cdn_place_urls_and_unchecked():
+    ports = {("198.51.100.3", 443), ("2001:db8::5", 8443)}
+    host = "site.example.invalid"
+    items = [_nuclei("198.51.100.3"), {**_nuclei("x"), "location": "https://[2001:db8::5]:8443/a?q"},
+             {**_nuclei("x"), "location": "http://198.51.100.3:80/x"}, {**_nuclei("x"), "location": "https://198.51.100.3"}]
+    assert cdn_place.relocate(items, ports, host) == 3
+    assert [i["location"] for i in items] == [f"https://{host}:443/.env", f"https://{host}:8443/a?q",
+                                              "http://198.51.100.3:80/x", f"https://{host}:443"]
+    moved = cdn_place.mover(ports, host)
+    assert moved("https://198.51.100.1:443/.env") == f"https://{host}:443/.env"
+    assert moved("https://198.51.100.1:4430/.env") is None and moved(f"https://{host}:443/.env") is None
+    held = (("nuclei", "https://198.51.100.3:443", ("nuclei.git-config",)),)
+    every, by = cdn_place.unchecked_places(("198.51.100.3:443", "http://198.51.100.9:"), held, ports, host)
+    assert every == ("198.51.100.3:443", "http://198.51.100.9:", f"{host}:443")
+    assert by == (("nuclei", "https://198.51.100.3:443", ("nuclei.git-config",)),
+                  ("nuclei", f"https://{host}:443", ("nuclei.git-config",)))
+    assert cdn_place.unchecked_places(("a",), (), set(), host) == (("a",), ())
+
+
+async def test_cdn_address_change_does_not_close_nuclei_findings(app, admin, factory):
+    """Находки nuclei у сайта за CDN лежали на адресе цели (https://<anycast>:443/.env) и закрывались как исправленные
+    при каждой смене адреса. Теперь место - имя сайта; старая строка переезжает. Шаблон, упавший на новом адресе CDN,
+    держит свою находку и на имени сайта."""
+    a = await make_asset(admin, "site", "https://admin.example.invalid", "behind-cf-nuclei")
+    name = "https://admin.example.invalid:443"
+    async with factory() as db:
+        old = _nuclei("198.51.100.1")
+        db.add(Finding(asset_id=a["id"], fingerprint=fingerprint("nuclei", old["rule_id"], old["location"]),
+                       source="nuclei", rule_id=old["rule_id"], title=old["title"], severity="high",
+                       location=old["location"], status="open"))
+        await db.commit()
+
+    def hosts(*ips):
+        return [{"ip": ip, "open_ports": [{"port": 443, "scheme": "https", "cdn": "cloudflare"}]} for ip in ips]
+
+    git = _nuclei("198.51.100.3", "/.git/config", "nuclei.git-config:config")
+    await _scan(app, factory, a["id"], hosts("198.51.100.3"), [_nuclei("198.51.100.3"), git],
+                coverage=("ports", "service", "http", "nuclei"))
+    async with factory() as db:
+        rows = (await db.scalars(select(Finding).where(Finding.asset_id == a["id"]).order_by(Finding.id))).all()
+        assert [(f.location, f.status) for f in rows] == [(f"{name}/.env", "open"), (f"{name}/.git/config", "open")]
+    # другой адрес набора, git-config упал там по сети: его находка на имени не закрывается, .env - та же строка
+    await _scan(app, factory, a["id"], hosts("198.51.100.4"), [_nuclei("198.51.100.4")],
+                coverage=("ports", "service", "http", "nuclei"),
+                extra={"unchecked_by": {"all": [], "sources": [
+                    {"source": "nuclei", "place": "https://198.51.100.4:443", "rules": ["nuclei.git-config"]}]}})
+    async with factory() as db:
+        rows = (await db.scalars(select(Finding).where(Finding.asset_id == a["id"]).order_by(Finding.id))).all()
+        assert [(f.location, f.status) for f in rows] == [(f"{name}/.env", "open"), (f"{name}/.git/config", "open")]
+    # следующий скан без сбоя и без находки - закрывается как обычно
+    await _scan(app, factory, a["id"], hosts("198.51.100.5"), [_nuclei("198.51.100.5")],
+                coverage=("ports", "service", "http", "nuclei"))
+    async with factory() as db:
+        status = await db.scalar(select(Finding.status).where(Finding.location == f"{name}/.git/config"))
+        assert status == "fixed"
+
+
+def test_location_port_and_port_scope():
+    assert findings_mod.location_port("192.0.2.9:6379") == ("192.0.2.9", 6379)
+    assert findings_mod.location_port("[2001:DB8::1]:443") == ("2001:db8::1", 443)
+    assert findings_mod.location_port("https://Site.example.invalid/.env") == ("site.example.invalid", 443)
+    assert findings_mod.location_port("http://192.0.2.9:8080/x?q") == ("192.0.2.9", 8080)
+    assert findings_mod.location_port("example.invalid") is None and findings_mod.location_port("_dmarc.x") is None
+    result = {"scanned_ports": [[1, 1024], 8080], "scanned_by_ip": {"192.0.2.9": [[1, 65535]], "bad": "x"}}
+    unscanned = findings_mod.port_scope(result, ["192.0.2.9", "192.0.2.10"], ["site.example.invalid"])
+    assert not unscanned("192.0.2.9:31337")  # этот адрес проверен целиком
+    assert unscanned("192.0.2.10:31337") and not unscanned("192.0.2.10:8080")
+    assert not unscanned("https://site.example.invalid:31337/")  # имя - порт проверен хоть на одном адресе
+    assert not unscanned("https://mta-sts.example.invalid:8443/x")  # чужой хост к скану портов не относится
+    assert not unscanned("example.invalid")
+    assert findings_mod.port_scope({"profile": "passive"}, [], []) is None
+
+
+async def test_standard_scan_after_deep_keeps_high_port_findings(app, admin, factory):
+    """Глубокий скан нашел службу на порту 31337, следующий стандартный этот порт не проверял: ее находки не
+    закрываются как исправленные (раньше закрывались и открывались снова на следующем глубоком)."""
+    a = await make_asset(admin, "host", "192.0.2.96", "deep-then-standard")
+    svc = {"source": "service", "rule_id": "service.redis_noauth", "title": "Redis without password",
+           "severity": "high", "location": "192.0.2.96:31337"}
+    async with factory() as db:
+        db.add(Finding(asset_id=a["id"], fingerprint=fingerprint("service", svc["rule_id"], svc["location"]),
+                       source="service", rule_id=svc["rule_id"], title=svc["title"], severity="high",
+                       location=svc["location"], status="open"))
+        await db.commit()
+    await _scan(app, factory, a["id"], [{"ip": "192.0.2.96", "open_ports": []}], [])
+    async with factory() as db:
+        assert await db.scalar(select(Finding.status).where(Finding.asset_id == a["id"])) == "open"
+    # порт проверен (глубокий скан) и службы нет - закрывается
+    await _scan(app, factory, a["id"], [{"ip": "192.0.2.96", "open_ports": []}], [],
+                extra={"scanned_ports": [[1, 65535]]})
+    async with factory() as db:
+        assert await db.scalar(select(Finding.status).where(Finding.asset_id == a["id"])) == "fixed"
 
 
 async def test_cdn_site_service_findings_follow_name(app, admin, factory, monkeypatch):

@@ -160,7 +160,7 @@ func writeSync(path string, data []byte, perm os.FileMode) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = renameDurable(tmp, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -251,10 +251,13 @@ func waitServiceStable(ctx context.Context, d, step time.Duration, query func() 
 		}
 	}
 	if !seen {
-		return fmt.Errorf("the new build did not reach the panel in %s", d)
+		return fmt.Errorf("%w in %s", errNotPolled, d)
 	}
 	return nil
 }
+
+// errNotPolled - служба с новой сборкой работает, но за время наблюдения ни разу не опросила панель
+var errNotPolled = errors.New("the new build did not reach the panel")
 
 // ---------------------------------------------------------------- обновление
 
@@ -454,7 +457,7 @@ func (u *updater) download(ctx context.Context, art releaseArtifact, dst string)
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(tmp, dst); err != nil {
+	if err = renameDurable(tmp, dst); err != nil {
 		return err
 	}
 	return syncDir(filepath.Dir(dst))
@@ -600,7 +603,18 @@ func (u *updater) run(ctx context.Context, manual bool) (string, error) {
 			err = u.svc.WaitHealthy(ctx, u.health)
 		}
 		if err != nil {
-			return "", u.rollback(&st, err)
+			reject := true
+			if errors.Is(err, errNotPolled) {
+				// служба стабильна, но опроса нет: виновата сборка, только если панель отвечает. Панель
+				// перезапускалась или мигнула сеть - откат без отбраковки: по таймеру сборка поставится снова
+				// (раньше она больше не ставилась вовсе до следующей сборки или запуска руками)
+				if _, perr := u.get(ctx, "/api/collector/"+mname, maxManifest); perr != nil {
+					reject = false
+					err = fmt.Errorf("%w; the panel does not answer this check either (%v): the build is tried again "+
+						"at the next check", err, perr)
+				}
+			}
+			return "", u.rollback(&st, err, reject)
 		}
 	}
 	st.Status, st.Error, st.At, st.Checked = "ok", "", u.stamp(), u.stamp()
@@ -637,8 +651,9 @@ func (u *updater) learnRelease(ctx context.Context, sname string, data []byte, m
 	}
 }
 
-// rollback - новая версия не поднялась: прежний бинарник на место, служба на нем
-func (u *updater) rollback(st *updateState, cause error) error {
+// rollback - новая версия не поднялась: прежний бинарник на место, служба на нем. reject - сборка виновата сама:
+// по таймеру она больше не ставится (Rejected)
+func (u *updater) rollback(st *updateState, cause error, reject bool) error {
 	problems := u.restore(st)
 	if u.svc != nil && u.svc.Present() {
 		if err := u.svc.Restart(); err != nil {
@@ -649,7 +664,10 @@ func (u *updater) rollback(st *updateState, cause error) error {
 	if len(problems) > 0 {
 		msg += "; " + strings.Join(problems, "; ")
 	}
-	st.Status, st.At, st.Rejected = "rolled_back", u.stamp(), buildID(st.Version, st.Build)
+	st.Status, st.At = "rolled_back", u.stamp()
+	if reject {
+		st.Rejected = buildID(st.Version, st.Build)
+	}
 	st.Error = clip(msg, maxUpdateError)
 	if err := u.save(*st); err != nil {
 		u.logf("update state: %v", err)
@@ -666,13 +684,13 @@ func (u *updater) recover(ctx context.Context, st updateState) updateState {
 		st.Status, st.Error = "failed", clip(fmt.Sprintf("update to %s was interrupted, still on %s", st.Version, inst), maxUpdateError)
 	case u.svc != nil && u.svc.Active():
 		if err := u.svc.WaitHealthy(ctx, u.health); err != nil {
-			_ = u.rollback(&st, err)
+			_ = u.rollback(&st, err, true)
 			return st
 		}
 		st.Status, st.Error = "ok", ""
 	case u.svc != nil && u.svc.Present():
 		// служба есть, но не работает: новую версию не проверить - возвращаем прежнюю
-		_ = u.rollback(&st, errors.New("service is not running"))
+		_ = u.rollback(&st, errors.New("service is not running"), true)
 		return st
 	default:
 		st.Status, st.Error = "ok", ""

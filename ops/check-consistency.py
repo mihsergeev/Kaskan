@@ -39,7 +39,8 @@ def main() -> int:
         print("версии расходятся", file=sys.stderr)
         return 1
     print(f"ok: {distinct.pop()}")
-    return check_guides() | check_trivy() | check_templates() | check_signing_keys() | check_k8s_parity()
+    return (check_guides() | check_trivy() | check_templates() | check_signing_keys() | check_k8s_parity()
+            | check_base_images() | check_compose())
 
 
 def check_signing_keys() -> int:
@@ -93,6 +94,124 @@ def check_trivy() -> int:
         print("Trivy закреплен по-разному в Dockerfile", file=sys.stderr)
         return 1
     print(f"ok: Trivy {next(iter(pins.values()))[0]} одинаково закреплен в {len(TRIVY_FILES)} Dockerfile")
+    return 0
+
+
+# Где закрепляют базовые и вспомогательные образы: Dockerfile, compose, CI и команды из README.
+IMAGE_GLOBS = ("**/Dockerfile", "compose*.yml", ".github/workflows/*.yml", "ops/*.sh", "README*.md")
+IMAGE_SKIP = ("node_modules", "tests", "testdata")
+# имя[:тег]@sha256:дайджест; имя - как в docker: реестр/путь, строчные буквы
+PINNED = re.compile(r"(?<![\w./:@-])([a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*(?::[A-Za-z0-9._-]{1,128})?)"
+                    r"@sha256:([0-9a-f]{64})\b")
+FROM_LINE = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I | re.M)
+ARG_LINE = re.compile(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(\S+)", re.M)
+
+
+def image_files(root: Path = ROOT) -> list[Path]:
+    seen: dict[Path, None] = {}
+    for pattern in IMAGE_GLOBS:
+        for p in sorted(root.glob(pattern)):
+            if p.is_file() and not any(part in IMAGE_SKIP for part in p.relative_to(root).parts):
+                seen[p] = None
+    return list(seen)
+
+
+def base_image_problems(files: dict[str, str]) -> tuple[list[str], int]:
+    """Один и тот же образ (имя:тег) везде с одним дайджестом, один дайджест - под одним тегом, каждый
+    FROM в Dockerfile - по дайджесту (прямо, через ARG со значением по дайджесту или от своей стадии).
+    Дайджест, обновленный в одном Dockerfile и забытый в другом, иначе молча собирает разные базы, а
+    тег, поднятый без нового дайджеста, подписывает старую сборку новой версией."""
+    by_ref: dict[str, dict[str, set[str]]] = {}
+    by_digest: dict[str, dict[str, set[str]]] = {}
+    for rel, text in files.items():
+        for m in PINNED.finditer(text):
+            ref, digest = m.group(1), m.group(2)
+            if "example" in ref:  # образы-примеры в справке (registry.example.invalid/...)
+                continue
+            by_ref.setdefault(ref, {}).setdefault(digest, set()).add(rel)
+            by_digest.setdefault(digest, {}).setdefault(ref, set()).add(rel)
+    problems = []
+    for ref, digests in sorted(by_ref.items()):
+        if len(digests) > 1:
+            where = "; ".join(f"{d[:12]} в {', '.join(sorted(r))}" for d, r in sorted(digests.items()))
+            problems.append(f"{ref}: разные дайджесты ({where})")
+    for digest, refs in sorted(by_digest.items()):
+        if len(refs) > 1:
+            where = "; ".join(f"{ref} в {', '.join(sorted(r))}" for ref, r in sorted(refs.items()))
+            problems.append(f"sha256:{digest[:12]} под разными тегами ({where})")
+    for rel, text in files.items():
+        if not rel.endswith("Dockerfile"):
+            continue
+        args = dict(ARG_LINE.findall(text))
+        stages: set[str] = set()
+        for m in FROM_LINE.finditer(text):
+            src, alias = m.group(1), m.group(2)
+            arg = re.fullmatch(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", src)
+            value = args.get(arg.group(1), "") if arg else src
+            if src.lower() not in stages and not PINNED.fullmatch(value):
+                problems.append(f"{rel}: FROM {src} без дайджеста")
+            if alias:
+                stages.add(alias.lower())
+    return problems, len(by_ref)
+
+
+def check_base_images() -> int:
+    files = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in image_files()}
+    problems, count = base_image_problems(files)
+    for p in problems:
+        print(p, file=sys.stderr)
+    if problems:
+        print("образы закреплены по-разному: обновляйте дайджест во всех местах сразу", file=sys.stderr)
+        return 1
+    print(f"ok: {count} образов закреплены по дайджесту одинаково во всех местах")
+    return 0
+
+
+def compose_services(text: str) -> dict[str, str]:
+    """Блоки служб compose-файла (ключи с отступом в два пробела под services:) без комментариев."""
+    body = re.search(r"^services:\n(.*?)(?=^\S|\Z)", text, re.M | re.S)
+    out: dict[str, str] = {}
+    name = ""
+    for line in (body.group(1) if body else "").splitlines():
+        if m := re.match(r"^  ([A-Za-z0-9_.-]+):\s*$", line):
+            name = m.group(1)
+            out[name] = ""
+        elif name and not line.lstrip().startswith("#"):
+            out[name] += line + "\n"
+    return out
+
+
+def compose_problems(text: str) -> list[str]:
+    """У каждой службы compose.yml корень только на чтение, все capabilities сброшены и no-new-privileges;
+    у постоянных (не разовых) служб еще проверка живости и пределы памяти и процессов. Новая служба без
+    этих строк иначе запустилась бы с правами по умолчанию, и заметили бы это только по ревью."""
+    problems = []
+    services = compose_services(text)
+    if not services:
+        return ["compose.yml: нет служб"]
+    for name, block in services.items():
+        need = {
+            "read_only: true": r"^\s+read_only: true\s*$",
+            "cap_drop: [ALL]": r"^\s+cap_drop:\s*\n\s+- ALL\s*$",
+            "no-new-privileges": r"^\s+- no-new-privileges:true\s*$",
+        }
+        if not re.search(r'^\s+restart: "no"\s*$', block, re.M):
+            need |= {"healthcheck": r"^\s+healthcheck:", "mem_limit": r"^\s+mem_limit:", "pids_limit": r"^\s+pids_limit:"}
+        missing = [k for k, rx in need.items() if not re.search(rx, block, re.M)]
+        if missing:
+            problems.append(f"compose.yml: у службы {name} нет {', '.join(missing)}")
+        if re.search(r"^\s+(privileged: true|cap_add:)", block, re.M) and name != "db-init":
+            problems.append(f"compose.yml: служба {name} добавляет права (privileged или cap_add)")
+    return problems
+
+
+def check_compose() -> int:
+    problems = compose_problems(read("compose.yml"))
+    for p in problems:
+        print(p, file=sys.stderr)
+    if problems:
+        return 1
+    print(f"ok: службы compose.yml без лишних прав ({len(compose_services(read('compose.yml')))})")
     return 0
 
 

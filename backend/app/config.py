@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # frontend/package.json и package-lock.json, KASKAN_VERSION в .env.example и в CHANGELOG.md,
 # ops/check-consistency.py сверяет все места в CI. Исправления между выпусками - пересборки
 # той же версии: их отличает номер сборки (/api/health, поле build).
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 
 
 class Settings(BaseSettings):
@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # Токен внутреннего API сканера (не короче 32 символов). Пустой - сканер
     # не может забирать задачи, очередь просто копится.
     scanner_token: str = ""
+    # С каких адресов принимать внутренний API сканера (/internal): имена и адреса (подсети) через запятую,
+    # плюс loopback. По умолчанию сервис scanner compose; any - любой адрес (тогда защищает только токен).
+    scanner_ips: str = "scanner"
     # Как часто планировщик и сторож проверяют очередь, секунд.
     maintenance_interval: int = 15
 

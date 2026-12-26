@@ -670,9 +670,11 @@ function GroupFindings({ task, assetId, me, onClose, onChanged }: {
   const pkg = isPackageTask(task)
   useEffect(() => {
     const ids = new Set(task.finding_ids)
+    let live = true
     listFindings({ asset_id: assetId, status: 'open', kind: pkg ? 'packages' : 'findings', sort: pkg ? 'priority' : 'severity', limit: 1000 })
-      .then((all) => setRows(all.filter((f) => ids.has(f.id))))
-      .catch((err) => setError(errorText(err, t)))
+      .then((all) => { if (live) setRows(all.filter((f) => ids.has(f.id))) })
+      .catch((err) => { if (live) setError(errorText(err, t)) })
+    return () => { live = false }
   }, [assetId, task.finding_ids, pkg, t])
   return (
     <Modal title={task.title} onClose={onClose} size="xl">

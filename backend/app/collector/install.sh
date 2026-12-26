@@ -308,13 +308,29 @@ detect_arch() {
 # с запасом над пределом архива сборки у самообновления (160 МиБ, update.go): ответ панели
 # не забьет $TMPDIR. У wget такого ключа нет: поток режет head, лишний байт - отказ
 FETCH_MAX=209715200
+# Пределы на зависшее соединение: подключение - 20 с, обрыв, если 60 с подряд скорость ниже 1 КБ/с (у wget -
+# 60 с без данных). Общего срока нет: сборка (~30 МБ) на медленном канале качается долго, но идет. Раньше
+# зависшее соединение держало установку и verify бесконечно
+CURL_LIMITS="--connect-timeout 20 --speed-limit 1024 --speed-time 60"
+WGET_LIMITS="--dns-timeout=20 --connect-timeout=20 --read-timeout=60"
 fetch() {
 	if have curl; then
-		curl -fsS --proto "$CURL_PROTO" --max-redirs 0 --retry 2 --max-filesize "$FETCH_MAX" -o "$2" "$1"
-	elif have wget; then
-		wget_limited "$FETCH_MAX" "$2" -q --max-redirect=0 "$1"
+		# shellcheck disable=SC2086 # CURL_LIMITS - несколько ключей
+		curl -fsS --proto "$CURL_PROTO" --max-redirs 0 --retry 2 $CURL_LIMITS --max-filesize "$FETCH_MAX" -o "$2" "$1"
 	else
-		die "нужен curl или wget"
+		need_gnu_wget
+		# shellcheck disable=SC2086 # WGET_LIMITS - несколько ключей
+		wget_limited "$FETCH_MAX" "$2" -q --max-redirect=0 --tries=3 $WGET_LIMITS "$1"
+	fi
+}
+
+# need_gnu_wget - без curl нужен GNU wget. wget из BusyBox (Alpine, образы на busybox) не знает --max-redirect,
+# --config и --content-on-error: редиректы он выполняет всегда, а токен передать не в аргументах ему нечем.
+# Раньше установка падала на «не удалось скачать манифест» без объяснения причины
+need_gnu_wget() {
+	have wget || die "нужен curl или wget"
+	if wget --help 2>&1 | grep -q BusyBox; then
+		die "нужен curl или GNU wget: wget из BusyBox не умеет запрещать редиректы и брать токен из файла. Поставьте curl (apk add curl, apt install curl) и запустите команду снова"
 	fi
 }
 
@@ -348,16 +364,20 @@ POST_CODE=""
 post() {
 	POST_CODE=""
 	if have curl; then
+		# shellcheck disable=SC2086 # CURL_LIMITS - несколько ключей
 		POST_CODE=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
-			curl -sS -K - --proto "$CURL_PROTO" --max-redirs 0 --max-filesize "$POST_MAX" -X POST -w '%{http_code}' \
+			curl -sS -K - --proto "$CURL_PROTO" --max-redirs 0 $CURL_LIMITS --max-filesize "$POST_MAX" -X POST -w '%{http_code}' \
 				-H "X-Kaskan-Request: 1" -H "Content-Type: application/json" \
 				--data-binary "@$2" -o "$3" "$PANEL$1") || return 1
 		case "$POST_CODE" in 2??) return 0 ;; *) return 1 ;; esac
 	else
+		need_gnu_wget
 		if [ ! -f "$WORK/wgetrc" ]; then
 			(umask 077 && printf 'header = Authorization: Bearer %s\n' "$TOKEN" >"$WORK/wgetrc")
 		fi
-		wget_limited "$POST_MAX" "$3" --config="$WORK/wgetrc" -q --max-redirect=0 --content-on-error \
+		# без повторов, как у curl: POST с токеном не повторяется сам (у wget по умолчанию 20 попыток)
+		# shellcheck disable=SC2086 # WGET_LIMITS - несколько ключей
+		wget_limited "$POST_MAX" "$3" --config="$WORK/wgetrc" -q --max-redirect=0 --tries=1 $WGET_LIMITS --content-on-error \
 			--header="X-Kaskan-Request: 1" --header="Content-Type: application/json" \
 			--post-file="$2" "$PANEL$1"
 	fi

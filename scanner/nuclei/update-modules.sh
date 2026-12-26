@@ -16,20 +16,20 @@ export GOTOOLCHAIN=local GOFLAGS=-mod=mod
 go mod download
 go mod verify
 go get \
-	github.com/andybalholm/brotli@v1.2.7 \
+	github.com/andybalholm/brotli@v1.3.0 \
 	github.com/getkin/kin-openapi@v0.149.0 \
-	github.com/go-git/go-git/v5@v5.19.2 \
-	github.com/go-jose/go-jose/v4@v4.1.6 \
+	github.com/go-git/go-git/v5@v5.19.5 \
+	github.com/go-jose/go-jose/v4@v4.1.9 \
 	github.com/gobwas/ws@v1.6.1 \
-	github.com/klauspost/compress@v1.20.2 \
+	github.com/klauspost/compress@v1.21.0 \
 	github.com/moby/sys/user@v0.4.1 \
-	go.opentelemetry.io/otel@v1.47.0 \
-	go.opentelemetry.io/otel/trace@v1.47.0 \
-	golang.org/x/crypto@v0.60.0 \
-	golang.org/x/mod@v0.43.0 \
-	golang.org/x/net@v0.64.0 \
-	golang.org/x/text@v0.44.0 \
-	google.golang.org/grpc@v1.83.2
+	go.opentelemetry.io/otel@v1.48.0 \
+	go.opentelemetry.io/otel/trace@v1.48.0 \
+	golang.org/x/crypto@v0.62.0 \
+	golang.org/x/mod@v0.44.0 \
+	golang.org/x/net@v0.65.0 \
+	golang.org/x/text@v0.45.0 \
+	google.golang.org/grpc@v1.86.0
 go mod tidy
 go mod verify
 cp go.mod go.sum /out/

@@ -450,7 +450,7 @@ func mountsWithID(mountinfo []byte, id string) []string {
 		}
 		for i, x := range f {
 			if x == "-" && i+1 < len(f) && f[i+1] == "overlay" {
-				out = append(out, strings.ReplaceAll(f[4], `\040`, " "))
+				out = append(out, unescapeMountPath(f[4]))
 			}
 		}
 	}

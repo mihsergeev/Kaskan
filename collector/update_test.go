@@ -72,6 +72,7 @@ type fakePanel struct {
 	evilKey  string
 	requests []string
 	auth     []string
+	down     bool // панель недоступна: 503 на все
 }
 
 func (p *fakePanel) set(r release) {
@@ -92,8 +93,12 @@ func (p *fakePanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a := r.Header.Get("Authorization"); a != "" {
 		p.auth = append(p.auth, a)
 	}
-	rel, evil := p.rel, p.evilKey
+	rel, evil, down := p.rel, p.evilKey, p.down
 	p.mu.Unlock()
+	if down {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	if evil != "" {
 		w.Header().Set("X-Kaskan-Signing-Key", evil)
 	}
@@ -115,12 +120,16 @@ type fakeService struct {
 	present, active bool
 	restarts        int
 	unhealthy       error
+	onWait          func() // во время наблюдения за службой
 }
 
 func (s *fakeService) Present() bool  { return s.present }
 func (s *fakeService) Active() bool   { return s.active }
 func (s *fakeService) Restart() error { s.restarts++; return nil }
 func (s *fakeService) WaitHealthy(context.Context, time.Duration) error {
+	if s.onWait != nil {
+		s.onWait()
+	}
 	return s.unhealthy
 }
 
@@ -470,6 +479,41 @@ func TestUpdateRollsBackOnFailedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st := u.state(); st.Status != "ok" || st.Rejected != "" || readFile(t, u.bin()) != string(fakeBinary("0.13.0")) {
+		t.Fatalf("state: %+v", st)
+	}
+}
+
+// Регрессия (ревью): новая сборка работает, но не опросила панель, потому что панель сама была недоступна
+// (перезапуск, сеть) - откат без отбраковки, следующая проверка по таймеру ставит сборку снова. Панель отвечает, а
+// сборка до нее не дошла - отбраковка, как раньше
+func TestUpdateNotPolledRejectsOnlyWhenPanelAnswers(t *testing.T) {
+	key := testKey("release")
+	u, panel, svc := newTestUpdater(t, "0.12.0", key)
+	panel.set(makeRelease(key, "0.13.0", "2026-11-24T10:00:00Z", "", fakeBinary("0.13.0"), nil))
+	svc.unhealthy = fmt.Errorf("%w in 2m0s", errNotPolled)
+	svc.onWait = func() { panel.mu.Lock(); panel.down = true; panel.mu.Unlock() }
+	if _, err := u.run(context.Background(), false); err == nil || !strings.Contains(err.Error(), "tried again") {
+		t.Fatalf("got %v", err)
+	}
+	if st := u.state(); st.Status != "rolled_back" || st.Rejected != "" || readFile(t, u.bin()) != string(fakeBinary("0.12.0")) {
+		t.Fatalf("state: %+v", st)
+	}
+	// панель вернулась, сборка вышла на связь: таймер ставит ее
+	panel.mu.Lock()
+	panel.down = false
+	panel.mu.Unlock()
+	svc.onWait, svc.unhealthy = nil, nil
+	if msg, err := u.run(context.Background(), false); err != nil || !strings.Contains(msg, "-> 0.13.0") {
+		t.Fatalf("%q %v", msg, err)
+	}
+	// панель отвечает, а новая сборка ее не опросила: сборка отбракована
+	u2, panel2, svc2 := newTestUpdater(t, "0.12.0", key)
+	panel2.set(makeRelease(key, "0.13.0", "2026-11-24T10:00:00Z", "", fakeBinary("0.13.0"), nil))
+	svc2.unhealthy = fmt.Errorf("%w in 2m0s", errNotPolled)
+	if _, err := u2.run(context.Background(), false); err == nil {
+		t.Fatal("no rollback")
+	}
+	if st := u2.state(); st.Status != "rolled_back" || !strings.HasPrefix(st.Rejected, "0.13.0+") {
 		t.Fatalf("state: %+v", st)
 	}
 }

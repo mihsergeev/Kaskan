@@ -1,5 +1,7 @@
 """Уязвимости пакетов сервера: «Что обновить» и состояние сопоставления."""
 
+import re
+import shlex
 from collections import defaultdict
 from datetime import datetime
 from functools import cmp_to_key
@@ -96,19 +98,28 @@ def _compare_for(ptype: str):
             "npm": versions.semver_compare, "go-module": versions.semver_compare}.get(ptype, versions.natural_compare)
 
 
+# Имена пакетов приходят в отчете агента (или в загруженном файле), версии исправлений - из источников:
+# недоверенные строки. Команду копируют и выполняют на сервере от root, поэтому в нее идут только имена
+# и версии нужного вида, и каждое слово - через shlex.quote. Прежде имя «libssl3;curl ...|sh;#» из
+# отчета попадало в «sudo apt-get install --only-upgrade ...» как есть.
+_LANG_NAME = re.compile(r"^[A-Za-z0-9@][A-Za-z0-9._/@+~-]{0,199}$")
+_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_~-]{0,99}$")
+
+
 def _command(ptype: str, names: list[str], target: str) -> str:
-    if not names:
+    if ptype in ("deb", "apk"):
+        words = tk._shell_names(sorted(names))
+        if not words:
+            return ""
+        return ("sudo apt-get install --only-upgrade " if ptype == "deb" else "apk add --upgrade ") + words
+    if not names or not target or not _LANG_NAME.match(names[0]) or not _VERSION.match(target):
         return ""
-    if ptype == "deb":
-        return "sudo apt-get install --only-upgrade " + " ".join(sorted(names))
-    if ptype == "apk":
-        return "apk add --upgrade " + " ".join(sorted(names))
-    if ptype == "python" and target:
-        return f"pip install '{names[0]}>={target}'"
-    if ptype == "npm" and target:
-        return f"npm install {names[0]}@^{target}"
-    if ptype == "go-module" and target:
-        return f"go get {names[0]}@v{target.removeprefix('v')}"
+    if ptype == "python":
+        return "pip install " + shlex.quote(f"{names[0]}>={target}")
+    if ptype == "npm":
+        return "npm install " + shlex.quote(f"{names[0]}@^{target}")
+    if ptype == "go-module":
+        return "go get " + shlex.quote(f"{names[0]}@v{target.removeprefix('v')}")
     return ""
 
 
@@ -121,7 +132,8 @@ def _old_kernels(ptype: str, name: str, fs: list[Finding], split: kernels.Split 
     """Пакеты старых неработающих ядер: удалить, а не обновить; перезагрузка не нужна."""
     names = split.old_names if split is not None else []
     if ptype == "deb":
-        purge = f"sudo apt-get purge {' '.join(names[:50])} && " if names else ""
+        words = tk._shell_names(names[:50])
+        purge = f"sudo apt-get purge {words} && " if words else ""
         command = purge + "sudo apt-get autoremove --purge"
     elif ptype == "rpm" or name.startswith("kernel"):
         command = "sudo dnf remove --oldinstallonly"

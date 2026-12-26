@@ -231,7 +231,7 @@ def split_batch(raws, keys) -> dict[int, list[dict]]:
     for raw in raws:
         aid = str((raw.get("artifact") or {}).get("id") or "")
         key, sep, _ = aid.removeprefix(BATCH_PREFIX).partition("-")
-        if not aid.startswith(BATCH_PREFIX) or not sep or not key.isdigit() or int(key) not in found:
+        if not aid.startswith(BATCH_PREFIX) or not sep or not key.isdecimal() or int(key) not in found:
             raise EngineError(f"batch: match without image key ({aid[:60]})")
         found[int(key)].append(raw)
     return found

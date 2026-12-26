@@ -39,8 +39,11 @@ jobs:
           kaskan-backend:test
       - name: Runtime image builds
         run: docker build --target runtime --tag kaskan-backend:ci backend
+      # also: base images pinned with the same digest in every Dockerfile, compose file, workflow and README
       - name: Versions and guide copies in sync
-        run: python3 ops/check-consistency.py
+        run: |
+          python3 ops/check-consistency.py
+          python3 ops/tests/check_consistency_test.py
       - name: Collector install script
         run: shellcheck -s sh -S warning backend/app/collector/install.sh
       # pwsh is preinstalled on the GitHub Ubuntu runners

@@ -163,7 +163,7 @@ def _json_members(zf: zipfile.ZipFile):
             continue
         try:
             yield json.loads(zf.read(info))
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
 
 

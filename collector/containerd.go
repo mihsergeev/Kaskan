@@ -149,7 +149,7 @@ func overlayLayers(mountinfo []byte) map[string]string {
 		if sep < 0 || sep+3 >= len(f) {
 			continue
 		}
-		mp := strings.ReplaceAll(f[4], `\040`, " ")
+		mp := unescapeMountPath(f[4])
 		if !strings.HasSuffix(mp, "/rootfs") {
 			continue
 		}

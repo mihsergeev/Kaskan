@@ -89,7 +89,7 @@ def is_kernel_source(name: str) -> bool:
 def release_label(os_version: str) -> str:
     """26.04 -> «26.04 LTS»: LTS выходят в апреле четных лет."""
     major, _, minor = os_version.partition(".")
-    lts = minor == "04" and major.isdigit() and int(major) % 2 == 0
+    lts = minor == "04" and major.isdecimal() and int(major) % 2 == 0
     return f"{os_version} LTS" if lts else os_version
 
 

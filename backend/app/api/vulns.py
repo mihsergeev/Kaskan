@@ -85,9 +85,11 @@ async def list_vulns(
         else:
             like = f"%{term}%"
             cond = Vuln.title.ilike(like, escape="\\")
+            # короче 3 символов триграммный индекс по названию не работает: тоже полный просмотр каталога,
+            # и предел времени нужен так же
+            heavy = True
             if len(q.strip()) >= DESCRIPTION_MIN:
                 cond = or_(cond, Vuln.description.ilike(like, escape="\\"))
-                heavy = True
             stmt = stmt.where(cond)
     if kev:
         stmt = stmt.where(Vuln.kev)

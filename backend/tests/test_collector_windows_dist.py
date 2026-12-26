@@ -124,7 +124,12 @@ def test_windows_installer_sets_up_self_update():
     assert "& $Exe update-task install" in text and "$TaskName = 'kaskan-agent-update'" in text
     assert '"auto_update":\' + $autoUpdate' in text and '"auto_update":false}' not in text
     assert "if (-not (Test-Path -LiteralPath $TaskFile)" in text
-    assert "Remove-UpdateTask\n    if (Stop-AgentService)" in text and "/Delete /TN $TaskName /F" in text
+    assert "/Delete /TN $TaskName /F" in text
+    # порядок -Uninstall: задача, ожидание идущей проверки по update.lock (иначе она положит exe после удаления),
+    # служба
+    task, wait, stop = (text.index(s, text.index("function Uninstall-Agent")) for s in
+                        ("Remove-UpdateTask", "(Lock-Update).Close()", "if (Stop-AgentService)"))
+    assert task < wait < stop
     # новые файлы самообновления удаляются и принимаются по именам
     for name in ("kaskan-agent.exe.prev", "release.json.prev", "kaskan-agent-update.xml", "'update.json'",
                  "'update.lock'"):

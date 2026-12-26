@@ -398,9 +398,13 @@ func runInstall(ctx context.Context, panel string, verifyOnly, allowDowngrade bo
 	}
 	// самообновление по задаче не должно идти посреди установки: тот же замок, что у kaskan-agent update. Ждем
 	// до регистрации, чтобы токен установки не тратился зря
-	release, err := acquireCollectLock(filepath.Join(kaskanDataDir, "update.lock"), 4*time.Minute)
-	if err != nil {
+	// замок строгий, как у самообновления: не открылся - не ставим (раньше установка тихо шла без него)
+	release, err := acquireLockCtx(ctx, filepath.Join(kaskanDataDir, "update.lock"), 4*time.Minute)
+	if errors.Is(err, errCollectBusy) {
 		return errors.New("a self-update check is running on this server: run install again in a few minutes")
+	}
+	if err != nil {
+		return fmt.Errorf("the self-update lock: %w", err)
 	}
 	defer release()
 	host, _ := os.Hostname()
@@ -1152,6 +1156,29 @@ func startService() error {
 	return waitService(s, svc.Running)
 }
 
+// waitUpdateCheck - schtasks /Delete не останавливает уже запущенную проверку обновления: она положила бы новый
+// kaskan-agent.exe, version.txt и release.json в каталог установки после удаления (exe без службы и задачи).
+// Поэтому до удаления файлов - тот же замок update.lock, что у проверки и установки: дождаться ее конца. Замок
+// сразу отпускается (держать его нельзя: открытый файл не удалить), а новая проверка уже не начнется - задачи нет.
+// Чужой каталог данных (не прошел assertSecureDir) не трогаем: removeDataDir его и так оставит
+func waitUpdateCheck(svcSID *windows.SID) error {
+	if attrs, exists, err := attrsOf(kaskanDataDir); err != nil || !exists || !isDir(attrs) || isReparse(attrs) {
+		return nil
+	}
+	if assertSecureDir(kaskanDataDir, svcSID, dataDirServiceMask) != nil {
+		return nil
+	}
+	release, err := acquireLockCtx(context.Background(), filepath.Join(kaskanDataDir, "update.lock"), 4*time.Minute)
+	switch {
+	case errors.Is(err, errCollectBusy):
+		return errors.New("a self-update check is still running on this server: run uninstall again in a few minutes")
+	case err != nil:
+		return fmt.Errorf("the self-update lock: %w", err)
+	}
+	release()
+	return nil
+}
+
 func runUninstall() error {
 	if err := requireAdmin(); err != nil {
 		return err
@@ -1166,6 +1193,9 @@ func runUninstall() error {
 	// сначала задача самообновления: она не должна запуститься посреди удаления
 	if err := removeUpdateTask(installDir()); err != nil {
 		return fmt.Errorf("the self-update task: %w", err)
+	}
+	if err := waitUpdateCheck(svcSID); err != nil {
+		return err
 	}
 	if existed, err := stopService(); err != nil {
 		return err

@@ -112,6 +112,11 @@ func TestSBOMOnePassAtATime(t *testing.T) {
 	if n := len(started); n != 1 {
 		t.Fatalf("passes started: %d", n)
 	}
+	// зависший проход (FIFO, подмененный после проверки) держит слот: дольше sbomStuckAfter - служба
+	// перезапускается перед следующим сбором
+	if sbomStuck(time.Now()) || !sbomStuck(time.Now().Add(sbomStuckAfter+time.Minute)) {
+		t.Fatal("a pass that holds the slot must count as hung only after sbomStuckAfter")
+	}
 	// первый закончился - следующий идет как обычно
 	close(release)
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
@@ -119,6 +124,9 @@ func TestSBOMOnePassAtATime(t *testing.T) {
 	doc, count, err := sbomWithTimeout(ctx, "/", nil)
 	if err != nil || string(doc) != "{}" || count["deb"] != 1 {
 		t.Fatalf("after release: %s %v %v", doc, count, err)
+	}
+	if sbomStuck(time.Now().Add(sbomStuckAfter + time.Minute)) {
+		t.Fatal("a free slot is not hung")
 	}
 }
 
@@ -269,6 +277,11 @@ func TestSBOMBudgetSkipsContainerDataRoots(t *testing.T) {
 	files("data/ctr/io.containerd.snapshotter.v1.overlayfs/snapshots/1", 3)
 	files("data/ctr/io.containerd.content.v1.content/blobs", 2)
 	files("srv/vfs/notes", 2) // каталог vfs без image/vfs рядом - обычные файлы
+	// каталог, куда пишут все: подкаталог io.containerd.x не прячет его от SBOM
+	files("srv/www/io.containerd.fake/x", 2)
+	if err := os.Chmod(filepath.Join(dir, "srv/www"), 0o777); err != nil {
+		t.Fatal(err)
+	}
 
 	extra, skipped, err := sbomBudget(context.Background(), dir, sbomExcludes, 1000)
 	if err != nil {

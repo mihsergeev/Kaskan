@@ -196,6 +196,8 @@ NET_WRITE = re.compile(
     r"|incr|expire|add|replace|cas|delete|flush_all|touch|stor|stou|appe|dele|mkd|rmd|rnfr|rnto"
     r"|site\s+(?:cpfr|cpto|chmod|exec)|data|rcpt\s+to|create|setData)\b", re.I)
 NET_LOGIN = re.compile(r"(?:^|[\r\n\"']|\\r\\n|\\n)\s*(?:user|pass|login|auth)\s+\S+", re.I)
+_SCRIPT = re.compile(r"^(javascript|code)[ \t]*:", re.M)
+_REQUIRE = re.compile(r"""require\(\s*["'][\w/.-]{1,60}["']\s*\)""")
 _NET_DATA = re.compile(r"^\s*(?:-\s+)?data\s*:\s*(.*)$", re.M)
 _TRIVIAL_DATA = re.compile(r"""^['"]?(?:\\r|\\n|\s)*['"]?$|^['"]?0+['"]?$""")
 
@@ -305,6 +307,12 @@ def signals(text: str) -> dict[str, str]:
     req = request_text(text)
     dec = decoded(req)
     found: dict[str, str] = {}
+    # Код протокола javascript (и code) делает с целью что угодно: свои TCP-обмены (require("nuclei/net")),
+    # сериализованные объекты, многомегабайтные тела. Такие шаблоны есть и в http/ (CVE-2021-2135 - десериализация
+    # WebLogic по T3 с curl на цели, CVE-2026-111497 - тело Brotli на 23 МБ), а -pt не всегда их отсекает:
+    # у шаблона с http и javascript тип http. Разбирается каждый
+    if m := _SCRIPT.search(req):
+        found["script"] = m.group(1) + (f": {r}" if (r := _first(_REQUIRE, req)) else "")
     if re.search(r"^(?:tcp|network)\s*:", req, re.M):
         sent = [d.strip() for d in _NET_DATA.findall(req) if not _TRIVIAL_DATA.match(d.strip())]
         if sent:

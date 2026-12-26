@@ -508,6 +508,35 @@ func TestAgentCollectUploadSurvivesStop(t *testing.T) {
 	}
 }
 
+// Регрессия (ревью): проход Syft, зависший на FIFO, держал слот SBOM навсегда, и все следующие сборы уходили без
+// SBOM до рестарта службы. Перед сбором служба выходит (systemd запустит ее снова), метка команды остается: новый
+// процесс доделает сбор
+func TestAgentCollectRestartsOnHungSBOM(t *testing.T) {
+	mark, p, c := pendingTestSetup(t)
+	oldExit := exitProcess
+	t.Cleanup(func() { exitProcess = oldExit; sbomSlotSince.Store(0) })
+	code := -1
+	exitProcess = func(c int) { code = c }
+	collected := false
+	collectFn = func(context.Context, collectOptions) *Report { collected = true; return &Report{} }
+	sbomSlotSince.Store(time.Now().Add(-sbomStuckAfter - time.Minute).UnixNano())
+	if agentCollect(context.Background(), c, time.Minute, nil, 7) || code != 3 || collected {
+		t.Fatalf("exit %d, collected %v", code, collected)
+	}
+	if _, reports := p.count(); reports != 0 {
+		t.Fatal("a report without SBOM was sent")
+	}
+	if pc, ok := readPendingCollect(mark); !ok || pc.MaxImages != 7 {
+		t.Fatalf("command mark: %+v %v", pc, ok)
+	}
+	// свежий проход (идет в этом же сборе) - не повод для рестарта
+	sbomSlotSince.Store(time.Now().UnixNano())
+	code = -1
+	if !agentCollect(context.Background(), c, time.Minute, nil, 0) || code != -1 || !collected {
+		t.Fatalf("exit %d, collected %v", code, collected)
+	}
+}
+
 // Отказ панели - не остановка: метка снимается, повтор по правилам панели, а не сразу после рестарта.
 func TestAgentCollectPanelRefusalDropsMark(t *testing.T) {
 	mark, p, c := pendingTestSetup(t)

@@ -77,7 +77,11 @@ export function FindingModal({ id, me, onClose, onChanged }: {
   const [cur, setCur] = useState(id)
 
   useEffect(() => {
-    getFinding(cur).then(setF).catch((err) => setError(errorText(err, t)))
+    // ответ по прежней карточке, пришедший после перехода к другой, не подменяет ее: кнопки
+    // статуса меняют cur, и с чужими подробностями на экране решение ушло бы не той находке
+    let live = true
+    getFinding(cur).then((d) => { if (live) setF(d) }).catch((err) => { if (live) setError(errorText(err, t)) })
+    return () => { live = false }
   }, [cur, t])
 
   function openRelated(next: number) {
