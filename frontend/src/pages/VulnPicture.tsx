@@ -12,6 +12,7 @@ import { TASK_FORMS, VULN_FORMS } from './assets/assetCounts'
 import { useI18n } from '../i18n'
 import { Icon } from '../icons'
 import { tabListKeys } from '../ui'
+import { useUiMode } from '../uiMode'
 import {
   ASSETS_SHOWN, browserStorage, groupRows, IMPORTANT_SHOWN, itemsWord, matrix, readView, rowAssets, rowItems,
   saveView, URGENT, type ColumnKey, type ItemsWord, type WhatView,
@@ -94,6 +95,34 @@ const TREND_UP_FORMS = ['за {n} день: +{d}', 'за {n} дня: +{d}', 'з�
 const TREND_DOWN_FORMS = ['за {n} день: −{d}', 'за {n} дня: −{d}', 'за {n} дней: −{d}'] as const
 
 export function VulnPicture({ data }: { data: VulnOverview }) {
+  const { simple } = useUiMode()
+  if (simple) return <SimpleWhatToDo data={data} />
+  return <FullPicture data={data} />
+}
+
+/** Простой вид: только список действий «Срочно» и «Важно», без счетчиков приоритетов и таблицы по объектам. */
+function SimpleWhatToDo({ data }: { data: VulnOverview }) {
+  const { t } = useI18n()
+  const empty = data.actions.length === 0 && data.actions_more === 0
+  return (
+    <section className="card ov-panel vp vp-simple" aria-labelledby="vp-title">
+      <div className="card-head">
+        <h2 id="vp-title" className="card-title-icon"><Icon name="list" />{t('Что сделать')}</h2>
+        {!empty && <span className="muted small">{t('сначала срочное, затем важное')}</span>}
+      </div>
+      {empty ? <p className="muted small">{t('Задач к исправлению нет.')}</p> : (
+        <>
+          <Actions rows={data.actions} />
+          {data.actions_more > 0 && (
+            <p className="muted small">{t('Еще задач: {n} - на вкладке «Задачи» объектов.', { n: data.actions_more })}</p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function FullPicture({ data }: { data: VulnOverview }) {
   const { t, lang } = useI18n()
   const many = (n: number, forms: readonly [string, string, string]) => t(pluralKey(n, lang, forms), { n })
   const c = data.counts
@@ -258,6 +287,7 @@ function Actions({ rows }: { rows: FixTaskRow[] }) {
 /** Строка действия: срочность, название, вид и справочно уязвимости, свернутый состав, первые объекты. */
 function ActionRow({ a }: { a: FixTaskRow }) {
   const { t, lang } = useI18n()
+  const { simple } = useUiMode()
   const many = (n: number, forms: readonly [string, string, string]) => t(pluralKey(n, lang, forms), { n })
   const [open, setOpen] = useState(false)
   const urgent = a.level <= URGENT
@@ -278,7 +308,8 @@ function ActionRow({ a }: { a: FixTaskRow }) {
       </span>
       <span className="vp-action-main">
         <strong className="break">{a.title}</strong>
-        <span className="small muted break">{kind} · {vulns}</span>
+        {/* число уязвимостей P1/P2 - для специалиста; в простом виде только что это за работа */}
+        <span className="small muted break">{simple ? kind : `${kind} · ${vulns}`}</span>
         {n > 0 && (
           <span>
             <button type="button" className="link small vp-items-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>

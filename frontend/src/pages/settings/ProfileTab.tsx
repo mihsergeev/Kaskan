@@ -13,6 +13,7 @@ import { errorText } from '../../errors'
 import { fmtDate, shortAgent } from '../../format'
 import { useI18n } from '../../i18n'
 import { ROLE_LABEL } from '../../roles'
+import { useUiModeSwitch } from '../../uiMode'
 import { TwoFAModal } from './TwoFAModal'
 
 export function ProfileTab({ me, onMe }: { me: Me; onMe: (me: Me) => void }) {
@@ -28,9 +29,41 @@ export function ProfileTab({ me, onMe }: { me: Me; onMe: (me: Me) => void }) {
         </div>
         <TwoFACard me={me} onMe={onMe} />
       </div>
+      <UiModeCard />
       <PasswordCard />
       <SessionsCard />
     </>
+  )
+}
+
+/** Вид интерфейса: полный (инженер ИБ) или простой. Права не меняются: их задает роль. */
+export function UiModeCard() {
+  const { t } = useI18n()
+  const { mode, busy, error, change } = useUiModeSwitch()
+  const options: [typeof mode, string, string][] = [
+    ['full', t('Полный - для инженера ИБ'),
+      t('Все разделы и подробности: сканы, события, каталог уязвимостей, CVSS, EPSS, пакеты, доказательства.')],
+    ['simple', t('Простой'),
+      t('Главное: что плохо и что сделать. Обзор, объекты, находки и отчеты, технические подробности свернуты.')],
+  ]
+  return (
+    <div className="card ui-mode-card">
+      <h3>{t('Вид интерфейса')}</h3>
+      <div className="ui-mode-options" role="radiogroup" aria-label={t('Вид интерфейса')}>
+        {options.map(([id, label, hint]) => (
+          <label key={id} className={mode === id ? 'ui-mode-option ui-mode-option-active' : 'ui-mode-option'}>
+            <input type="radio" name="ui-mode" value={id} checked={mode === id} disabled={busy}
+              onChange={() => { void change(id) }} />
+            <span>
+              <strong>{label}</strong>
+              <span className="muted small">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="muted small">{t('Вид меняет только то, что показано. Права доступа задает роль, они не меняются. Переключить можно и в меню шестеренки.')}</p>
+      {error && <p role="alert" className="form-error">{error}</p>}
+    </div>
   )
 }
 

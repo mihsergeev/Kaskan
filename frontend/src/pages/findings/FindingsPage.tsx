@@ -13,6 +13,7 @@ import { FindingModal } from './FindingModal'
 import { PackageVulnList, PriorityStats } from './PackageVulns'
 import { SharedAssets, SharedLine } from './SharedPlace'
 import { collapsedCount, groupShared } from './sharedPlace'
+import { useUiMode } from '../../uiMode'
 
 type StatusFilter = 'open' | 'accepted' | 'false_positive' | 'fixed' | 'all'
 type Mode = 'findings' | 'packages'
@@ -29,6 +30,8 @@ export function FindingsTable({ rows, onOpen, showAsset = true, group = false }:
   group?: boolean
 }) {
   const { t, lang } = useI18n()
+  // простой вид: без адреса, источника и номеров CVE - они в карточке находки
+  const { simple } = useUiMode()
   return (
     <div className="table-wrap">
       <table className="data clickable">
@@ -37,8 +40,8 @@ export function FindingsTable({ rows, onOpen, showAsset = true, group = false }:
             <th>{t('Критичность')}</th>
             <th>{t('Находка')}</th>
             {showAsset && <th>{t('Объект')}</th>}
-            <th>{t('Где')}</th>
-            <th>{t('Источник')}</th>
+            {!simple && <th>{t('Где')}</th>}
+            {!simple && <th>{t('Источник')}</th>}
             <th>{t('Последний раз')}</th>
           </tr>
         </thead>
@@ -50,13 +53,13 @@ export function FindingsTable({ rows, onOpen, showAsset = true, group = false }:
               <td>
                 {findingText(f, '', t)[0]}
                 {f.muted && <> <MutedPill /></>}
-                {f.cves.length > 0 && <div className="muted small mono">{f.cves.slice(0, 3).join(' ')}</div>}
+                {!simple && f.cves.length > 0 && <div className="muted small mono">{f.cves.slice(0, 3).join(' ')}</div>}
                 {f.status !== 'open' && <div className="muted small">{t(FINDING_STATUS_LABEL[f.status])}</div>}
                 <SharedLine row={row} />
               </td>
               {showAsset && <td><SharedAssets row={row} /></td>}
-              <td className="mono small loc" title={f.location}>{f.location}</td>
-              <td className="small">{SOURCE_LABEL[f.source] ? t(SOURCE_LABEL[f.source]) : f.source}</td>
+              {!simple && <td className="mono small loc" title={f.location}>{f.location}</td>}
+              {!simple && <td className="small">{SOURCE_LABEL[f.source] ? t(SOURCE_LABEL[f.source]) : f.source}</td>}
               <td className="nowrap small">{fmtDate(f.last_seen_at, lang)}</td>
             </tr>
           ) })}
@@ -78,6 +81,7 @@ const SCAN_PRESETS: Record<string, Severity | 'critical,high'> = { high: 'critic
  *  #/findings/123 - сразу карточка находки (так открывает поиск Ctrl K). */
 export function FindingsPage({ me, preset = null }: { me: Me; preset?: string | null }) {
   const { t } = useI18n()
+  const { simple } = useUiMode()
   const [summary, setSummary] = useState<FindingSummary | null>(null)
   const [rows, setRows] = useState<Finding[] | null>(null)
   const [shown, setShown] = useState({ narrowed: false })
@@ -112,7 +116,7 @@ export function FindingsPage({ me, preset = null }: { me: Me; preset?: string | 
     <section>
       <div className="page-title">
         <span className="title-help"><h1>{t('Находки')}</h1><HelpLink section="findings" name={t('Находки')} /></span>
-        {summary && (
+        {summary && !simple && (
           <span className="muted small">
             {t('принят риск: {a} · ложных: {f} · исправлено за 30 дней: {x}',
               { a: summary.accepted, f: summary.false_positive, x: summary.fixed_30d })}
@@ -164,14 +168,15 @@ export function FindingsPage({ me, preset = null }: { me: Me; preset?: string | 
               {SEVERITIES.map((s) => <option key={s} value={s}>{t(SEVERITY_LABEL[s])}</option>)}
             </select>
           </label>
-          <label className="check">
+          {/* тонкая настройка списка - для специалиста */}
+          {!simple && <label className="check">
             <input type="checkbox" checked={showMuted} onChange={(e) => setShowMuted(e.target.checked)} />
             {t('показать скрытые порогом')}
-          </label>
-          <label className="check">
+          </label>}
+          {!simple && <label className="check">
             <input type="checkbox" checked={group} onChange={(e) => setGroup(e.target.checked)} />
             {t('одна служба - одной строкой')}
-          </label>
+          </label>}
           <button type="submit" className="ghost">{t('Показать')}</button>
         </form>
         {error && rows !== null && <p className="form-error">{error}</p>}

@@ -16,6 +16,8 @@ import { fmtDate, fmtDay } from '../format'
 import { useI18n } from '../i18n'
 import { Icon, IconChip, type IconName, type Tone } from '../icons'
 import { lazyPage } from '../lazyPage'
+import { useUiMode } from '../uiMode'
+import { overdueSplit } from './overdueTile'
 
 // форма добавления нужна только по кнопке «+ Объект»: своим чанком, не в коде главной
 const AssetForm = lazyPage(() => import('./assets/AssetForm').then((m) => m.AssetForm))
@@ -66,6 +68,8 @@ function dueText(f: Finding, t: ReturnType<typeof useI18n>['t']): [string, boole
 
 export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: number) => void }) {
   const { t, lang } = useI18n()
+  // простой вид: герой, «Что сделать» (срочно и важно), четыре плитки и риск по объектам простыми словами
+  const { simple } = useUiMode()
   const [assets, setAssets] = useState<Asset[] | null>(null)
   const [adding, setAdding] = useState(false)
   const [groups, setGroups] = useState<Group[]>([])
@@ -169,11 +173,16 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
       newHigh ? t('+{n} за сутки', { n: newHigh }) : t('новых нет')].filter(Boolean).join(' · ')
   // просроченные уязвимости пакетов - в каких задачах к исправлению они лежат (обычно одна «Обновить пакеты ОС»
   // на объект); старый API без overdue_tasks - как раньше
-  const overdueNote = !fs ? ''
-    : !fs.packages_overdue ? t('все в срок')
-      : typeof vulns?.overdue_tasks === 'number'
-        ? [t('задач: {n}', { n: vulns.overdue_tasks }), t('срок исправления вышел')].join(' · ')
-        : t('срок исправления вышел')
+  // число - как в заголовке героя (все просроченные находки отчета), в подписи - пакеты и сканы (overdueTile.ts)
+  const od = overdueSplit(preview?.overdue, fs?.packages_overdue)
+  const overdueNote = !fs && !preview ? ''
+    : !od.value ? t('все в срок')
+      : preview
+        ? [od.packages ? t('пакеты: {n}', { n: od.packages }) : '', od.scans ? t('сканы: {n}', { n: od.scans }) : '']
+          .filter(Boolean).join(' · ')
+        : typeof vulns?.overdue_tasks === 'number'
+          ? [t('задач: {n}', { n: vulns.overdue_tasks }), t('срок исправления вышел')].join(' · ')
+          : t('срок исправления вышел')
   const tiles: Tile[] = [
     { label: 'Объекты', value: assets?.length ?? '—', spark: trends?.assets, color: 'var(--accent)', go: 'assets',
       icon: 'server', chip: 'info',
@@ -183,9 +192,10 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
     { label: 'Критичные и высокие', value: fs ? fs.open.critical + fs.open.high : '—', spark: trends?.new_findings_high, color: 'var(--sev-high)', go: 'findings/high',
       icon: 'shieldAlert', chip: 'high',
       note: highNote, tone: newHigh ? 'bad' : 'muted' },
-    { label: 'Просрочено', value: fs ? fs.packages_overdue : '—', color: 'var(--sev-medium)', go: 'findings/overdue',
+    // только пакеты - их список с фильтром «просрочено»; есть и находки сканов - задачи со сроками (Отчеты)
+    { label: 'Просрочено', value: od.value ?? '—', color: 'var(--sev-medium)', go: od.scans ? 'reports' : 'findings/overdue',
       icon: 'clock', chip: 'medium',
-      note: overdueNote, tone: fs && fs.packages_overdue ? 'warn' : 'ok' },
+      note: overdueNote, tone: od.value ? 'warn' : 'ok' },
     { label: 'Защищенность', value: avg ?? '—', color: 'var(--ok)', go: 'assets',
       icon: 'shieldCheck', chip: 'ok',
       note: !hard ? '' : avg !== null ? t('средний балл, оценка {g}', { g: gradeOf(avg) }) : t('нет снимков серверов'), tone: avg !== null && avg >= 75 ? 'ok' : 'muted' },
@@ -193,6 +203,10 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
       icon: 'radar', chip: 'violet',
       note: vs ? t('в KEV всего: {n}', { n: vs.kev }) : '', tone: 'muted' },
   ]
+
+  // плитки простого вида: сколько объектов, сколько срочного и просроченного, общая оценка
+  const SIMPLE_TILES = new Set(['Объекты', 'Срочно', 'Просрочено', 'Защищенность'])
+  const shownTiles = simple ? tiles.filter((k) => SIMPLE_TILES.has(k.label)) : tiles
 
   // риск по объектам: P1, P2, критичные и высокие находки, средние
   const risk = (assets ?? []).map((a) => {
@@ -252,7 +266,8 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
         </div>
       )}
 
-      {incomplete.length > 0 && (
+      {/* неполное сопоставление - забота специалиста: в простом виде его видно в карточке сервера */}
+      {incomplete.length > 0 && !simple && (
         <div className="card notice notice-danger ov-agents ov-match" role="status">
           <span className="ov-agents-title"><Icon name="alert" size={16} /><strong>{t('Серверов с неполным сопоставлением: {n}', { n: incomplete.length })}</strong></span>
           <span className="ov-agents-list">
@@ -279,7 +294,7 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
       {vulns && !(assets && assets.length === 0) && <VulnPicture data={vulns} />}
 
       <div className="ov-tiles">
-        {tiles.map((k) => (
+        {shownTiles.map((k) => (
           <button key={k.label} type="button" className="ov-tile"
             onClick={() => (k.go.includes('/') ? (window.location.hash = '/' + k.go) : onGo(k.go))}>
             <span className="ov-tile-head">
@@ -308,12 +323,21 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
         <section className="card ov-panel" aria-labelledby="ov-risk">
           <div className="card-head">
             <h2 id="ov-risk" className="card-title-icon"><Icon name="activity" />{t('Риск по объектам')}</h2>
+            {simple ? (
+              <span className="ov-legend">
+                <span><i style={{ background: RISK_COLORS[0] }} />{t('срочно')}</span>
+                <span><i style={{ background: RISK_COLORS[1] }} />{t('важно')}</span>
+                <span><i style={{ background: RISK_COLORS[2] }} />{t('серьезные проблемы')}</span>
+                <span><i style={{ background: RISK_COLORS[3] }} />{t('средние')}</span>
+              </span>
+            ) : (
             <span className="ov-legend">
               <span><i style={{ background: RISK_COLORS[0] }} />P1</span>
               <span><i style={{ background: RISK_COLORS[1] }} />P2</span>
               <span><i style={{ background: RISK_COLORS[2] }} />{t('крит. и выс.')}</span>
               <span><i style={{ background: RISK_COLORS[3] }} />{t('средние')}</span>
             </span>
+            )}
           </div>
           {risk.length === 0 ? (
             <p className="muted">{t('Срочного нет: ни уязвимостей P1/P2, ни серьезных находок.')}</p>
@@ -336,7 +360,8 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
         </section>
       )}
 
-      {preview === null && !previewFailed && !offline && !(assets && assets.length === 0) && (
+      {/* в простом виде «Что сделать» уже выше (VulnPicture): второй список и таблица CVE - для специалиста */}
+      {!simple && preview === null && !previewFailed && !offline && !(assets && assets.length === 0) && (
         <section className="card ov-panel" aria-busy="true" aria-labelledby="ov-todo-wait">
           <div className="card-head">
             <h2 id="ov-todo-wait" className="card-title-icon"><Icon name="list" />{t('Что сделать')}</h2>
@@ -348,7 +373,7 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
         </section>
       )}
 
-      {preview && preview.tasks.length > 0 && (
+      {!simple && preview && preview.tasks.length > 0 && (
         <section className="card ov-panel" aria-labelledby="ov-todo">
           <div className="card-head">
             <h2 id="ov-todo" className="card-title-icon"><Icon name="list" />{t('Что сделать')}</h2>
@@ -381,7 +406,7 @@ export function OverviewPage({ me, onGo }: { me: Me; onGo: (view: string, id?: n
         </section>
       )}
 
-      {urgent.length > 0 && (
+      {!simple && urgent.length > 0 && (
         <section className="card ov-panel ov-table" aria-labelledby="ov-urgent">
           <div className="card-head">
             <h2 id="ov-urgent" className="card-title-icon"><Icon name="package" />{t('Исправить в первую очередь')}</h2>

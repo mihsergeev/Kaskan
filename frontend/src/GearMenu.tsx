@@ -7,6 +7,7 @@ import { Menu, type MenuItem } from './Menu'
 import { savedPageWidth, savePageWidth, type PageWidth } from './pageWidth'
 import { ROLE_LABEL } from './roles'
 import { ago, placeHref, useSystem, type Place } from './system'
+import { useUiModeSwitch } from './uiMode'
 
 export type IdleMinutes = 'off' | '15' | '60'
 
@@ -98,6 +99,7 @@ export function GearMenu({ me, version, serverBuild = '', theme, onTheme, idle, 
   const [now, setNow] = useState(() => Date.now())
   const [width, setWidth] = useState<PageWidth>(savedPageWidth)
   const isAdmin = me.role === 'admin'
+  const view = useUiModeSwitch()
   const open = (hash: string) => { window.location.hash = hash }
   const count = (place: Place) => problems.filter((p) => p.place === place).length
 
@@ -126,13 +128,14 @@ export function GearMenu({ me, version, serverBuild = '', theme, onTheme, idle, 
         { label: t('Справка'), onClick: () => open('/help') },
       ]
     : [
-        ...(me.role === 'operator'
+        // коллектор, источники и токены - для специалиста: в простом виде они в настройках, в «Расширенных»
+        ...(me.role === 'operator' && !view.simple
           ? [
               { label: t('Коллектор'), onClick: () => open('/settings/collector') },
               { label: t('Источники уязвимостей'), onClick: () => open('/settings/feeds') },
             ]
           : []),
-        { label: t('API-токены'), onClick: () => open('/settings/tokens') },
+        ...(view.simple ? [] : [{ label: t('API-токены'), onClick: () => open('/settings/tokens') }]),
         { label: t('Профиль и безопасность'), onClick: () => open('/settings/profile') },
         { label: t('Справка'), onClick: () => open('/help') },
       ]
@@ -179,6 +182,12 @@ export function GearMenu({ me, version, serverBuild = '', theme, onTheme, idle, 
       footer={(close) => (
         <>
           <div className="gear-prefs">
+            <span className="gear-pref" title={t('Простой вид прячет разделы и подробности для специалиста. Права не меняются.')}>
+              <span className="muted">{t('Вид интерфейса')}</span>
+              <Segmented value={view.mode} label={t('Вид интерфейса')} onChange={(v) => { void view.change(v) }}
+                options={[['full', t('полный')], ['simple', t('простой')]]} />
+            </span>
+            {view.error && <span role="alert" className="form-error small">{view.error}</span>}
             <span className="gear-pref"><span className="muted">{t('Тема')}</span>
               <Segmented value={theme} label={t('Тема')} onChange={onTheme}
                 options={[['dark', t('темная')], ['light', t('светлая')]]} />

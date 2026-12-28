@@ -17,6 +17,7 @@ import { UbuntuBasisView } from './UbuntuBasis'
 import { VendorFixForm, VendorFixView } from './VendorFix'
 import { VulnModal } from '../vulns/VulnModal'
 import { VulnScore } from '../vulns/VulnsPage'
+import { ForSpecialist, useUiMode } from '../../uiMode'
 
 const EVENT_LABEL: Record<string, string> = {
   opened: 'обнаружена',
@@ -63,6 +64,8 @@ export function FindingModal({ id, me, onClose, onChanged }: {
   onChanged: () => void
 }) {
   const { t, lang } = useI18n()
+  // простой вид: вместо CVSS, EPSS и KEV - одна строка «насколько опасно», подробности свернуты
+  const { simple } = useUiMode()
   const canEdit = me.role !== 'viewer'
   const [f, setF] = useState<FindingDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -175,7 +178,8 @@ export function FindingModal({ id, me, onClose, onChanged }: {
     ...(f.references.length ? [['refs', t('Ссылки'), String(f.references.length)] as [Section, string, string]] : []),
     ['history', t('История'), String(f.events.length)],
   ]
-  const current = open ?? (f.evidence && !isPkg ? 'evidence' : 'details')
+  // в простом виде разделы под «Подробнее для специалиста» и сами не раскрываются
+  const current = open ?? (simple ? '' : f.evidence && !isPkg ? 'evidence' : 'details')
 
   return (
     <Modal title={title} onClose={onClose} size="xl" bare>
@@ -231,15 +235,21 @@ export function FindingModal({ id, me, onClose, onChanged }: {
             value={<><SeverityMark level={f.severity} size={16} decorative className="fm-sev-mark" />{t(SEVERITY_LABEL[f.severity])}</>}
             note={f.location ? <span className="mono break">{f.location}</span> : null} />
         )}
-        {(hasCve || cvss !== null) && (
+        {simple && hasCve && (
+          <Metric label={t('Насколько опасно')} tone={kev ? 'sev-critical' : exploit ? 'sev-high' : undefined}
+            value={kev ? t('уже атакуют') : exploit ? t('есть готовый эксплойт') : t('атак не видно')}
+            note={kev ? t('уязвимость используют в реальных атаках') : exploit ? t('атаку может повторить любой')
+              : t('но исправить все равно нужно в срок')} />
+        )}
+        {!simple && (hasCve || cvss !== null) && (
           <Metric label="CVSS" value={cvss !== null ? cvss.toFixed(1) : '—'}
             note={cvss !== null ? t(SEVERITY_LABEL[f.severity]).toLowerCase() : t('без оценки')} />
         )}
-        {hasCve && (
+        {!simple && hasCve && (
           <Metric label="EPSS" tone={epss !== null && epss >= 0.1 ? 'sev-high' : undefined}
             value={epss !== null ? `${(epss * 100).toFixed(0)}%` : '—'} note={t('шанс атаки за 30 дней')} />
         )}
-        {hasCve && (
+        {!simple && hasCve && (
           <Metric label="KEV" tone={kev ? 'sev-critical' : 'sev-info'} value={kev ? t('да') : t('нет')}
             note={kev ? t('эксплуатируется в атаках') : exploit ? t('есть публичный эксплойт') : t('атак не зафиксировано')} />
         )}
@@ -264,6 +274,7 @@ export function FindingModal({ id, me, onClose, onChanged }: {
         </section>
       )}
 
+      <ForSpecialist className="fm-pad">
       <div className="fm-sections">
         {sections.map(([key, label, hint]) => {
           const on = current === key
@@ -333,6 +344,7 @@ export function FindingModal({ id, me, onClose, onChanged }: {
           )
         })}
       </div>
+      </ForSpecialist>
 
       {error && <p role="alert" className="form-error fm-pad">{error}</p>}
       {canEdit && mode === 'vendor_fix' && (

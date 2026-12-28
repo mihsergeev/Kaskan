@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.1.6] - 2026-12-28
+
+### Fixed
+
+- **Overdue on the Overview.** The hero said "overdue: 123" while the Overdue tile below showed 53: the headline counts every open finding past its due date, the tile counted only package vulnerabilities. The tile now shows the same total with its split ("packages: 53 · scans: 70") and opens the tasks with due dates when scan findings are overdue.
+
+## [1.1.5] - 2026-12-28
+
+### Added
+
+- **Simple interface view.** Each user picks the full view (for security engineers) or a simple one in the gear menu or "Profile and security"; administrators set it for other users and choose the view for new users under "Users" (existing users stay on the full view). The simple view keeps four sections (overview, assets, findings, reports), shows what is wrong and what to do, and collapses technical details (CVSS, EPSS, evidence, packages, ports) under "Details for specialists"; hidden sections still open by link, and a header chip switches back to the full view in one click. The view only changes presentation: permissions come from the role, and API tokens cannot change it. Migration 0076 adds `users.ui_mode`.
+
+### Security
+
+- **Windows lock file name without `NewNTUnicodeString`.** The lock file name for `NtCreateFile` is built by the collector with a length check instead of `windows.NewNTUnicodeString`, which has a length overflow in golang.org/x/sys before v0.44.0 (GO-2026-5024); the legacy Windows build stays on x/sys v0.30.0. The name is a constant, so the overflow was not reachable; the advisory is no longer accepted for the legacy build.
+
 ## [1.1.4] - 2026-12-28
 
 ### Changed

@@ -72,6 +72,19 @@ test('optional columns: hidden levels, all of them in phone cards', () => {
   assert.equal(maxHide('panel'), 0)
 })
 
+test('simple view: only object, system, findings and last check; same order, phone cards too', () => {
+  const ids = (tab, hide = 0, win = 1440) => visibleColumns(tab, win, hide, true).map((c) => c.id)
+  assert.deepEqual(columnsFor('host', true).map((c) => c.id), ['object', 'system', 'findings', 'check'])
+  assert.deepEqual(columnsFor('site', true).map((c) => c.id), ['object', 'findings', 'check'])
+  assert.deepEqual(columnsFor('cluster', true).map((c) => c.id), ['object', 'findings', 'check'])
+  assert.deepEqual(ids('host', 0, 375), ['object', 'system', 'findings', 'check'])
+  assert.deepEqual(ids('host', 3), ['object', 'system', 'findings'])
+  assert.equal(maxHide('host', true), 3)
+  assert.equal(maxHide('network', true), 0)
+  // полный вид не изменился
+  assert.deepEqual(columnsFor('host', false), columnsFor('host'))
+})
+
 test('columns fit by measurement: hide what does not fit, bring it back when there is room', () => {
   // all columns need 1250 px, there are 1128: containers go, the width they needed is remembered
   let fit = fitColumns(FIT_ALL, 1250, 1128, 3)

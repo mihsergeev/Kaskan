@@ -58,8 +58,12 @@ const COLUMNS: Record<AssetTab, Column[]> = {
   panel: [{ id: 'object' }, { id: 'findings' }, { id: 'check' }],
 }
 
-export function columnsFor(tab: AssetTab): Column[] {
-  return COLUMNS[tab]
+/** Простой вид интерфейса (uiMode.tsx): объект, система, находки и последняя проверка; сбор, контейнеры,
+ *  открытые порты, оценка настроек, TLS, DNS и заголовки - для специалиста (они в карточке объекта). */
+const SIMPLE_COLUMNS: ReadonlySet<ColumnId> = new Set<ColumnId>(['object', 'system', 'findings', 'check'])
+
+export function columnsFor(tab: AssetTab, simple = false): Column[] {
+  return simple ? COLUMNS[tab].filter((c) => SIMPLE_COLUMNS.has(c.id)) : COLUMNS[tab]
 }
 
 /** Ширина окна, где строки становятся карточками (AssetsPage.css). */
@@ -75,8 +79,8 @@ export type ColumnFit = { hide: number; need: readonly number[] }
 export const FIT_ALL: ColumnFit = { hide: 0, need: [] }
 
 /** Самый глубокий уровень необязательных колонок вкладки. */
-export function maxHide(tab: AssetTab): number {
-  return Math.max(0, ...COLUMNS[tab].map((c) => c.opt ?? 0))
+export function maxHide(tab: AssetTab, simple = false): number {
+  return Math.max(0, ...columnsFor(tab, simple).map((c) => c.opt ?? 0))
 }
 
 /** Следующий шаг подбора колонок по замеру. Ширины в таблице по содержимому (AssetsPage.css), поэтому решает замер,
@@ -97,8 +101,8 @@ export function fitColumns(fit: ColumnFit, required: number, avail: number, deep
 
 /** Колонки, которые рисуются: в карточках телефона - все, иначе без спрятанных уровней. Лишние не рисуются вовсе:
  *  спрятанные стилями ячейки ломали раскладку таблицы. */
-export function visibleColumns(tab: AssetTab, windowWidth: number, hide: number): Column[] {
-  const cols = COLUMNS[tab]
+export function visibleColumns(tab: AssetTab, windowWidth: number, hide: number, simple = false): Column[] {
+  const cols = columnsFor(tab, simple)
   if (windowWidth <= CARDS_MAX || !hide) return cols
   return cols.filter((c) => !c.opt || c.opt > hide)
 }

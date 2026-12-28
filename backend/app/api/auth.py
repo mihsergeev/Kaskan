@@ -15,6 +15,7 @@ from app.schemas import (
     PasswordChangeIn,
     SessionOut,
     TwoFASetupOut,
+    UiModeIn,
 )
 from app.security import DUMMY_HASH, ahash_password, averify_password, needs_rehash
 from app.sessions import Auth, utcnow
@@ -187,6 +188,19 @@ async def logout(request: Request, response: Response, db: DbDep) -> None:
 
 @router.get("/me", response_model=MeOut)
 async def me(auth: AuthDep) -> MeOut:
+    return _me(auth)
+
+
+@router.put("/ui-mode", response_model=MeOut)
+async def set_ui_mode(body: UiModeIn, request: Request, auth: AuthDep, db: DbDep) -> MeOut:
+    """Свой вид интерфейса: полный или простой. Только представление: права задает роль, сессии и токены
+    не трогаем. Токены API сюда не пускает tokens.allowed (их права - чтение данных и CI)."""
+    user = auth.user
+    if user.ui_mode != body.ui_mode:
+        await db.execute(update(User).where(User.id == user.id).values(ui_mode=body.ui_mode))
+        await db.commit()
+        await audit.record(db, user.username, "ui_mode_set", user.username, body.ui_mode, client_ip(request))
+        await db.refresh(user)
     return _me(auth)
 
 

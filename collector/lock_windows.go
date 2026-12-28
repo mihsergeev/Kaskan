@@ -99,7 +99,7 @@ func openLockFile(path string) (windows.Handle, error) {
 	if !isDir(di.FileAttributes) || isReparse(di.FileAttributes) {
 		return 0, fmt.Errorf("%s is a link or a file, not a directory", dir)
 	}
-	uname, err := windows.NewNTUnicodeString(name)
+	uname, err := ntName(name)
 	if err != nil {
 		return 0, err
 	}
@@ -121,4 +121,19 @@ func openLockFile(path string) (windows.Handle, error) {
 		return 0, err
 	}
 	return h, nil
+}
+
+// ntName - имя файла как NTUnicodeString для NtCreateFile. Не windows.NewNTUnicodeString: в x/sys до v0.44.0 там
+// переполнение длины (GO-2026-5024), а legacy-сборка (Go 1.20) остается на x/sys v0.30.0. Длина в байтах - uint16,
+// поэтому имя длиннее 32766 символов UTF-16 (с нулем) отклоняется.
+func ntName(s string) (*windows.NTUnicodeString, error) {
+	u, err := windows.UTF16FromString(s)
+	if err != nil {
+		return nil, err
+	}
+	n := len(u) - 1 // без завершающего нуля
+	if n <= 0 || n > 0x7ffe {
+		return nil, fmt.Errorf("bad file name length %d", n)
+	}
+	return &windows.NTUnicodeString{Length: uint16(2 * n), MaximumLength: uint16(2 * (n + 1)), Buffer: &u[0]}, nil
 }

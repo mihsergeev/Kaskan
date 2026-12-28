@@ -80,6 +80,8 @@ POLICY: dict[str, str] = {
     "GET /api/auth/sessions": "auth",
     "POST /api/auth/sessions/revoke-others": "auth",
     "DELETE /api/auth/sessions/{session_id}": "auth",
+    # свой вид интерфейса (полный или простой): только представление, права не меняет
+    "PUT /api/auth/ui-mode": "auth",
     "GET /api/ci/checks": "auth",
     "GET /api/ci/checks/{check_id}": "auth",
     "POST /api/ci/sbom": "auth",
@@ -192,6 +194,9 @@ POLICY: dict[str, str] = {
     "DELETE /api/assets/{asset_id}/cluster-access": "admin",
     "DELETE /api/connections/{conn_id}": "admin",
     "PUT /api/settings/deep-window": "admin",
+    # вид интерфейса для новых пользователей
+    "GET /api/settings/ui-mode-default": "admin",
+    "PUT /api/settings/ui-mode-default": "admin",
     "PUT /api/settings/scan-parallel": "admin",
     # узлы проверки: как управление подключениями агентов
     "GET /api/probe-nodes": "admin",

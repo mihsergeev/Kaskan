@@ -28,7 +28,6 @@ GO-2026-4918 net/http: HTTP/2 transport loop on bad SETTINGS_MAX_FRAME_SIZE. HTT
 GO-2026-4946 crypto/x509: inefficient policy validation. Only the panel's chain; CPU use in one poll.
 GO-2026-4947 crypto/x509: unexpected work during chain building. Only the panel's chain; CPU use in one poll.
 GO-2026-4971 net: panic in Dial and LookupPort on a NUL byte on Windows. Host and port come from the agent config written by the installer.
-GO-2026-5024 golang.org/x/sys/windows: length overflow in NewNTUnicodeString for strings over 32767 UTF-16 units. The only caller is the collect/update lock, whose name is the constant collect.lock or update.lock.
 GO-2026-5026 net/http: ASCII-only Punycode labels not rejected. The panel host name comes from the agent config.
 GO-2026-5037 crypto/x509: inefficient candidate host name parsing. Only for the panel's own certificate.
 GO-2026-5039 net/textproto: unescaped input in errors. The error text goes to the local log only.

@@ -5558,3 +5558,142 @@ tr.is-muted td {
   font-size: 0.9rem;
   text-align: center;
 }
+
+/* ================================================================ вид интерфейса (uiMode.tsx) */
+/* метка простого вида в шапке: всегда видно, что вид упрощен, клик - полный вид */
+.simple-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--info) 45%, transparent);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.simple-chip-action {
+  color: var(--info);
+  font-weight: 500;
+}
+
+@media (max-width: 725px) {
+  .simple-chip-action {
+    display: none;
+  }
+}
+
+.full-view-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  border-color: var(--info);
+}
+
+/* «Подробнее для специалиста»: свернутые подробности простого вида */
+.for-specialist {
+  margin-top: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.for-specialist-toggle {
+  color: var(--text-muted);
+}
+
+.for-specialist-body {
+  margin-top: 0.5rem;
+}
+
+.ui-mode-options {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.ui-mode-card {
+  margin-top: 1rem;
+}
+
+.ui-mode-option {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ui-mode-option > span {
+  display: grid;
+  gap: 2px;
+}
+
+.ui-mode-option-active {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 8%, transparent);
+}
+
+.ui-mode-option input {
+  margin-top: 3px;
+}
+
+.ui-mode-default {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.ui-mode-default label {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.ui-mode-default select {
+  width: auto;
+}
+
+.settings-nav-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+
+.tab.tab-more {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* простой вид: на обзоре четыре плитки - ровными колонками */
+.shell[data-ui-mode='simple'] .ov-tiles {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 600px) {
+  .shell[data-ui-mode='simple'] .ov-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* простой вид: в списке объектов версия ядра не нужна, она в карточке сервера */
+.shell[data-ui-mode='simple'] .asset-type-table .os-cell .kernel {
+  display: none;
+}
+
+/* разделы находки под «Подробнее для специалиста»: отступ уже дает обертка */
+.for-specialist.fm-pad .fm-sections {
+  padding-left: 0;
+  padding-right: 0;
+}

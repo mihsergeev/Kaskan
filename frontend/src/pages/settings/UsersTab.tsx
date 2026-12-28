@@ -2,12 +2,15 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   createUser,
   deleteUser,
+  getUiModeDefault,
   listUsers,
+  putUiModeDefault,
   resetUser2fa,
   resetUserPassword,
   updateUser,
   type Me,
   type Role,
+  type UiMode,
   type User,
 } from '../../api'
 import { useElevation } from '../../elevation'
@@ -17,6 +20,10 @@ import { useI18n } from '../../i18n'
 import { Menu } from '../../Menu'
 import { Modal } from '../../Modal'
 import { ROLES, ROLE_HINT, ROLE_LABEL } from '../../roles'
+import { uiModeOf } from '../../uiMode'
+
+/** Вид интерфейса в списке и формах: полный - для инженера ИБ, простой - для остальных. */
+const UI_MODES: [UiMode, string][] = [['full', 'полный'], ['simple', 'простой']]
 
 export function UsersTab({ me }: { me: Me }) {
   const { t, lang } = useI18n()
@@ -25,12 +32,24 @@ export function UsersTab({ me }: { me: Me }) {
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [resetFor, setResetFor] = useState<User | null>(null)
+  // вид интерфейса для новых пользователей (настройка панели); null - еще не загрузился
+  const [defMode, setDefMode] = useState<UiMode | null>(null)
 
   const load = useCallback(() => {
     listUsers().then(setUsers).catch((err) => setError(errorText(err, t)))
   }, [t])
 
   useEffect(load, [load])
+  useEffect(() => { getUiModeDefault().then((r) => setDefMode(r.ui_mode)).catch(() => {}) }, [])
+
+  async function saveDefault(mode: UiMode) {
+    setError(null)
+    try {
+      setDefMode((await putUiModeDefault(mode)).ui_mode)
+    } catch (err) {
+      setError(errorText(err, t) || null)
+    }
+  }
 
   async function act(fn: () => Promise<unknown>) {
     setError(null)
@@ -58,6 +77,7 @@ export function UsersTab({ me }: { me: Me }) {
               <tr>
                 <th>{t('Логин')}</th>
                 <th>{t('Роль')}</th>
+                <th>{t('Вид интерфейса')}</th>
                 <th>{t('Статус')}</th>
                 <th>2FA</th>
                 <th>{t('Последний вход')}</th>
@@ -78,6 +98,14 @@ export function UsersTab({ me }: { me: Me }) {
                         <select value={u.role} aria-label={t('Роль')}
                           onChange={(e) => act(() => updateUser(u.id, { role: e.target.value as Role }))}>
                           {ROLES.map((r) => <option key={r} value={r}>{t(ROLE_LABEL[r])}</option>)}
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      {self ? <a href="#/settings/profile">{t(UI_MODES.find(([m]) => m === uiModeOf(u))![1])}</a> : (
+                        <select value={uiModeOf(u)} aria-label={t('Вид интерфейса')}
+                          onChange={(e) => act(() => updateUser(u.id, { ui_mode: e.target.value as UiMode }))}>
+                          {UI_MODES.map(([m, l]) => <option key={m} value={m}>{t(l)}</option>)}
                         </select>
                       )}
                     </td>
@@ -130,17 +158,32 @@ export function UsersTab({ me }: { me: Me }) {
       <p className="muted small" style={{ marginTop: '0.75rem' }}>
         {ROLES.map((r) => `${t(ROLE_LABEL[r])}: ${t(ROLE_HINT[r])}`).join(' · ')}
       </p>
-      {creating && <CreateUserModal onClose={() => setCreating(false)} onDone={() => { setCreating(false); load() }} />}
+      {defMode && (
+        <div className="ui-mode-default">
+          <label>
+            {t('Вид интерфейса для новых пользователей')}
+            <select value={defMode} onChange={(e) => { void saveDefault(e.target.value as UiMode) }}>
+              {UI_MODES.map(([m, l]) => <option key={m} value={m}>{t(l)}</option>)}
+            </select>
+          </label>
+          <p className="muted small">
+            {t('Простой вид прячет разделы и подробности для специалиста, права задает роль. Существующих пользователей настройка не меняет.')}
+          </p>
+        </div>
+      )}
+      {creating && <CreateUserModal defMode={defMode ?? 'full'} onClose={() => setCreating(false)}
+        onDone={() => { setCreating(false); load() }} />}
       {resetFor && <ResetPasswordModal user={resetFor} onClose={() => setResetFor(null)} />}
     </div>
   )
 }
 
-function CreateUserModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function CreateUserModal({ defMode, onClose, onDone }: { defMode: UiMode; onClose: () => void; onDone: () => void }) {
   const { t } = useI18n()
   const { run } = useElevation()
   const [username, setUsername] = useState('')
   const [role, setRole] = useState<Role>('viewer')
+  const [mode, setMode] = useState<UiMode>(defMode)
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -150,7 +193,7 @@ function CreateUserModal({ onClose, onDone }: { onClose: () => void; onDone: () 
     setBusy(true)
     setError(null)
     try {
-      await run(() => createUser(username.trim(), role, password))
+      await run(() => createUser(username.trim(), role, password, mode))
       onDone()
     } catch (err) {
       setError(errorText(err, t) || null)
@@ -170,6 +213,12 @@ function CreateUserModal({ onClose, onDone }: { onClose: () => void; onDone: () 
           {t('Роль')}
           <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
             {ROLES.map((r) => <option key={r} value={r}>{t(ROLE_LABEL[r])}</option>)}
+          </select>
+        </label>
+        <label>
+          {t('Вид интерфейса')}
+          <select value={mode} onChange={(e) => setMode(e.target.value as UiMode)}>
+            {UI_MODES.map(([m, l]) => <option key={m} value={m}>{t(l)}</option>)}
           </select>
         </label>
         <label>

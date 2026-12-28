@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Me } from '../api'
 import { HelpLink } from '../help/HelpLink'
 import { useI18n } from '../i18n'
 import { useSystem, type Place } from '../system'
+import { useUiMode } from '../uiMode'
 import { AuditTab } from './settings/AuditTab'
 import { BackupsTab } from './settings/BackupsTab'
 import { BrandingTab } from './settings/BrandingTab'
@@ -47,9 +48,12 @@ export const SETTINGS_GROUPS: { title: string; admin?: boolean; items: Item[] }[
   { title: 'Доступ', admin: true, items: [{ id: 'users', label: 'Пользователи' }, { id: 'audit', label: 'Журнал действий' }] },
 ]
 
-/** Раздел по умолчанию: админу - состояние панели, остальным - профиль. */
-export function defaultSettingsTab(me: Me): SettingsTab {
-  return me.role === 'admin' ? 'system' : 'profile'
+/** Простой вид: сразу видно только это, остальные разделы (по правам) - в свернутой группе «Расширенные». */
+const SIMPLE_SETTINGS = new Set<SettingsTab>(['profile', 'notify', 'users'])
+
+/** Раздел по умолчанию: админу - состояние панели, остальным - профиль. В простом виде всем - профиль. */
+export function defaultSettingsTab(me: Me, simple = false): SettingsTab {
+  return me.role === 'admin' && !simple ? 'system' : 'profile'
 }
 
 export function SettingsPage({ me, onMe, tabKey }: {
@@ -59,14 +63,21 @@ export function SettingsPage({ me, onMe, tabKey }: {
 }) {
   const { t } = useI18n()
   const { problems, status } = useSystem()
+  const { simple } = useUiMode()
   const isAdmin = me.role === 'admin'
-  const groups = SETTINGS_GROUPS.filter((g) => isAdmin || !g.admin)
+  const allowed = SETTINGS_GROUPS.filter((g) => isAdmin || !g.admin)
     .map((g) => ({ ...g, items: g.items.filter((i) => isAdmin || !i.admin) }))
-  const all = groups.flatMap((g) => g.items)
+  const all = allowed.flatMap((g) => g.items)
+  // простой вид: главное в «Основном», остальное по тем же правам - в свернутой группе «Расширенные»
+  const groups = !simple ? allowed : [
+    { title: 'Основное', items: all.filter((i) => SIMPLE_SETTINGS.has(i.id)) },
+    { title: 'Расширенные', items: all.filter((i) => !SIMPLE_SETTINGS.has(i.id)), more: true },
+  ].filter((g) => g.items.length > 0)
   // #/settings/advanced - блок «Дополнительно» в «Системе» (ручные правила, окно глубокого скана);
   // #/settings/scope - старый адрес отдельного раздела, ведет туда же
   const advanced = isAdmin && (tabKey === 'advanced' || tabKey === 'scope')
-  const tab = advanced ? 'system' : all.find((i) => i.id === tabKey)?.id ?? defaultSettingsTab(me)
+  const tab = advanced ? 'system' : all.find((i) => i.id === tabKey)?.id ?? defaultSettingsTab(me, simple)
+  const [moreOpen, setMoreOpen] = useState(false)
 
   // счетчик проблем у пункта меню; проблемы очереди сканов показываем у «Системы»
   // на узком экране меню - горизонтальная лента: показываем в ней выбранный раздел
@@ -89,10 +100,23 @@ export function SettingsPage({ me, onMe, tabKey }: {
       </div>
       <div className="settings-layout">
         <nav ref={nav} className="settings-nav" aria-label={t('Разделы настроек')}>
-          {groups.map((g) => (
+          {groups.map((g) => {
+            // «Расширенные» простого вида свернуты, пока в них не выбран раздел
+            const folded = 'more' in g && !moreOpen && !g.items.some((i) => i.id === tab)
+            return (
             <div key={g.title} className="settings-nav-group">
-              <span className="settings-nav-title">{t(g.title)}</span>
-              {g.items.map((i) => {
+              {'more' in g ? (
+                <button type="button" className="link settings-nav-title settings-nav-more" aria-expanded={!folded}
+                  onClick={() => setMoreOpen(folded)}>
+                  {folded ? '▸ ' : '▾ '}{t(g.title)}
+                  {folded && g.items.some((i) => badge(i.id) > 0) && (
+                    <span className="count-badge" title={t('Требует внимания')}>
+                      {g.items.reduce((n, i) => n + badge(i.id), 0)}
+                    </span>
+                  )}
+                </button>
+              ) : <span className="settings-nav-title">{t(g.title)}</span>}
+              {!folded && g.items.map((i) => {
                 const n = badge(i.id)
                 return (
                   <a key={i.id} href={`#/settings/${i.id}`} aria-current={tab === i.id ? 'page' : undefined}
@@ -103,7 +127,8 @@ export function SettingsPage({ me, onMe, tabKey }: {
                 )
               })}
             </div>
-          ))}
+            )
+          })}
         </nav>
         <div className="settings-body">
           {tab === 'profile' && <ProfileTab me={me} onMe={onMe} />}

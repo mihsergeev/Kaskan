@@ -4,6 +4,8 @@
 import { list, shapeAsset, shapeExposure, shapeHardening, shapeSelfcheck, shapeTasks, shapeUpdates } from './apiShape'
 
 export type Role = 'admin' | 'operator' | 'viewer'
+/** Вид интерфейса (uiMode.tsx): только представление, права задает роль */
+export type UiMode = 'full' | 'simple'
 
 export type Me = {
   id: number
@@ -15,6 +17,8 @@ export type Me = {
   last_login_at: string | null
   elevated_until: string | null
   session_ip?: string
+  /** нет у старого сервера - полный вид */
+  ui_mode?: UiMode
 }
 
 export type User = Omit<Me, 'elevated_until' | 'session_ip'>
@@ -149,16 +153,22 @@ export const twofaSetup = () =>
   post<{ secret: string; otpauth_uri: string }>('/api/auth/2fa/setup')
 export const twofaEnable = (otp: string) => post<Me>('/api/auth/2fa/enable', { otp })
 export const twofaDisable = () => post<Me>('/api/auth/2fa/disable')
+export const setUiMode = (ui_mode: UiMode) =>
+  api<Me>('/api/auth/ui-mode', { method: 'PUT', body: JSON.stringify({ ui_mode }) })
 
 export const listUsers = () => api<User[]>('/api/users')
-export const createUser = (username: string, role: Role, password: string) =>
-  post<User>('/api/users', { username, role, password })
-export const updateUser = (id: number, patch: { role?: Role; disabled?: boolean }) =>
+export const createUser = (username: string, role: Role, password: string, ui_mode?: UiMode) =>
+  post<User>('/api/users', { username, role, password, ui_mode })
+export const updateUser = (id: number, patch: { role?: Role; disabled?: boolean; ui_mode?: UiMode }) =>
   api<User>(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
 export const resetUserPassword = (id: number, password: string) =>
   post<void>(`/api/users/${id}/password`, { password })
 export const resetUser2fa = (id: number) => post<User>(`/api/users/${id}/reset-2fa`)
 export const deleteUser = (id: number) => api<void>(`/api/users/${id}`, { method: 'DELETE' })
+/** вид интерфейса для новых пользователей (настройка панели, только админ) */
+export const getUiModeDefault = () => api<{ ui_mode: UiMode }>('/api/settings/ui-mode-default')
+export const putUiModeDefault = (ui_mode: UiMode) =>
+  api<{ ui_mode: UiMode }>('/api/settings/ui-mode-default', { method: 'PUT', body: JSON.stringify({ ui_mode }) })
 
 export const listAudit = (params: { limit?: number; before_id?: number; username?: string; action?: string }) => {
   const q = new URLSearchParams()

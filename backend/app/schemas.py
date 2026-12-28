@@ -10,6 +10,8 @@ from app.security import MAX_PASSWORD, MIN_PASSWORD
 UtcDatetime = Annotated[datetime, AfterValidator(lambda d: d if d.tzinfo else d.replace(tzinfo=UTC))]
 
 Role = Literal["admin", "operator", "viewer"]
+# вид интерфейса (users.ui_mode): только представление, права задает роль
+UiMode = Literal["full", "simple"]
 USERNAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$"
 
 
@@ -29,6 +31,7 @@ class UserOut(BaseModel):
     totp_enabled: bool
     created_at: datetime
     last_login_at: datetime | None
+    ui_mode: UiMode = "full"
 
 
 class MeOut(UserOut):
@@ -75,11 +78,18 @@ class UserCreateIn(BaseModel):
     username: str = Field(pattern=USERNAME_PATTERN)
     role: Role
     password: str = Field(min_length=MIN_PASSWORD, max_length=MAX_PASSWORD)
+    # без значения - вид по умолчанию для новых пользователей (настройка панели)
+    ui_mode: UiMode | None = None
 
 
 class UserUpdateIn(BaseModel):
     role: Role | None = None
     disabled: bool | None = None
+    ui_mode: UiMode | None = None
+
+
+class UiModeIn(BaseModel):
+    ui_mode: UiMode
 
 
 class UserPasswordIn(BaseModel):

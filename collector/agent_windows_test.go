@@ -204,3 +204,19 @@ func TestAgentArchWindows(t *testing.T) {
 	// машине с установленным агентом (задача самообновления есть) отчет не пустой. Прежняя проверка «на Windows
 	// самообновления нет» падала на живой Windows с агентом (27.12.2026); отчет проверяет TestWinUpdateReport
 }
+
+// GO-2026-5024: имя для NtCreateFile строится без windows.NewNTUnicodeString, длина проверяется
+func TestNtNameLength(t *testing.T) {
+	u, err := ntName("collect.lock")
+	if err != nil || u.Length != 24 || u.MaximumLength != 26 || u.String() != "collect.lock" {
+		t.Fatalf("collect.lock: %+v %v", u, err)
+	}
+	if _, err := ntName(strings.Repeat("a", 0x7ffe)); err != nil {
+		t.Fatalf("longest name refused: %v", err)
+	}
+	for _, s := range []string{"", strings.Repeat("a", 0x7fff), strings.Repeat("a", 0x10000), "a\x00b"} {
+		if _, err := ntName(s); err == nil {
+			t.Fatalf("name of %d bytes accepted", len(s))
+		}
+	}
+}

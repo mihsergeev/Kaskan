@@ -23,6 +23,7 @@ import {
 } from './assetTypes'
 import { ShowBadge } from './ShowThreshold'
 import { PanelPill } from './SelfCheck'
+import { useUiMode } from '../../uiMode'
 
 const HEAD: Record<ColumnId, string> = {
   object: 'Объект', system: 'ОС и ядро', collect: 'Сбор', findings: 'Находки', containers: 'Контейнеры',
@@ -65,13 +66,14 @@ function useBoxWidth(ref: RefObject<HTMLElement | null>): number {
 /** Какие необязательные колонки рисовать: по замеру отрисованной таблицы (assetTypes.ts fitColumns). Замер и
  *  перерисовка - до показа кадра, лишние колонки не мелькают. Другие строки (фильтр, поиск) - подбор заново. */
 function useColumnFit(tab: AssetTab, rows: Asset[], box: RefObject<HTMLDivElement | null>): Column[] {
+  const { simple } = useUiMode()
   const windowWidth = useWidth()
   const avail = useBoxWidth(box)
-  const sig = `${tab}:${rows.map((a) => a.id).join(',')}`
+  const sig = `${tab}:${simple ? 's' : 'f'}:${rows.map((a) => a.id).join(',')}`
   const [state, setState] = useState<{ sig: string; fit: ColumnFit }>({ sig, fit: FIT_ALL })
   const fit = state.sig === sig ? state.fit : FIT_ALL
   if (state.sig !== sig) setState({ sig, fit: FIT_ALL })
-  const cols = visibleColumns(tab, windowWidth, fit.hide)
+  const cols = visibleColumns(tab, windowWidth, fit.hide, simple)
   useLayoutEffect(() => {
     const el = box.current
     const table = el?.querySelector('table')
@@ -84,10 +86,10 @@ function useColumnFit(tab: AssetTab, rows: Asset[], box: RefObject<HTMLDivElemen
     const objectNeed = Math.max(OBJECT_MIN_REM[tab] * rem, tableWidth > el.clientWidth + 1 ? objectWidth : 0)
     const required = tableWidth - objectWidth + objectNeed
     setState((old) => {
-      const next = fitColumns(old.fit, required, el.clientWidth, maxHide(tab))
+      const next = fitColumns(old.fit, required, el.clientWidth, maxHide(tab, simple))
       return next === old.fit ? old : { sig: old.sig, fit: next }
     })
-  }, [tab, sig, avail, windowWidth, fit.hide, box])
+  }, [tab, sig, avail, windowWidth, fit.hide, box, simple])
   return cols
 }
 

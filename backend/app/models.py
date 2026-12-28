@@ -37,6 +37,7 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("role IN ('admin', 'operator', 'viewer')", name="role"),
+        CheckConstraint("ui_mode IN ('full', 'simple')", name="ui_mode"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -58,6 +59,8 @@ class User(Base):
     alerts_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # CVE, скрытые учеткой из блока «Горячее» (последние app.alerts.hot.HIDDEN_MAX)
     hot_hidden: Mapped[list[str]] = mapped_column(ARRAY(String(32)), default=list)
+    # вид интерфейса: full - полный (инженер ИБ), simple - простой. Только представление, права задает роль
+    ui_mode: Mapped[str] = mapped_column(String(8), default="full", server_default="full")
 
 
 class Session(Base):

@@ -81,6 +81,7 @@ import { ExposureCard, InfoCard, RecentEvents, ScanDataCard, ScanRows, ScoreCard
 import { PanelPill, SelfCheckCard } from './SelfCheck'
 import './AssetDetail.css'
 import { pollVisible } from '../../poll'
+import { ForSpecialist, useUiMode } from '../../uiMode'
 
 type Tab = 'overview' | 'tasks' | 'packages' | 'hardening' | 'containers' | 'snapshot' | 'cluster' | 'surface' | 'history' | 'settings'
 const TAB_IDS: Tab[] = ['overview', 'tasks', 'packages', 'hardening', 'containers', 'snapshot', 'cluster', 'surface', 'history', 'settings']
@@ -109,6 +110,8 @@ const TAB_ICON: Record<Tab, IconName> = {
   settings: 'gear',
 }
 const TOP_TASKS = 4
+/** Вкладки простого вида (uiMode.tsx): что сделать и настройки объекта; остальные - под «Для специалиста». */
+const SIMPLE_TABS: ReadonlySet<Tab> = new Set<Tab>(['overview', 'tasks', 'settings'])
 
 /** #/assets/12/connect: открыть карточку сразу на мастере подключения агента (значок «без агента», обзор). */
 function connectFromHash(): boolean {
@@ -172,6 +175,9 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
   const [wizard, setWizard] = useState<Wizard | null>(null)
   const [connectAsked, setConnectAsked] = useState(connectFromHash)
   const bump = useCallback(() => setRefresh((n) => n + 1), [])
+  const { simple } = useUiMode()
+  // простой вид: вкладки для специалиста раскрываются кнопкой (и сами, если открыта одна из них)
+  const [expertTabs, setExpertTabs] = useState(false)
   const kind = asset?.kind
   // объект самой панели (самопроверка): сервер без коллектора и сканов, данные - SBOM компонентов
   const panel = asset?.system === 'panel'
@@ -293,6 +299,9 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
   if (asset.kind === 'site') tabs.push('surface')
   tabs.push('history', 'settings')
   const current: Tab = tabs.includes(tab) ? tab : 'overview'
+  const expertCount = tabs.filter((x) => !SIMPLE_TABS.has(x)).length
+  const showExpert = !simple || expertTabs || !SIMPLE_TABS.has(current)
+  const shownTabs = showExpert ? tabs : tabs.filter((x) => SIMPLE_TABS.has(x))
   const count: Partial<Record<Tab, number>> = {
     tasks: tasks?.fix_tasks.filter((f) => f.counted).length,
     packages: tasks?.stats.packages,
@@ -313,6 +322,8 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
       <ScanRows asset={asset} exposure={exposure} />
     </HostPanel>
   ) : <ScanDataCard asset={asset} exposure={exposure} schedules={schedules} onSettings={() => go('settings')} />
+  // сбор данных и проверки - подробности для специалиста: в простом виде свернуты
+  const dataShown = simple ? <ForSpecialist label={t('Сбор данных и проверки - подробнее')}>{dataCard}</ForSpecialist> : dataCard
   const info = <InfoCard asset={asset} group={group} state={state} canEdit={canEdit} onEdit={() => setEditing(true)} />
   // «Что сделать» на «Обзоре»: первые задачи к исправлению по номеру, как на вкладке «Задачи»
   const top = topFixTasks(tasks, TOP_TASKS)
@@ -347,7 +358,7 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
               </span>
             )}
             {hostname && hostname !== asset.target && !asset.target.startsWith(`${hostname}.`) && <span className="mono break">{hostname}</span>}
-            {os && <span><OsIcon osId={report?.host.os.id} osName={os} />{os}{report?.host.kernel.release && <> · {t('ядро {k}', { k: report.host.kernel.release })}</>}</span>}
+            {os && <span><OsIcon osId={report?.host.os.id} osName={os} />{os}{!simple && report?.host.kernel.release && <> · {t('ядро {k}', { k: report.host.kernel.release })}</>}</span>}
             {uptime > 0 && <span>{t('работает {u}', { u: uptimeText(uptime, t) })}</span>}
           </div>
         </div>
@@ -355,7 +366,8 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
           <a className="button ghost" href={reportUrl('asset', asset.id, lang)} download>{t('Отчет')}</a>
           {/* задание для ИИ - это задачи объекта: задач нет - и давать ему нечего */}
           {!noBrief && <AiBriefMenu scope="asset" id={asset.id} />}
-          {(canEdit || ownShow) && <button type="button"
+          {/* порог показа - тонкая настройка: в простом виде кнопка видна, только если свой порог уже задан */}
+          {(canEdit || ownShow) && (!simple || ownShow) && <button type="button"
             className={ownShow ? `ghost show-head-btn${paused ? ' show-head-pause' : ''}` : 'ghost'}
             onClick={() => setMuting(true)} disabled={!canEdit}
             title={t('Какие находки объекта показывать в списках, отчетах и оповещениях')}>
@@ -387,7 +399,7 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
         agent={need} onConnect={canConnect && ready ? connect : undefined} />
 
       <nav className="asset-tabs" role="tablist" aria-label={t('Разделы объекта')} onKeyDown={tabListKeys}>
-        {tabs.map((x) => (
+        {shownTabs.map((x) => (
           <button key={x} type="button" role="tab" aria-selected={current === x} tabIndex={current === x ? 0 : -1}
             className={current === x ? 'tab tab-active' : 'tab'} onClick={() => go(x)}>
             <Icon name={TAB_ICON[x]} size={17} />
@@ -395,14 +407,21 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
             {count[x] ? <span className="tab-count">{count[x]}</span> : null}
           </button>
         ))}
+        {simple && expertCount > 0 && SIMPLE_TABS.has(current) && (
+          <button type="button" className="tab tab-more" aria-expanded={expertTabs} onClick={() => setExpertTabs(!expertTabs)}
+            title={t('Пакеты, защищенность, снимок, история и другое')}>
+            {expertTabs ? t('Скрыть вкладки специалиста') : t('Для специалиста ({n})', { n: expertCount })}
+          </button>
+        )}
       </nav>
 
-      {current === 'overview' && <AgentBanner need={need} canConnect={canConnect} ready={ready} unavailable={unavailable}
+      {/* мягкое предложение перейти с SSH на агент - для специалиста */}
+      {current === 'overview' && !(simple && need === 'ssh') && <AgentBanner need={need} canConnect={canConnect} ready={ready} unavailable={unavailable}
         onConnect={connect} onOther={() => setWizard({ start: 'choose' })} onShow={showPending} />}
-      {current === 'overview' && host && !panel && report?.host.kubernetes && (
+      {current === 'overview' && !simple && host && !panel && report?.host.kubernetes && (
         <KubeHint asset={asset} distro={report.host.kubernetes} isAdmin={me.role === 'admin'} />
       )}
-      {current === 'overview' && canEdit && need === 'agent' && (
+      {current === 'overview' && !simple && canEdit && need === 'agent' && (
         <ScheduleHintBanner asset={asset} isAdmin={me.role === 'admin'} refresh={refresh} onSettings={() => go('settings')}
           onChanged={(a) => { if (a) setAsset(a); bump() }} />
       )}
@@ -433,14 +452,16 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
                 : top.length === 0 ? <NoTasks results={results} size="sm" onCheck={canEdit && !panel ? () => setChecking(true) : undefined} />
                   : top.map((b) => <TaskBrief key={b.task.key} brief={b} onOpen={() => go('tasks', b.task.key)} />)}
             </div>
-            {!panel && <ExposureCard exposure={exposure} assetId={asset.id} canEdit={canEdit} onChanged={setExposure}
-              onScan={canEdit ? () => setChecking('ports') : undefined} onTasks={() => go('tasks')} />}
+            {!panel && <ForSpecialist label={t('Что видно из интернета - подробнее')}>
+              <ExposureCard exposure={exposure} assetId={asset.id} canEdit={canEdit} onChanged={setExposure}
+                onScan={canEdit ? () => setChecking('ports') : undefined} onTasks={() => go('tasks')} />
+            </ForSpecialist>}
           </div>
           <aside className="asset-aside">
             {info}
             <SiteLinksCard asset={asset} />
-            {dataCard}
-            <RecentEvents assetId={asset.id} refresh={refresh} onAll={() => go('history')} />
+            {dataShown}
+            {!simple && <RecentEvents assetId={asset.id} refresh={refresh} onAll={() => go('history')} />}
           </aside>
         </div>
       )}
@@ -450,7 +471,7 @@ export function AssetDetail({ id, me, onBack }: { id: number; me: Me; onBack: ()
           onExposure={panel ? undefined : () => go('overview')}
           list={<AssetFindings assetId={asset.id} me={me} refresh={refresh} onChanged={bump} hidden={asset.muted_open}
             showHidden={showHidden} setShowHidden={setShowHidden} />}
-          aside={<><ScoreCard hardening={hardening} tasks={tasks} />{info}{dataCard}</>} />
+          aside={<><ScoreCard hardening={hardening} tasks={tasks} />{info}{dataShown}</>} />
       )}
       {current === 'packages' && <PackageVulnsCard assetId={id} me={me} refresh={refresh} onData={noop}
         connected={panel || collector !== null} onConnect={canEdit && !panel ? () => go('settings') : undefined} />}

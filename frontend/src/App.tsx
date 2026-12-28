@@ -16,6 +16,7 @@ import { UnseenBadge } from './pages/alerts/unseen'
 import { isMac, SearchIcon } from './searchKeys'
 import { SystemProvider } from './system'
 import { HelpProvider } from './help/HelpContext'
+import { FullViewNotice, SimpleModeChip, UiModeProvider, uiModeOf } from './uiMode'
 import './App.css'
 
 // Главная (обзор) - в основном чанке, остальные разделы и поиск грузятся при первом открытии
@@ -41,6 +42,10 @@ const NAV: [Exclude<View, 'settings' | 'help'>, string][] = [
   ['alerts', 'События'],
   ['reports', 'Отчеты'],
 ]
+
+/** Меню простого вида: что плохо и что сделать. Уязвимости (каталог CVE), сканы (очередь и задачи) и события
+ *  (лента для специалиста) - только в полном виде; по прямой ссылке открываются с плашкой FullViewNotice. */
+const SIMPLE_NAV = new Set<View>(['overview', 'assets', 'findings', 'reports'])
 
 const STUBS: Record<string, { stage: number; text: string; icon: string }> = {}
 
@@ -215,6 +220,8 @@ function Shell() {
     window.scrollTo(0, 0)
   }, [])
   const searchKeys = isMac() ? '⌘ K' : 'Ctrl K'
+  const simple = uiModeOf(me) === 'simple'
+  const nav = simple ? NAV.filter(([id]) => SIMPLE_NAV.has(id)) : NAV
 
   // ошибки интерфейса уходят в журнал только у вошедшего
   useEffect(() => setFrontErrorsEnabled(!!me), [me])
@@ -232,7 +239,8 @@ function Shell() {
 
   return (
     <SystemProvider enabled={me?.role === 'admin'}>
-    <div className="shell">
+    <UiModeProvider me={me} onMe={setMe}>
+    <div className="shell" data-ui-mode={simple ? 'simple' : 'full'}>
       <ErrorBoundary fallback={null}><UpdateBanner /></ErrorBoundary>
       <header className="topbar">
         <div className="topbar-inner">
@@ -242,7 +250,7 @@ function Shell() {
                 <OrgLogo where="header" />
               </button>
               <nav className="topnav" aria-label={t('Разделы')}>
-                {NAV.map(([id, label]) => {
+                {nav.map(([id, label]) => {
                   const name = t(label)
                   return (
                     <button key={id} type="button" className={view === id ? 'navlink navlink-active' : 'navlink'}
@@ -265,7 +273,10 @@ function Shell() {
                   <SearchIcon />
                   <kbd>{searchKeys}</kbd>
                 </button>
-                <ErrorBoundary fallback={null}><QueueStatus key={me.id} onOpen={() => go('scans')} /></ErrorBoundary>
+                {/* очередь сканов - для специалиста; в простом виде вместо нее метка вида с возвратом в полный */}
+                {simple ? <SimpleModeChip /> : (
+                  <ErrorBoundary fallback={null}><QueueStatus key={me.id} onOpen={() => go('scans')} /></ErrorBoundary>
+                )}
                 <ErrorBoundary fallback={null}>
                   <GearMenu me={me} version={version} serverBuild={serverBuild} theme={theme} onTheme={applyTheme} idle={idle} onIdle={setIdle}
                     onSignOut={signOut} />
@@ -297,6 +308,7 @@ function Shell() {
           <HelpProvider>
           <ErrorBoundary resetKey={`${view}/${route.key ?? ''}`}>
           <Suspense fallback={<p className="muted" role="status">{t('Загрузка…')}</p>}>
+          {simple && NAV.some(([id]) => id === view) && !SIMPLE_NAV.has(view) && <FullViewNotice />}
           {view === 'overview' && <OverviewPage me={me} onGo={(v, id) => go(v as View, id ?? null)} />}
           {view === 'assets' && route.id === null && <AssetsPage me={me} onOpen={(id) => go('assets', id)} />}
           {view === 'assets' && route.id !== null && (
@@ -319,11 +331,12 @@ function Shell() {
       {me && searchOpen && (
         <ErrorBoundary fallback={<SearchFailed onClose={closeSearch} />}>
           <Suspense fallback={null}>
-            <SearchPalette me={me} sections={NAV} onGo={openFromSearch} onClose={closeSearch} />
+            <SearchPalette me={me} sections={nav} onGo={openFromSearch} onClose={closeSearch} />
           </Suspense>
         </ErrorBoundary>
       )}
     </div>
+    </UiModeProvider>
     </SystemProvider>
   )
 }

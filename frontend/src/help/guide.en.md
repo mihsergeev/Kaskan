@@ -565,7 +565,7 @@ Each tile opens a filtered list.
 | {icon:server} **Assets** | how many there are and how many had their last check fail |
 | {icon:alert} **Urgent** | critical scan findings and P1 package vulnerabilities, as in the headline and the report, and how many urgent tasks to fix they make up on all assets, as the urgent ones in the By asset tab and on the asset **Tasks** tabs (a P1 kernel and P1 OS packages are one task, "Update OS packages"). In "What to do" one action on several assets is one row, so there can be fewer rows. Anything hidden by the threshold, accepted risks, false positives and no-fix P4 are not counted. Opens Reports with the task list |
 | {icon:shieldAlert} **Critical and high** | open findings of that severity and how many tasks to fix they make up (settings and services) |
-| {icon:clock} **Overdue** | package vulnerabilities past their fix deadline and how many tasks hold them (usually one "Update OS packages" per asset) |
+| {icon:clock} **Overdue** | open findings past their fix deadline, the same number as in the headline above; the note splits it into package vulnerabilities and scan findings |
 | {icon:shieldCheck} **Hardening** | the average score across servers |
 | {icon:radar} **New CVEs in 24 hours** | how many vulnerabilities entered the database, and how many are in KEV in total |
 
@@ -1796,7 +1796,7 @@ Personal settings, panel settings, roles and permissions.
 
 {keywords: gear, profile, password, 2fa, two-factor, sessions, api tokens, read, ci, theme, language, sign-out when idle, page width}
 
-The gear menu in the top right: settings, theme, language, sign-out when idle and page width (narrow, medium or the full window - for wide monitors). Theme, language and width are kept in this browser.
+The gear menu in the top right: settings, the [interface view](#ui-mode) (full or simple), theme, language, sign-out when idle and page width (narrow, medium or the full window - for wide monitors). Theme, language and width are kept in this browser.
 
 {cards}
 - {icon:key} **Profile** - password, 2FA, sessions
@@ -1822,6 +1822,35 @@ Administrators also see what needs attention in the gear menu.
 {related}
 - [Roles and permissions](#roles)
 - [API and CI](#report-api)
+
+<a id="ui-mode"></a>
+### Interface view
+
+{keywords: interface view, simple view, full view, simplify, security engineer, beginner, student}
+
+There are two interface views: **full** - for security engineers, with every section and detail, and **simple** - for people who need the essentials: what is wrong and what to do.
+
+{cards}
+- {icon:shieldAlert} **Full** - every section and detail
+- {icon:list} **Simple** - what is wrong and what to do
+
+- To switch: the gear menu ("Interface view") or "Profile and security". In the simple view the header shows a "Simple view → full" chip: one click brings the full view back.
+- The view is stored in the account on the server and is the same on every device. Administrators set the view of other users and the view for new users under "Users". Existing users never have their view changed for them.
+- The view only changes what is shown. Permissions come from the role: the simple view neither grants nor removes access.
+
+What the simple view changes:
+
+| Where | What is shown | What is hidden or collapsed |
+|---|---|---|
+| Menu | Overview, assets, findings, reports | vulnerabilities, scans, events, the scan queue in the header (sections still open by link, with a notice) |
+| Overview | score and verdict, "What to do" (urgent and important), four tiles, risk by asset | priority counters, the per-asset table, the second task list, the CVE table |
+| Asset card | overview, tasks, settings | packages, hardening, containers, snapshot, history - behind "For specialists"; ports and data collection collapsed |
+| Finding | what to do, how dangerous in plain words | CVSS, EPSS, KEV, details, evidence and links - under "Details for specialists" |
+| Settings | profile, notifications, users | everything else, with the same permissions, in the collapsed "Advanced" group |
+
+{related}
+- [Personal settings](#settings-personal)
+- [Roles and permissions](#roles)
 
 <a id="settings-panel"></a>
 ### Panel settings

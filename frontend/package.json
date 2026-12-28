@@ -1,7 +1,7 @@
 {
   "name": "kaskan-frontend",
   "private": true,
-  "version": "1.1.4",
+  "version": "1.1.6",
   "type": "module",
   "scripts": {
     "predev": "node scripts/copy-flags.mjs",
@@ -10,7 +10,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint src",
     "check-i18n": "node scripts/check-i18n.mjs",
-    "test": "node --test scripts/markdown.test.mjs scripts/notify-kinds.test.mjs scripts/os-icon.test.mjs scripts/agent-need.test.mjs scripts/feed-info.test.mjs scripts/asset-counts.test.mjs scripts/exposure-view.test.mjs scripts/build-info.test.mjs scripts/waiting-view.test.mjs scripts/schedule-offer.test.mjs scripts/asset-types.test.mjs scripts/target-parse.test.mjs scripts/cluster-push.test.mjs scripts/pkg-where.test.mjs scripts/agent-build.test.mjs scripts/fix-task-view.test.mjs scripts/what-to-do.test.mjs scripts/latest.test.mjs scripts/evidence-view.test.mjs scripts/surface-view.test.mjs scripts/scan-summary.test.mjs scripts/shared-place.test.mjs scripts/collector-notes.test.mjs",
+    "test": "node --test scripts/markdown.test.mjs scripts/notify-kinds.test.mjs scripts/os-icon.test.mjs scripts/agent-need.test.mjs scripts/feed-info.test.mjs scripts/asset-counts.test.mjs scripts/exposure-view.test.mjs scripts/build-info.test.mjs scripts/waiting-view.test.mjs scripts/schedule-offer.test.mjs scripts/asset-types.test.mjs scripts/target-parse.test.mjs scripts/cluster-push.test.mjs scripts/pkg-where.test.mjs scripts/agent-build.test.mjs scripts/fix-task-view.test.mjs scripts/what-to-do.test.mjs scripts/overdue-tile.test.mjs scripts/latest.test.mjs scripts/evidence-view.test.mjs scripts/surface-view.test.mjs scripts/scan-summary.test.mjs scripts/shared-place.test.mjs scripts/collector-notes.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
