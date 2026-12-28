@@ -39,10 +39,15 @@ done
 docker exec "$TEST" pg_isready -h 127.0.0.1 -U kaskan -d kaskan >/dev/null || die "одноразовая база не поднялась"
 
 say "восстанавливаю $FILE"
+# заливка ролью без прав суперпользователя, владельцем одноразовой базы, как в ops/restore.sh: дамп - содержимое
+# базы бэкенда, его индексы по выражениям и функции не выполняются правами суперпользователя
+docker exec "$TEST" psql -X -q -v ON_ERROR_STOP=1 -U kaskan -d kaskan -c "CREATE ROLE kaskan_restore NOLOGIN" \
+	-c "ALTER DATABASE kaskan OWNER TO kaskan_restore" || die "одноразовая база: не создать роль для заливки"
 { printf '%s\n' "$KEY"; cat "$FILE"; } | crypt open |
-	docker exec -i "$TEST" pg_restore -U kaskan -d kaskan --no-owner --no-privileges --exit-on-error
+	docker exec -i "$TEST" pg_restore -U kaskan -d kaskan --role=kaskan_restore --no-owner --no-privileges --exit-on-error
 
-q() { docker exec "$1" sh -c "psql -U \"\${POSTGRES_USER:-kaskan}\" -d \"\${POSTGRES_DB:-kaskan}\" -Atc \"$2\""; }
+# запрос правами владельца базы (AS_OWNER_SQL, ops/backup-lib.sh), имена таблиц - со схемой: search_path только pg_catalog
+q() { printf '%s\n%s\n' "$AS_OWNER_SQL" "$2" | psql_db "$1" -At; }
 fail=0
 check() { # имя, восстановлено, рабочее, допуск
 	printf '  %-18s бэкап %-8s сейчас %s\n' "$1" "$2" "$3" >&2
@@ -55,13 +60,13 @@ check() { # имя, восстановлено, рабочее, допуск
 		say "$1: в бэкапе записей больше, чем сейчас: после бэкапа их удаляли?"
 	fi
 }
-RV=$(q "$TEST" "select version_num from alembic_version")
-LV=$(q "$DB" "select version_num from alembic_version")
+RV=$(q "$TEST" "select version_num from public.alembic_version")
+LV=$(q "$DB" "select version_num from public.alembic_version")
 printf '  %-18s бэкап %-8s сейчас %s\n' "миграция" "$RV" "$LV" >&2
 [ "$RV" = "$LV" ] || say "версия миграций отличается: бэкап сделан до обновления?"
 for t in users assets findings; do
-	check "$t" "$(q "$TEST" "select count(*) from $t")" "$(q "$DB" "select count(*) from $t")" 2
+	check "$t" "$(q "$TEST" "select count(*) from public.$t")" "$(q "$DB" "select count(*) from public.$t")" 2
 done
-[ "$(q "$TEST" "select count(*) from users")" -ge 1 ] || die "в восстановленной базе нет пользователей"
+[ "$(q "$TEST" "select count(*) from public.users")" -ge 1 ] || die "в восстановленной базе нет пользователей"
 [ "$fail" = 0 ] || die "в бэкапе намного меньше записей, чем в рабочей базе: бэкап неполный?"
 say "проверка восстановления прошла: $FILE"

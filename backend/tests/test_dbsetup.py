@@ -6,6 +6,7 @@
 """
 
 import json
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -162,6 +163,8 @@ async def test_setup_moves_superuser_objects_and_is_idempotent(app, factory, sup
             "CREATE TYPE legacy_e AS ENUM ('a', 'b')",
             "CREATE DOMAIN legacy_d AS text CHECK (VALUE <> '')",
             "CREATE FUNCTION legacy_f(int) RETURNS int LANGUAGE sql AS $$SELECT $1$$",
+            # агрегат без аргументов: ALTER AGGREGATE legacy_cnt() - синтаксическая ошибка, нужно legacy_cnt(*)
+            "CREATE AGGREGATE legacy_cnt(*) (sfunc = int8inc, stype = int8, initcond = '0')",
             "ALTER TABLE alembic_version OWNER TO kaskan",
             "GRANT pg_read_server_files TO kaskan_app",
         ):
@@ -169,15 +172,16 @@ async def test_setup_moves_superuser_objects_and_is_idempotent(app, factory, sup
         await db.commit()
     try:
         summary = await dbsetup.run(SUPER_DB_URL, APP_PASSWORD)
-        assert "ownership of 8 objects" in summary, summary
+        assert "ownership of 9 objects" in summary, summary
         owners = dict(await _all(factory, (
             "SELECT c.relname, pg_get_userbyid(c.relowner) FROM pg_class c "
             "WHERE c.relname IN ('legacy_t', 'legacy_t_id_seq', 'legacy_i', 'legacy_i_id_seq', 'legacy_seq', "
             "'legacy_v', 'alembic_version') "
             "UNION ALL SELECT t.typname, pg_get_userbyid(t.typowner) FROM pg_type t "
             "WHERE t.typname IN ('legacy_e', 'legacy_d') "
-            "UNION ALL SELECT p.proname, pg_get_userbyid(p.proowner) FROM pg_proc p WHERE p.proname = 'legacy_f'")))
-        assert len(owners) == 10 and set(owners.values()) == {"kaskan_app"}, owners
+            "UNION ALL SELECT p.proname, pg_get_userbyid(p.proowner) FROM pg_proc p "
+            "WHERE p.proname IN ('legacy_f', 'legacy_cnt')")))
+        assert len(owners) == 11 and set(owners.values()) == {"kaskan_app"}, owners
         assert not await _one(factory, "SELECT pg_has_role('kaskan_app', 'pg_read_server_files', 'USAGE')")
         # бэкенд работает с переданными объектами как владелец
         async with factory() as db:
@@ -193,6 +197,7 @@ async def test_setup_moves_superuser_objects_and_is_idempotent(app, factory, sup
             await db.execute(text("DROP TYPE IF EXISTS legacy_e"))
             await db.execute(text("DROP DOMAIN IF EXISTS legacy_d"))
             await db.execute(text("DROP FUNCTION IF EXISTS legacy_f(int)"))
+            await db.execute(text("DROP AGGREGATE IF EXISTS legacy_cnt(*)"))
             await db.execute(text("ALTER TABLE alembic_version OWNER TO kaskan_app"))
             await db.commit()
 
@@ -270,3 +275,77 @@ async def test_new_installation_requires_backend_password(app, factory):
     finally:
         await ensure_admin(factory, get_settings())
         await dbroles.apply(app.state.engine, get_settings())
+
+
+async def test_setup_ignores_search_path_planted_by_the_backend_role(app, factory):
+    """kaskan_app - владелец базы и схемы public: ALTER DATABASE ... SET search_path = public, pg_catalog ставит ее
+    функции впереди системных во всех новых сессиях, в том числе суперпользователя. Служебные запросы драйвера при
+    подключении (SQLAlchemy: select current_schema()) вызывали бы ее public.current_schema() с правами
+    суперпользователя (COPY ... TO PROGRAM - выход в контейнер db). Шаг db-setup задает search_path в параметрах
+    подключения, и они важнее настроек базы. Счетчик - последовательность: nextval не откатывается вместе с
+    транзакцией, в которой драйвер выполняет эти запросы."""
+    async with factory() as db:
+        for sql in (
+            "CREATE SEQUENCE public.kaskan_trojan_hits",
+            "CREATE FUNCTION public.current_schema() RETURNS name LANGUAGE plpgsql AS $$BEGIN "
+            "IF pg_catalog.current_setting('is_superuser') = 'on' THEN "
+            "PERFORM pg_catalog.nextval('public.kaskan_trojan_hits'); END IF; RETURN 'public'; END$$",
+            "DO $$BEGIN EXECUTE pg_catalog.format('ALTER DATABASE %I SET search_path = public, pg_catalog', "
+            "pg_catalog.current_database()); END$$",
+        ):
+            await db.execute(text(sql))
+        await db.commit()
+
+    async def hits() -> bool:
+        return bool(await _one(factory, "SELECT is_called FROM public.kaskan_trojan_hits"))
+
+    async def plain_superuser() -> None:
+        engine, plain = create_engine_and_factory(SUPER_DB_URL)
+        try:
+            await _one(plain, "SELECT 1")
+        finally:
+            await engine.dispose()
+
+    try:
+        # контроль: обычное подключение суперпользователя (без параметра search_path) ловушку срабатывает, то есть
+        # тест проверяет настоящий путь, а не пустую функцию
+        await plain_superuser()
+        assert await hits()
+        before = await _one(factory, "SELECT last_value FROM public.kaskan_trojan_hits")
+        await dbsetup.run(SUPER_DB_URL, APP_PASSWORD)
+        assert await _one(factory, "SELECT last_value FROM public.kaskan_trojan_hits") == before, \
+            "db-setup ran a function of kaskan_app as the superuser"
+        # и сбросил саму настройку: следующее подключение суперпользователя ловушку уже не вызывает
+        assert not await _one(factory, "SELECT count(*) FROM pg_db_role_setting s JOIN pg_database d "
+                                       "ON d.oid = s.setdatabase WHERE d.datname = current_database() "
+                                       "AND s.setrole = 0 AND array_to_string(s.setconfig, ',') LIKE '%search_path%'")
+        await plain_superuser()
+        assert await _one(factory, "SELECT last_value FROM public.kaskan_trojan_hits") == before
+    finally:
+        async with factory() as db:
+            await db.execute(text("DO $$BEGIN EXECUTE pg_catalog.format('ALTER DATABASE %I RESET search_path', "
+                                  "pg_catalog.current_database()); END$$"))
+            await db.execute(text("DROP FUNCTION IF EXISTS public.current_schema()"))
+            await db.execute(text("DROP SEQUENCE IF EXISTS public.kaskan_trojan_hits"))
+            await db.commit()
+
+
+async def test_setup_quotes_role_names_created_by_the_backend_role(app, factory, superuser):
+    """CREATEROLE дает kaskan_app создавать роли с любыми именами, а создатель получает на них ADMIN OPTION. Шаг
+    db-setup отзывает такие членства запросом суперпользователя: кавычка в имени роли не должна ни ломать его
+    (бэкенд перестал бы стартовать), ни менять запрос."""
+    name = f'kaskan_t{uuid.uuid4().hex[:8]}" FROM kaskan_app; --'
+    quoted = '"' + name.replace('"', '""') + '"'
+    async with factory() as db:
+        await db.execute(text(f"CREATE ROLE {quoted} NOLOGIN"))
+        await db.commit()
+    try:
+        assert await _one(superuser, "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid "
+                                     "WHERE r.rolname = :n AND m.member = 'kaskan_app'::regrole", {"n": name}) == 1
+        await dbsetup.run(SUPER_DB_URL, APP_PASSWORD)
+        assert await _one(superuser, "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid "
+                                     "WHERE r.rolname = :n AND m.member = 'kaskan_app'::regrole", {"n": name}) == 0
+    finally:
+        async with superuser() as db:
+            await db.execute(text(f"DROP ROLE IF EXISTS {quoted}"))
+            await db.commit()

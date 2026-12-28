@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -98,8 +99,22 @@ func checkFS(fd int, allowNetwork bool) error {
 
 // openRegularWith - openRegular с условиями opt; заодно отдает stat открытого файла.
 func openRegularWith(p string, opt openOpts) (*os.File, *unix.Stat_t, error) {
-	fd, err := unix.Open(p, unix.O_PATH|unix.O_CLOEXEC, 0)
-	if err != nil {
+	var fd int
+	var err error
+	if opt.diskOnly {
+		// путь в руках пользователя (домашний каталог, файл пакета): по одному компоненту (safefs_linux.go).
+		// Ядро на пути к файлу монтировало точки autofs (сетевые домашние каталоги монтировались сбором) и
+		// висело на мертвом NFS еще до проверки типа ФС; теперь тип ФС каждого каталога пути известен
+		// заранее, а в запрещенную ФС и внутрь несмонтированной точки autofs агент не заходит
+		fd, _, _, err = safeOpenPath(mounts, "/", p, true, diskPolicy(opt.allowNetwork))
+		if err != nil {
+			var pe *os.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err
+			}
+			return nil, nil, &os.PathError{Op: "open", Path: p, Err: err}
+		}
+	} else if fd, err = unix.Open(p, unix.O_PATH|unix.O_CLOEXEC, 0); err != nil {
 		return nil, nil, &os.PathError{Op: "open", Path: p, Err: err}
 	}
 	defer unix.Close(fd)
@@ -198,24 +213,13 @@ func pathWithin(p, dir string) bool {
 // Иначе ссылка на чужой закрытый файл root (/root/.ssh/authorized_keys, ключи другого пользователя)
 // показала бы чужие ключи под именем этого пользователя, хотя sshd, который открывает файл с правами
 // пользователя, такую ссылку не прочел бы.
+//
+// Открытие и чтение идут в отдельной горутине с пределом userFileTimeout: если путь все же завис (ФС, о
+// которой агент не знает), сбор идет дальше. Пока такая горутина висит, следующие файлы пользователей
+// не читаются (userFileStuck): иначе каждый пользователь оставлял бы по зависшему потоку.
 func readUserFile(ctx context.Context, p string, limit int64, home string, owners ...uint32) ([]byte, error) {
-	allowed := append([]uint32{0, uint32(os.Geteuid())}, owners...)
-	opt := openOpts{diskOnly: true, owners: allowed}
-	if home != "" && len(owners) > 0 {
-		opt.user = owners[0]
-		resolved, err := filepath.EvalSymlinks(hostPath(home))
-		if err != nil {
-			return nil, err
-		}
-		opt.within = resolved
-	}
-	f, st, err := openRegularWith(hostPath(p), opt)
-	if err != nil {
-		return nil, err
-	}
-	n := min(st.Size, limit)
-	if n < 0 {
-		n = 0
+	if userFileStuck.Load() > 0 {
+		return nil, &os.PathError{Op: "open", Path: p, Err: context.DeadlineExceeded}
 	}
 	ctx, cancel := context.WithTimeout(ctx, userFileTimeout)
 	defer cancel()
@@ -223,23 +227,58 @@ func readUserFile(ctx context.Context, p string, limit int64, home string, owner
 		data []byte
 		err  error
 	}
-	// файл закрывает сама горутина: если чтение зависло, дескриптор не закрывается под ним
 	done := make(chan result, 1)
+	var state atomic.Int32 // 0 - идет, 1 - закончилось, 2 - брошено по времени
 	go func() {
-		defer f.Close()
-		buf := make([]byte, n)
-		m, err := io.ReadFull(io.NewSectionReader(f, 0, n), buf)
-		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-			err = nil // файл укоротили после stat
+		data, err := readUserFileNow(p, limit, home, owners)
+		if !state.CompareAndSwap(0, 1) {
+			userFileStuck.Add(-1)
 		}
-		done <- result{buf[:m], err}
+		done <- result{data, err}
 	}()
 	select {
 	case r := <-done:
 		return r.data, r.err
 	case <-ctx.Done():
+		if state.CompareAndSwap(0, 2) {
+			userFileStuck.Add(1)
+		}
 		return nil, &os.PathError{Op: "read", Path: p, Err: ctx.Err()}
 	}
+}
+
+// userFileStuck - сколько чтений файлов пользователей брошено по времени и еще не закончилось
+var userFileStuck atomic.Int32
+
+func readUserFileNow(p string, limit int64, home string, owners []uint32) ([]byte, error) {
+	allowed := append([]uint32{0, uint32(os.Geteuid())}, owners...)
+	opt := openOpts{diskOnly: true, owners: allowed}
+	if home != "" && len(owners) > 0 {
+		opt.user = owners[0]
+		// настоящий путь домашнего каталога - тем же проходом: EvalSymlinks (lstat по пути) монтировал
+		// домашний каталог на autofs и висел на мертвом NFS
+		fd, resolved, _, err := safeOpenPath(mounts, "/", hostPath(home), true, diskPolicy(false))
+		if err != nil {
+			return nil, err
+		}
+		unix.Close(fd)
+		opt.within = resolved
+	}
+	f, st, err := openRegularWith(hostPath(p), opt)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	n := min(st.Size, limit)
+	if n < 0 {
+		n = 0
+	}
+	buf := make([]byte, n)
+	m, err := io.ReadFull(io.NewSectionReader(f, 0, n), buf)
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		err = nil // файл укоротили после stat
+	}
+	return buf[:m], err
 }
 
 // readSmall читает файл не больше limit байт: на хосте бывают огромные или

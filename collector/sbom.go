@@ -28,8 +28,6 @@ import (
 	"github.com/anchore/syft/syft/format/cyclonedxjson"
 	"github.com/anchore/syft/syft/pkg"
 	"github.com/anchore/syft/syft/sbom"
-	"github.com/anchore/syft/syft/source"
-	"github.com/anchore/syft/syft/source/directorysource"
 	"golang.org/x/sys/unix"
 	// драйвер SQLite (чистый Go) для каталогизатора новых баз RPM
 	_ "modernc.org/sqlite"
@@ -423,7 +421,9 @@ func sbomCount(ctx context.Context, root string, excludes []string, budget int,
 	exclude := newSBOMMatcher(excludes)
 	named := newSBOMNamed()
 	total, seen := 0, 0
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	// обход без гонок с подменой каталога на FIFO или ссылку и без захода в точки autofs, сетевые и
+	// виртуальные ФС, смонтированные после чтения списка монтирования (safefs_linux.go)
+	err := safeWalkDir(ctx, mounts, root, sbomPolicy, func(p string, d fs.DirEntry, err error) error {
 		if seen++; (seen%4096 == 0 || (d != nil && d.IsDir())) && ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -855,10 +855,11 @@ var sbomSlot = make(chan struct{}, 1)
 // sbomSlotSince - когда текущий проход Syft занял sbomSlot (UnixNano; 0 - слот свободен)
 var sbomSlotSince atomic.Int64
 
-// sbomStuckAfter - проход Syft, который держит слот дольше, считается зависшим. Сбор целиком ограничен 15 минутами,
-// а Syft открывает файлы обычным open: FIFO или файл fuse, подмененный пользователем после проверки типа,
-// держит open (и горутину, и индекс файлов в памяти) бесконечно, и без перезапуска службы SBOM хоста и образов
-// пропадал бы до ее рестарта
+// sbomStuckAfter - проход Syft, который держит слот дольше, считается зависшим. Сбор целиком ограничен 15 минутами.
+// Раньше Syft открывал файлы обычным open, и FIFO, подмененный пользователем после проверки типа, держал open (и
+// горутину, и индекс файлов в памяти) бесконечно. Теперь файлы Syft открывает только свой источник
+// (sbomsource_linux.go) без таких гонок, а перезапуск службы остался последней защитой: от зависания, о котором
+// агент не знает (чтение с корня на мертвом NFS)
 var sbomStuckAfter = 30 * time.Minute
 
 // sbomStuck - проход Syft занимает слот дольше sbomStuckAfter: освободить его может только новый процесс
@@ -930,13 +931,10 @@ func sbomConfig() *syft.CreateSBOMConfig {
 
 func buildSBOM(ctx context.Context, root string, excludes []string) ([]byte, map[string]int, error) {
 	watchSyftTmp()
-	// Base - корень для абсолютных символических ссылок: внутри файловой
-	// системы контейнера "/usr/lib" должен значить ее /usr/lib, а не хоста
-	src, err := directorysource.New(directorysource.Config{
-		Path:    root,
-		Base:    root,
-		Exclude: source.ExcludeConfig{Paths: append(append([]string{}, excludes...), sbomSkipPatterns()...)},
-	})
+	// корень - он же база для абсолютных символических ссылок: внутри файловой системы контейнера
+	// "/usr/lib" значит ее /usr/lib, а не хоста. Файлы Syft открывает только через этот источник
+	// (sbomsource_linux.go): без гонок с подменой на FIFO, устройство или ссылку наружу
+	src, err := newSafeDirSource(ctx, root, excludes)
 	if err != nil {
 		return nil, nil, err
 	}

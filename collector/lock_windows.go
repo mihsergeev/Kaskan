@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -38,17 +38,7 @@ func acquireCollectLockCtx(ctx context.Context, path string, wait time.Duration)
 
 // acquireLockCtx - строгий замок (самообновление): не открылся - ошибка errLockUnavailable, а не работа без замка
 func acquireLockCtx(ctx context.Context, path string, wait time.Duration) (release func(), err error) {
-	if _, err := os.Stat(filepath.Dir(path)); err != nil {
-		return nil, fmt.Errorf("%w: %v", errLockUnavailable, err)
-	}
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errLockUnavailable, err)
-	}
-	// FILE_FLAG_OPEN_REPARSE_POINT: ссылку на чужой файл не открываем как замок
-	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_ALWAYS,
-		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	h, err := openLockFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", errLockUnavailable, path, err)
 	}
@@ -77,4 +67,58 @@ func acquireLockCtx(ctx context.Context, path string, wait time.Duration) (relea
 		case <-time.After(collectLockPoll):
 		}
 	}
+}
+
+// openLockFile - файл замка в своем каталоге, без перехода по ссылкам. В каталог состояния (state) служба
+// NT SERVICE\kaskan-agent пишет сама: она может его опустошить и превратить в junction (FSCTL_SET_REPARSE_POINT
+// доступен любому, кто пишет в каталог; проверено на Server 2022). CreateFile по полному пути от SYSTEM (задача
+// самообновления ждет сбор по collect.lock) или администратора (kaskan-agent.exe collect) создал бы collect.lock
+// там, куда ведет ссылка, - в каталоге, куда служба писать не может, а FILE_FLAG_OPEN_REPARSE_POINT действует
+// только на последний элемент пути. Поэтому каталог открывается сам (без перехода по ссылке) и проверяется, а
+// файл создается относительно его дескриптора (NtCreateFile с RootDirectory): путь заново не разбирается, а в
+// каталог, ставший ссылкой после проверки, NTFS относительно не создает (STATUS_OBJECT_NAME_INVALID). Жесткая
+// ссылка вместо файла не принимается.
+func openLockFile(path string) (windows.Handle, error) {
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	dirp, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return 0, err
+	}
+	dh, err := windows.CreateFile(dirp,
+		windows.FILE_READ_ATTRIBUTES|windows.FILE_TRAVERSE|windows.SYNCHRONIZE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(dh)
+	var di windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(dh, &di); err != nil {
+		return 0, err
+	}
+	if !isDir(di.FileAttributes) || isReparse(di.FileAttributes) {
+		return 0, fmt.Errorf("%s is a link or a file, not a directory", dir)
+	}
+	uname, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return 0, err
+	}
+	oa := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: dh,
+		ObjectName: uname, Attributes: windows.OBJ_CASE_INSENSITIVE}
+	var h windows.Handle
+	var iosb windows.IO_STATUS_BLOCK
+	if err := windows.NtCreateFile(&h, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.SYNCHRONIZE, &oa, &iosb, nil,
+		windows.FILE_ATTRIBUTE_NORMAL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_OPEN_IF,
+		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_OPEN_REPARSE_POINT, 0, 0); err != nil {
+		return 0, err
+	}
+	var fi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &fi); err != nil || isReparse(fi.FileAttributes) || fi.NumberOfLinks != 1 {
+		_ = windows.CloseHandle(h)
+		if err == nil {
+			err = errors.New("a link, not a plain file")
+		}
+		return 0, err
+	}
+	return h, nil
 }

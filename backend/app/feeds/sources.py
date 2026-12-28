@@ -914,7 +914,7 @@ TEMPLATES_RELEASES = "https://api.github.com/repos/projectdiscovery/nuclei-templ
 # Закрепленная версия шаблонов и SHA-256 архива, сверенный при выпуске Kaskan.
 # Шаблоны исполняет сканер против всех целей, поэтому по умолчанию берем только
 # эту версию; режим latest (KASKAN_NUCLEI_TEMPLATES=latest) доверяет релизу GitHub.
-TEMPLATES_PINNED = ("10.5.4", "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2")
+TEMPLATES_PINNED = ("10.5.5", "8c822cc932e5d61bc43ebd5802347c027ed47260067d55671d8c32e5e8c069fa")
 
 
 def _safe_extract(archive: Path, dest: Path) -> None:

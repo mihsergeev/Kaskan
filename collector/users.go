@@ -393,7 +393,8 @@ func collectUsers(ctx context.Context, r *Report) {
 	defer func() {
 		if skippedKeys > 0 {
 			r.addErr("authorized_keys", fmt.Errorf("%d files skipped: not owned by the user or root, "+
-				"a link to a file the user cannot read, on a virtual or network filesystem, or not read in %s",
+				"a link to a file the user cannot read, on a virtual or network filesystem or behind an automount point "+
+				"that is not mounted, or not read in %s",
 				skippedKeys, userFileTimeout))
 		}
 	}()

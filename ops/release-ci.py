@@ -19,6 +19,7 @@ MAX_AGE = 24 * 3600
 # this list blocks the release (ops/tests/release_ci_test.py checks the list against ci.yml).
 REQUIRED = {
     'backend': {'Build test image', 'Lint and tests on PostgreSQL 19', 'Runtime image builds',
+                'Restore runs as the database owner',
                 'Versions and guide copies in sync', 'Collector install script',
                 'Windows installer Ed25519 (RFC 8032 vectors and rejected forms)'},
     'ops': {'Shell scripts', 'Release scripts', 'Egress firewall rules', 'Backup and restore lock',

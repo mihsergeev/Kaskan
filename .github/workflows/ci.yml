@@ -39,6 +39,10 @@ jobs:
           kaskan-backend:test
       - name: Runtime image builds
         run: docker build --target runtime --tag kaskan-backend:ci backend
+      # backup, ops/restore.sh and ops/restore-test.sh against traps left by a compromised backend role:
+      # nothing from its database runs as the PostgreSQL superuser
+      - name: Restore runs as the database owner
+        run: bash ops/tests/restore-owner-test.sh kaskan-backend:ci
       # also: base images pinned with the same digest in every Dockerfile, compose file, workflow and README
       - name: Versions and guide copies in sync
         run: |

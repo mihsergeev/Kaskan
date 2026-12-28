@@ -65,7 +65,7 @@ _RELATIONS = text(
     "AND d.objid = c.oid AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i'))) "
     "ORDER BY c.relkind DESC, 2")
 _ROUTINES = text(
-    "SELECT p.prokind::text, p.oid::regprocedure::text FROM pg_proc p "
+    "SELECT p.prokind::text, p.oid::regprocedure::text, p.pronargs FROM pg_proc p "
     "WHERE p.pronamespace = 'public'::regnamespace AND p.proowner <> :app AND p.proname <> :sbom "
     "AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid "
     "AND e.deptype = 'e') ORDER BY 2")
@@ -102,6 +102,12 @@ async def _exec(conn: AsyncConnection, sql: str) -> None:
     await conn.exec_driver_sql(sql)
 
 
+def _ident(name: str) -> str:
+    """Имя роли из каталога в SQL. Роли с любыми именами может создать сама kaskan_app (CREATEROLE): кавычка в
+    имени не должна ломать запрос суперпользователя."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 async def _app_role(conn: AsyncConnection, password: str) -> int:
     """Роль kaskan_app с атрибутами и паролем; возвращает ее oid."""
     q = f'"{APP_ROLE}"'
@@ -132,7 +138,10 @@ async def _owners(conn: AsyncConnection, app: int) -> int:
     for kind, name in (await conn.execute(_RELATIONS, {"app": app})).all():
         await _exec(conn, f"ALTER {_REL_KINDS[kind]} {name} OWNER TO {q}")
         moved += 1
-    for kind, name in (await conn.execute(_ROUTINES, {"app": app, "sbom": SBOM_FUNCTION})).all():
+    for kind, name, nargs in (await conn.execute(_ROUTINES, {"app": app, "sbom": SBOM_FUNCTION})).all():
+        if kind == "a" and nargs == 0 and name.endswith("()"):
+            # агрегат без аргументов (как count(*)): ALTER AGGREGATE f() - синтаксическая ошибка
+            name = name[:-2] + "(*)"
         await _exec(conn, f"ALTER {_PROC_KINDS[kind]} {name} OWNER TO {q}")
         moved += 1
     for kind, name in (await conn.execute(_TYPES, {"app": app})).all():
@@ -150,7 +159,7 @@ async def _memberships(conn: AsyncConnection, app: int) -> None:
         "WHERE m.member = :app AND NOT (r.rolname = ANY(:services))"), {"app": app, "services": services})).all():
         log.warning("revoking membership of %s in %s (granted by %s): the backend role needs no other rights",
                     APP_ROLE, role, grantor)
-        await _exec(conn, f'REVOKE "{role}" FROM {q} GRANTED BY "{grantor}" CASCADE')
+        await _exec(conn, f"REVOKE {_ident(role)} FROM {q} GRANTED BY {_ident(grantor)} CASCADE")
     for role in services:
         oid = await conn.scalar(text("SELECT oid FROM pg_roles WHERE rolname = :r"), {"r": role})
         if oid is None:
@@ -178,6 +187,22 @@ async def _sbom_function(conn: AsyncConnection, grant_to_app: bool) -> None:
                       f"(app/dbsetup.py)'")
 
 
+async def _database_settings(conn: AsyncConnection) -> None:
+    """search_path из настроек базы для всех ролей (ALTER DATABASE ... SET) сбрасывается. Их может менять владелец
+    базы kaskan_app, и public впереди pg_catalog подставлял бы ее функции в сессии суперпользователя (psql
+    администратора, скрипты ops). Самому шагу это уже не опасно (search_path в параметрах подключения, SAFE_SETTINGS),
+    панели такая настройка не нужна: ее объекты в public, и запросы находят их и без нее."""
+    rows = (await conn.execute(text(
+        "SELECT unnest(s.setconfig) FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase "
+        "WHERE d.datname = current_database() AND s.setrole = 0"))).scalars().all()
+    for item in rows:
+        if item.partition("=")[0].strip().lower() == "search_path":
+            database = await conn.scalar(text("SELECT current_database()"))
+            log.warning("resetting database setting %s: the database owner %s could put its functions before the "
+                        "system ones in superuser sessions", item[:200], APP_ROLE)
+            await _exec(conn, f"ALTER DATABASE {_ident(database)} RESET search_path")
+
+
 async def setup(conn: AsyncConnection, app_password: str) -> str:
     """Все шаги одной транзакцией вызывающего (без commit). Возвращает строку для журнала."""
     # superuser в схеме, которой владеет kaskan_app: искать имена только в pg_catalog, иначе ее функции и
@@ -189,6 +214,7 @@ async def setup(conn: AsyncConnection, app_password: str) -> str:
         user = await conn.scalar(text("SELECT current_user"))
         raise ValueError(f"db-setup connects as {user}, not as the PostgreSQL superuser: KASKAN_DB_URL must use "
                          "the account from POSTGRES_USER (kaskan) and KASKAN_DB_PASSWORD")
+    await _database_settings(conn)
     if not app_password:
         exists = bool(await conn.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": APP_ROLE}))
         if exists:
@@ -202,9 +228,15 @@ async def setup(conn: AsyncConnection, app_password: str) -> str:
     return f"backend role {APP_ROLE} ready, ownership of {moved} objects moved to it"
 
 
+# search_path - в параметрах подключения, а не только SET LOCAL в setup(): владелец базы kaskan_app может задать
+# ALTER DATABASE ... SET search_path = public, pg_catalog, и тогда служебные запросы драйвера при подключении
+# (SQLAlchemy: select current_schema()) вызывали бы его функции из public с правами суперпользователя. Параметр
+# подключения важнее настроек базы и роли.
+SAFE_SETTINGS = {"application_name": "kaskan-db-setup", "search_path": "pg_catalog, pg_temp"}
+
+
 async def run(db_url: str, app_password: str) -> str:
-    engine = create_async_engine(connect_url(db_url),
-                                 connect_args={"server_settings": {"application_name": "kaskan-db-setup"}})
+    engine = create_async_engine(connect_url(db_url), connect_args={"server_settings": dict(SAFE_SETTINGS)})
     out: list[str] = []
 
     async def attempt() -> None:

@@ -46,6 +46,32 @@ backend_image() {
 	docker inspect -f '{{.Config.Image}}' "$b"
 }
 
+# psql суперпользователем в базе. Владелец базы - роль бэкенда kaskan_app (backend/app/dbsetup.py), и она может
+# задать ALTER DATABASE ... SET search_path = public, pg_catalog: тогда имена функций в запросах суперпользователя
+# находили бы ее функции из public (COPY ... TO PROGRAM - выход в контейнер базы). Параметр подключения важнее
+# настроек базы и роли, поэтому search_path - в PGOPTIONS. psql_db КОНТЕЙНЕР [аргументы psql], SQL - из stdin.
+SAFE_PGOPTIONS="-c search_path=pg_catalog,pg_temp"
+psql_db() {
+	local c=$1
+	shift
+	docker exec -i -e "PGOPTIONS=$SAFE_PGOPTIONS" "$c" \
+		sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-kaskan}" -d "${POSTGRES_DB:-kaskan}" "$@"' psql "$@"
+}
+# Дальше в сессии - права владельца базы, если он не суперпользователь. Объекты и данные базы создает бэкенд: индекс
+# по выражению, представление или функция SECURITY DEFINER из дампа выполняли бы его код правами суперпользователя.
+# shellcheck disable=SC2016,SC2034 # SQL в одинарных кавычках, используют restore.sh и restore-test.sh
+AS_OWNER_SQL='DO $kaskan$
+DECLARE
+	o name;
+BEGIN
+	SELECT r.rolname INTO o FROM pg_catalog.pg_database d JOIN pg_catalog.pg_roles r ON r.oid = d.datdba
+		WHERE d.datname = pg_catalog.current_database() AND NOT r.rolsuper;
+	IF o IS NOT NULL THEN
+		EXECUTE pg_catalog.format($$SET ROLE %I$$, o);
+	END IF;
+END
+$kaskan$;'
+
 key_line() {
 	[ -f "$KEY_FILE" ] || die "нет файла ключа $KEY_FILE"
 	k=$(head -c 64 "$KEY_FILE")

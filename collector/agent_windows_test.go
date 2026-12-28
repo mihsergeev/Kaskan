@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -127,6 +128,65 @@ func TestCollectLockWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	free()
+}
+
+// Каталог состояния, который служба превратила в junction (или жесткая ссылка вместо файла замка): замок не
+// создается там, куда ведет ссылка. Раньше CreateFile по полному пути от SYSTEM (самообновление) и
+// администратора (collect) создавал collect.lock в чужом каталоге (Server 2022, 28.12.2026)
+func TestCollectLockNotThroughLinks(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	state := filepath.Join(base, "state")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sys, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(filepath.Join(sys, "cmd.exe"), "/c", "mklink", "/J", state, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v %s", err, out)
+	}
+	lock := filepath.Join(state, "collect.lock")
+	if _, err := acquireLockCtx(context.Background(), lock, 0); !errors.Is(err, errLockUnavailable) {
+		t.Fatalf("strict lock through a junction: %v", err)
+	}
+	// сбор идет без замка, как без прав на каталог
+	free, err := acquireCollectLock(lock, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free()
+	if _, err := os.Lstat(filepath.Join(target, "collect.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock file created behind the junction: %v", err)
+	}
+	// жесткая ссылка на чужой файл и каталог с именем замка
+	other := filepath.Join(target, "other.txt")
+	if err := os.WriteFile(other, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "plain")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, filepath.Join(dir, "collect.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireLockCtx(context.Background(), filepath.Join(dir, "collect.lock"), 0); !errors.Is(err, errLockUnavailable) {
+		t.Fatalf("hard link as the lock: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "dir.lock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireLockCtx(context.Background(), filepath.Join(dir, "dir.lock"), 0); !errors.Is(err, errLockUnavailable) {
+		t.Fatalf("directory as the lock: %v", err)
+	}
+	// обычный файл в обычном каталоге - замок работает
+	release, err := acquireLockCtx(context.Background(), filepath.Join(dir, "ok.lock"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
 }
 
 func TestAgentArchWindows(t *testing.T) {

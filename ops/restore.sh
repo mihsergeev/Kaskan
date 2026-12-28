@@ -140,16 +140,18 @@ say "восстанавливаю базу"
 # pg_restore дочитал дамп без ошибок. Обрыв потока или ошибка SQL (ON_ERROR_STOP) - COMMIT не
 # приходит, psql закрывает сессию, PostgreSQL откатывает транзакцию, и база остается прежней.
 # Без GRANT из дампа: ролей сервисов (kaskan_feeds и др.) может не быть, права им заново
-# выдает бэкенд при старте (backend/app/dbroles.py).
+# выдает бэкенд при старте (backend/app/dbroles.py). Схему пересоздает суперпользователь, а дамп
+# заливается правами владельца базы (kaskan_app, AS_OWNER_SQL): дамп - содержимое базы бэкенда, и
+# индекс по выражению с его функцией иначе выполнился бы при заливке правами суперпользователя.
 {
 	# NOTICE о каждом объекте, удаленном каскадом, в выводе не нужны
-	printf 'BEGIN;\nSET LOCAL client_min_messages = warning;\n%s\n' "$PREP_SQL"
+	printf 'BEGIN;\nSET LOCAL client_min_messages = warning;\n%s\n%s\n' "$PREP_SQL" "$AS_OWNER_SQL"
 	{ printf '%s\n' "$KEY"; cat "$FILE"; } | crypt open |
 		docker exec -i "$DB" pg_restore -f - --no-owner --no-privileges &&
 		printf 'COMMIT;\n'
-} | docker exec -i "$DB" sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null'
+} | psql_db "$DB" >/dev/null
 # контрольная проверка: восстановленная база отвечает и версия миграций на месте
-docker exec "$DB" sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select version_num from alembic_version"' >/dev/null ||
+printf '%s\nSELECT version_num FROM public.alembic_version;\n' "$AS_OWNER_SQL" | psql_db "$DB" -At >/dev/null ||
 	die "после восстановления нет таблицы alembic_version"
 # Разовый шаг db-setup (backend/app/dbsetup.py): дамп залит без владельцев, все объекты стали суперпользователя,
 # а бэкенд ходит ролью kaskan_app - передаем их ей сразу, и с --no-start тоже (службы могут запустить и без
